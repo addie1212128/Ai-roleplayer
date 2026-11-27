@@ -29,7 +29,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 
-from . import cards, context, memory, rag, relationship, storage
+from . import cards, context, memory, objectives, rag, relationship, storage
 from .samplers import DEFAULTS, build_options, pick_sampler_fields, preset_for
 
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
@@ -186,6 +186,15 @@ class MemoryEdit(BaseModel):
 
 class RelationshipEdit(BaseModel):
     affinity: Optional[int] = None
+    status: Optional[str] = None
+
+
+class ObjectiveCreate(BaseModel):
+    text: str
+
+
+class ObjectiveEdit(BaseModel):
+    text: Optional[str] = None
     status: Optional[str] = None
 
 
@@ -676,6 +685,7 @@ async def chat(req: ChatReq):
             summarized = False
             memorized = False
             rel = None
+            obj_changed = None
             if action in ("send", "regenerate", "group_speak"):
                 summarized = await _maybe_summarize(story, model)
                 if settings.get("auto_memory", True):
@@ -689,6 +699,12 @@ async def chat(req: ChatReq):
                         rel = await relationship.auto_update(story, character, model, OLLAMA_URL, user_name)
                     except Exception:
                         rel = None
+                # Objective tracking: resolve goals the scene just completed/failed.
+                if settings.get("auto_objectives", True):
+                    try:
+                        obj_changed = await objectives.auto_update(story, character, model, OLLAMA_URL, user_name)
+                    except Exception:
+                        obj_changed = None
 
             yield _sse({
                 "done": True,
@@ -700,6 +716,7 @@ async def chat(req: ChatReq):
                 "summarized": summarized,
                 "memorized": memorized,
                 "relationship": rel,
+                "objective_updates": obj_changed or None,
                 "debug": built["debug"],
             })
 
@@ -1202,6 +1219,73 @@ async def set_relationship(sid: str, edit: RelationshipEdit):
         story["relationship"] = rel
         storage.save_story(story)
         return {**rel, "band": relationship.band(rel.get("affinity", 0))}
+
+
+# --- story objectives (quests / goals) ----------------------------------------
+
+@app.get("/api/stories/{sid}/objectives")
+async def get_objectives(sid: str):
+    story = storage.get_story(sid)
+    if not story:
+        raise HTTPException(404, "Story not found")
+    return {"objectives": story.get("objectives", []),
+            "auto_objectives": (story.get("settings") or {}).get("auto_objectives", True)}
+
+
+@app.post("/api/stories/{sid}/objectives")
+async def add_objective(sid: str, req: ObjectiveCreate):
+    text = (req.text or "").strip()
+    if not text:
+        raise HTTPException(400, "Objective text is empty.")
+    async with _lock(sid):
+        story = storage.get_story(sid)
+        if not story:
+            raise HTTPException(404, "Story not found")
+        objs = story.setdefault("objectives", [])
+        obj = objectives.default_objective(text)
+        objs.append(obj)
+        if len(objs) > objectives.OBJ_CAP:
+            del objs[:len(objs) - objectives.OBJ_CAP]  # bound growth; drop oldest
+        storage.save_story(story)
+        return {"ok": True, "objective": obj}
+
+
+@app.put("/api/stories/{sid}/objectives/{oid}")
+async def edit_objective(sid: str, oid: str, edit: ObjectiveEdit):
+    async with _lock(sid):
+        story = storage.get_story(sid)
+        if not story:
+            raise HTTPException(404, "Story not found")
+        obj = objectives.find(story.get("objectives", []), oid)
+        if not obj:
+            raise HTTPException(404, "Objective not found")
+        if edit.text is not None:
+            t = edit.text.strip()
+            if not t:
+                raise HTTPException(400, "Objective text is empty.")
+            obj["text"] = t[:objectives.MAX_OBJ_LEN]
+        if edit.status is not None:
+            if edit.status not in objectives.STATUSES:
+                raise HTTPException(400, "Invalid status.")
+            obj["status"] = edit.status
+        obj["updated"] = time.time()
+        storage.save_story(story)
+        return obj
+
+
+@app.delete("/api/stories/{sid}/objectives/{oid}")
+async def delete_objective(sid: str, oid: str):
+    async with _lock(sid):
+        story = storage.get_story(sid)
+        if not story:
+            raise HTTPException(404, "Story not found")
+        objs = story.get("objectives", [])
+        kept = [o for o in objs if o.get("id") != oid]
+        if len(kept) == len(objs):
+            raise HTTPException(404, "Objective not found")
+        story["objectives"] = kept
+        storage.save_story(story)
+        return {"ok": True}
 
 
 # --- branches (saved alternate timelines) -------------------------------------

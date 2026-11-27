@@ -452,6 +452,18 @@ def relationship_line(rel: Optional[dict], char_name: str, user_name: str) -> st
             f"with what {user_name} does — never state it outright.]")
 
 
+def objectives_line(objectives: list[dict], char_name: str) -> str:
+    """A behavior-steering line listing the story's ACTIVE objectives, so the
+    model drives the scene toward them. Empty when there are none active."""
+    act = [o for o in (objectives or []) if o.get("status", "active") == "active"]
+    if not act:
+        return ""
+    items = "; ".join(f"{i + 1}) {(o.get('text') or '').strip()}" for i, o in enumerate(act))
+    return (f"[Active story objectives — steer the scene toward these naturally through "
+            f"{char_name}, the NPCs and events; do not force them or narrate them as a "
+            f"checklist: {items}]")
+
+
 def summaries_block(summaries: list[dict]) -> str:
     if not summaries:
         return ""
@@ -559,6 +571,10 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
     rel_line = relationship_line(story.get("relationship"), char_name, user_name)
     if rel_line:
         depth_injections.append((3, {"role": "system", "content": rel_line}))
+
+    obj_line = objectives_line(story.get("objectives"), char_name)
+    if obj_line:
+        depth_injections.append((3, {"role": "system", "content": obj_line}))
 
     phi = substitute((character.get("post_history_instructions") or "").strip(), char_name, user_name)
     if phi:

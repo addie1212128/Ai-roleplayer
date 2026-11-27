@@ -87,6 +87,7 @@
           <button id="shortcuts-btn" class="ghost" title="Keyboard shortcuts">⌨️</button>
           <button id="tts-btn" class="ghost" title="Read replies aloud">🔈 Off</button>
           <button id="memory-btn" class="ghost hidden" title="Memories — what the bot remembers">🧠</button>
+          <button id="objectives-btn" class="ghost hidden" title="Objectives — goals the story drives toward">🎯</button>
           <button id="branch-btn" class="ghost hidden" title="Branches — save & restore alternate timelines">🌿</button>
           <button id="settings-btn" class="ghost hidden" title="Story settings">⚙ Settings</button>
           <button id="edit-active-char" class="ghost hidden">Edit character</button>
@@ -280,6 +281,7 @@
       <label class="inline" style="gap:6px; color:var(--muted); font-size:13px"><input id="s-inner" type="checkbox" style="width:auto" /> Inner monologue — characters show private ((thoughts))</label>
       <label class="inline" style="gap:6px; color:var(--muted); font-size:13px"><input id="s-automem" type="checkbox" style="width:auto" /> Auto-memory — the bot extracts &amp; remembers key facts as you play (🧠 to view/edit)</label>
       <label class="inline" style="gap:6px; color:var(--muted); font-size:13px"><input id="s-autorel" type="checkbox" style="width:auto" /> Auto-relationship — the character's feelings &amp; mood drift with how the scene goes (💗 badge to adjust)</label>
+      <label class="inline" style="gap:6px; color:var(--muted); font-size:13px"><input id="s-autoobj" type="checkbox" style="width:auto" /> Auto-objectives — the bot marks your goals done/failed as the story resolves them (🎯 to manage)</label>
       <label class="field"><span>Scene <em>(where / when / who's present — set once for this story)</em></span><textarea id="s-scene" rows="2"></textarea></label>
       <div class="field">
         <span>Scene background <em>(a backdrop image shown behind the chat)</em></span>
@@ -338,6 +340,22 @@
         <div id="mem-char-list" class="mem-list"></div>
       </div>
       <div class="modal-actions"><span class="spacer"></span><button id="memory-cancel" class="ghost">Close</button></div>
+    </div>
+  </div>
+
+  <!-- Objectives -->
+  <div id="objectives-modal" class="modal hidden">
+    <div class="modal-card">
+      <h3>🎯 Objectives</h3>
+      <p class="hint">Goals the story drives toward. Active ones are woven into the scene; the
+        bot marks them done or failed as they resolve (toggle in Settings), or you can set the
+        status yourself. Click a goal's circle to cycle active → done → failed.</p>
+      <div class="gen-row">
+        <input id="obj-add-input" type="text" placeholder="Add a goal (e.g. “escape the city before dawn”)…" />
+        <button id="obj-add-btn" type="button" class="primary">Add</button>
+      </div>
+      <div id="obj-list" class="mem-list"></div>
+      <div class="modal-actions"><span class="spacer"></span><button id="objectives-cancel" class="ghost">Close</button></div>
     </div>
   </div>
 

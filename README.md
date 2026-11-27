@@ -38,6 +38,9 @@ Tavern character-card import.
   meter and a status label that grows from "wary allies" toward "old friends")
   and their **mood** drift on their own with how scenes play out, feed back into
   how they treat you, and are yours to nudge by hand from a badge above the composer.
+- 🎯 **Objectives** — give a story goals ("escape the city before dawn"); active
+  ones steer the scene, and the bot **marks them done or failed on its own** as
+  they resolve (or set the status yourself). The plot layer alongside memory & mood.
 - 🗂️ **Organize your library** — **tag** stories and filter the sidebar by tag,
   **pin** favorite stories and characters to the top, and **search** by name.
 - 🖼️ **Scene backgrounds** — set a per-story backdrop image that sits behind the
@@ -133,6 +136,8 @@ Your browser opens at **<http://localhost:8000>**. Pick a character and play.
 6. **🧠 Memories** (header) shows what the bot remembers — add/edit/pin facts for
    this story, or lasting ones the character carries into every story. With
    auto-memory on (Settings, default), it fills this in for you as you play.
+   **🎯 Objectives** (header) tracks the story's goals; the bot marks them done or
+   failed as it resolves them, or click a goal's circle to set its status yourself.
 7. **🌿 Branches** (header) save and restore alternate timelines; **⌨️** (or `?`)
    lists keyboard shortcuts (`←/→` swap versions, `R` regenerate, `G` guided,
    `C` focus the composer, `Esc` close a dialog).

@@ -64,6 +64,10 @@ const api = {
   deleteCharMemory: (cid, mid) => fetch(`/api/characters/${cid}/memories/${mid}`, { method: "DELETE", headers: authH() }),
   relationship: (id) => jget(`/api/stories/${id}/relationship`),
   setRelationship: (id, patch) => jsend(`/api/stories/${id}/relationship`, "PUT", patch),
+  objectives: (id) => jget(`/api/stories/${id}/objectives`),
+  addObjective: (id, text) => jsend(`/api/stories/${id}/objectives`, "POST", { text }),
+  updateObjective: (id, oid, patch) => jsend(`/api/stories/${id}/objectives/${oid}`, "PUT", patch),
+  deleteObjective: (id, oid) => fetch(`/api/stories/${id}/objectives/${oid}`, { method: "DELETE", headers: authH() }),
   listBranches: (id) => jget(`/api/stories/${id}/branches`),
   saveBranch: (id, name) => jsend(`/api/stories/${id}/branches`, "POST", { name }),
   restoreBranch: (id, bid) => jsend(`/api/stories/${id}/branches/${bid}/restore`, "POST"),
@@ -273,6 +277,7 @@ function updateHeader() {
   const open = !!state.story;
   $("#edit-active-char").classList.toggle("hidden", !char);
   $("#memory-btn").classList.toggle("hidden", !open);
+  $("#objectives-btn").classList.toggle("hidden", !open);
   $("#branch-btn").classList.toggle("hidden", !open);
   $("#settings-btn").classList.toggle("hidden", !open);
   $("#composer").classList.toggle("hidden", !open);
@@ -388,6 +393,10 @@ async function chatAction(action, userText, charId, note) {
             const d = obj.relationship.last_delta || 0;
             if (d) showToast((d > 0 ? "💗 " : "💔 ") + ((currentCharacter() || {}).name || "They") +
                              (d > 0 ? " warmed toward you" : " cooled toward you"));
+          }
+          if (obj.objective_updates && obj.objective_updates.length) {
+            const u = obj.objective_updates[0];
+            showToast((u.status === "done" ? "🎯 Objective complete: " : "🎯 Objective failed: ") + u.text);
           }
         }
       }
@@ -1146,6 +1155,89 @@ async function saveRelFromModal() {
   } catch (e) { showToast("⚠️ " + e.message); }
 }
 
+// ---------- objectives (story goals / quests) ----------
+const OBJ_ICON = { active: "⬜", done: "✅", failed: "❌" };
+const OBJ_NEXT = { active: "done", done: "failed", failed: "active" };
+
+async function openObjectivesModal() {
+  if (!state.story) return;
+  await renderObjectives();
+  $("#objectives-modal").classList.remove("hidden");
+  $("#obj-add-input").focus();
+}
+
+async function renderObjectives() {
+  let data;
+  try { data = await api.objectives(state.story.id); }
+  catch (e) { showToast("⚠️ " + e.message); return; }
+  state.story.objectives = data.objectives || [];
+  const box = $("#obj-list"); box.innerHTML = "";
+  if (!state.story.objectives.length) {
+    box.innerHTML = `<div class="hint">No goals yet. Add one above to give the story direction.</div>`;
+    return;
+  }
+  const rank = { active: 0, done: 1, failed: 2 };
+  const ordered = state.story.objectives.slice().sort((a, b) =>
+    ((rank[a.status] || 0) - (rank[b.status] || 0)) || ((a.created || 0) - (b.created || 0)));
+  for (const o of ordered) {
+    const row = document.createElement("div");
+    row.className = "mem-row obj-" + (o.status || "active");
+    const toggle = document.createElement("button");
+    toggle.className = "obj-status"; toggle.textContent = OBJ_ICON[o.status] || "⬜";
+    toggle.title = `Status: ${o.status || "active"} — click to cycle`;
+    toggle.onclick = () => cycleObjective(o);
+    row.appendChild(toggle);
+    const text = document.createElement("div");
+    text.className = "mem-text obj-text"; text.textContent = o.text;
+    row.appendChild(text);
+    const acts = document.createElement("div"); acts.className = "mem-acts";
+    const mk = (label, title, fn, cls) => {
+      const b = document.createElement("button");
+      b.className = "act " + (cls || ""); b.textContent = label; b.title = title; b.onclick = fn; return b;
+    };
+    acts.appendChild(mk("✎", "Edit", () => editObjective(o, row)));
+    acts.appendChild(mk("🗑", "Delete", () => deleteObjectiveItem(o), "del"));
+    row.appendChild(acts);
+    box.appendChild(row);
+  }
+}
+
+async function cycleObjective(o) {
+  const next = OBJ_NEXT[o.status || "active"] || "active";
+  try { await api.updateObjective(state.story.id, o.id, { status: next }); await renderObjectives(); }
+  catch (e) { showToast("⚠️ " + e.message); }
+}
+
+function editObjective(o, row) {
+  if (row.querySelector(".mem-edit")) return;
+  const textEl = row.querySelector(".obj-text");
+  const acts = row.querySelector(".mem-acts");
+  const input = document.createElement("input");
+  input.className = "mem-edit"; input.type = "text"; input.value = o.text;
+  textEl.replaceWith(input);
+  if (acts) acts.classList.add("hidden");
+  input.focus();
+  const commit = async () => {
+    const t = input.value.trim();
+    if (!t) { renderObjectives(); return; }
+    try { await api.updateObjective(state.story.id, o.id, { text: t }); } catch (e) { showToast("⚠️ " + e.message); }
+    renderObjectives();
+  };
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); commit(); }
+    else if (e.key === "Escape") { e.preventDefault(); renderObjectives(); }
+  });
+}
+
+async function deleteObjectiveItem(o) {
+  if (!confirm("Delete this objective?")) return;
+  try {
+    const r = await api.deleteObjective(state.story.id, o.id);
+    if (!r.ok) throw new Error("server " + r.status);
+    await renderObjectives();
+  } catch (e) { showToast("⚠️ " + e.message); }
+}
+
 // ---------- settings drawer ----------
 async function openSettings() {
   if (!state.story) return;
@@ -1169,6 +1261,7 @@ async function openSettings() {
   $("#s-inner").checked = !!s.inner_monologue;
   $("#s-automem").checked = s.auto_memory !== false;   // default on
   $("#s-autorel").checked = s.auto_relationship !== false;  // default on
+  $("#s-autoobj").checked = s.auto_objectives !== false;    // default on
   $("#s-scene").value = state.story.scene || "";
   $("#s-tags").value = (state.story.tags || []).join(", ");
   renderBgPreview();
@@ -1219,6 +1312,7 @@ async function saveSettings() {
     ...currentSamplerInputs(),
     rag_enabled: $("#s-rag").checked, embed_model: $("#s-embed").value.trim() || "nomic-embed-text",
     auto_memory: $("#s-automem").checked, auto_relationship: $("#s-autorel").checked,
+    auto_objectives: $("#s-autoobj").checked,
   };
   const tags = [...new Set($("#s-tags").value.split(",").map((t) => t.trim()).filter(Boolean))];
   const patch = { model: $("#s-model").value, persona_id: $("#s-persona").value || null, settings, scene: $("#s-scene").value, tags };
@@ -1416,6 +1510,17 @@ function init() {
     $("#rel-band").textContent = affinityBand(e.target.value);
   });
   bindModal("#rel-modal", []);
+
+  // objectives (story goals / quests)
+  $("#objectives-btn").onclick = openObjectivesModal;
+  $("#objectives-cancel").onclick = () => $("#objectives-modal").classList.add("hidden");
+  $("#obj-add-btn").onclick = async () => {
+    const t = $("#obj-add-input").value.trim(); if (!t || !state.story) return;
+    try { await api.addObjective(state.story.id, t); $("#obj-add-input").value = ""; await renderObjectives(); }
+    catch (e) { showToast("⚠️ " + e.message); }
+  };
+  $("#obj-add-input").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("#obj-add-btn").click(); } });
+  bindModal("#objectives-modal", []);
 
   // settings drawer
   $("#settings-btn").onclick = openSettings;

@@ -69,6 +69,8 @@ def start_fake_ollama(port):
                 return JSONResponse({"message": {"content":
                     '{"affinity_delta": 5, "status": "warming up", "mood": "Calm", "reason": "pleasant chat"}'},
                     "done": True})
+            if "objective tracker" in sysmsg:
+                return JSONResponse({"message": {"content": '{"completed": [], "failed": []}'}, "done": True})
             return JSONResponse({"message": {"content": "- summary."}, "done": True})
 
         async def gen():
@@ -224,6 +226,7 @@ def main():
         check("UI: tags field present", page.locator("#s-tags").count() == 1)
         check("UI: auto-memory toggle present", page.locator("#s-automem").count() == 1)
         check("UI: auto-relationship toggle present", page.locator("#s-autorel").count() == 1)
+        check("UI: auto-objectives toggle present", page.locator("#s-autoobj").count() == 1)
         check("UI: scene-background controls present",
               page.locator("#s-bg-preview").count() == 1 and page.locator("#s-bg-upload").count() == 1
               and page.locator("#s-bg-clear").count() == 1)
@@ -290,6 +293,25 @@ def main():
             "document.querySelector('#rel-badge') && document.querySelector('#rel-badge').textContent.includes('test allies')",
             timeout=4000)
         check("UI: badge reflects the saved relationship", "test allies" in page.inner_text("#rel-badge"))
+
+        # ---- objectives: open, add a goal, cycle its status ----
+        check("UI: objectives button present", page.locator("#objectives-btn").count() == 1)
+        page.click("#objectives-btn")
+        page.wait_for_selector("#objectives-modal:not(.hidden)", timeout=3000)
+        check("UI: objectives modal opens", page.locator("#obj-add-input").count() == 1)
+        page.fill("#obj-add-input", "Reach the lighthouse")
+        page.click("#obj-add-btn")
+        page.wait_for_function(
+            "[...document.querySelectorAll('#obj-list .obj-text')].some(e => e.textContent.includes('lighthouse'))",
+            timeout=4000)
+        check("UI: objective added + listed",
+              page.evaluate("[...document.querySelectorAll('#obj-list .obj-text')].some(e => e.textContent.includes('lighthouse'))"))
+        page.locator("#obj-list .mem-row .obj-status").first.click()
+        page.wait_for_function("!!document.querySelector('#obj-list .mem-row.obj-done')", timeout=4000)
+        check("UI: objective cycles to done", page.locator("#obj-list .mem-row.obj-done").count() >= 1)
+        page.keyboard.press("Escape")
+        page.wait_for_function("document.querySelector('#objectives-modal').classList.contains('hidden')", timeout=3000)
+        check("UI: Escape closes objectives", page.locator("#objectives-modal.hidden").count() == 1)
 
         # character editor opens with advanced fields
         page.click("#edit-active-char")

@@ -291,6 +291,12 @@ img.av { width: 30px; height: 30px; border-radius: 8px; object-fit: cover; displ
 .mem-acts .act.del:hover { color: var(--danger); }
 .mem-acts .act.pin.on { color: var(--accent); }
 
+/* ---------- Objectives ---------- */
+.obj-status { background: none; border: none; cursor: pointer; font-size: 16px; padding: 0 2px; flex: none; line-height: 1; }
+.mem-row.obj-done .obj-text { text-decoration: line-through; opacity: .7; }
+.mem-row.obj-failed .obj-text { text-decoration: line-through; opacity: .55; color: var(--danger); }
+.mem-row.obj-done { border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); }
+
 /* ---------- Greeting chooser ---------- */
 .greet-option { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; margin-bottom: 8px; cursor: pointer; line-height: 1.5; }
 .greet-option:hover { border-color: var(--accent); background: var(--panel-2); }

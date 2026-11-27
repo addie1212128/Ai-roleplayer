@@ -394,6 +394,20 @@ def test_relationship_logic():
           "Aria" in line and "Sam" in line and "close friends" in line and "attached" in line, line)
 
 
+def test_objectives_logic():
+    from app import objectives as obj
+    o1 = obj.default_objective("escape the city")
+    check("obj: default is active", o1["status"] == "active" and o1["text"] == "escape the city")
+    objs = [o1, {"id": "x", "text": "done one", "status": "done"}]
+    check("obj: active() filters to active", [o["id"] for o in obj.active(objs)] == [o1["id"]])
+    check("obj: parse object", (obj._extract_json_object('x {"completed":[1],"failed":[2]} y') or {}).get("completed") == [1])
+    check("obj: nums coerces ints/digit-strings", obj._nums([1, "2", "x", 3]) == [1, 2, 3])
+    check("obj: line empty when none active", context.objectives_line([{"text": "t", "status": "done"}], "Aria") == "")
+    oline = context.objectives_line([{"text": "find the key", "status": "active"},
+                                     {"text": "nope", "status": "failed"}], "Aria")
+    check("obj: line lists active only", "find the key" in oline and "nope" not in oline and "objective" in oline.lower(), oline)
+
+
 # ============================================================ integration test
 
 _last_payload = {}
@@ -440,6 +454,8 @@ def _start_fake_ollama(port):
                 return JSONResponse({"message": {"content":
                     '{"affinity_delta": 8, "status": "budding trust", "mood": "Happy", "reason": "shared a warm moment"}'},
                     "done": True})
+            if "objective tracker" in sysmsg:         # objective-assessment path -> JSON object
+                return JSONResponse({"message": {"content": '{"completed": [1], "failed": []}'}, "done": True})
             return JSONResponse({"message": {"content": "- A thing happened."}, "done": True})
         _last_payload.clear()
         _last_payload.update(body)  # record only the streaming RP request
@@ -896,6 +912,56 @@ def test_integration():
     grel = client.get(f"/api/stories/{gstory['id']}/relationship").json()
     check("api: group story relationship flagged is_group", grel.get("is_group") is True)
 
+    # --- objectives: CRUD + injection + auto-resolve ------------------------
+    ostory = client.post("/api/stories", json={"title": "Obj", "character_id": char["id"],
+                                               "character_name": "Aria", "model": "mistral-nemo:12b",
+                                               "messages": [{"role": "assistant", "content": "Welcome in."}]}).json()
+    o1 = client.post(f"/api/stories/{ostory['id']}/objectives", json={"text": "Find the hidden key."}).json()
+    check("api: add objective (active)", o1.get("ok") and o1["objective"]["status"] == "active")
+    oid = o1["objective"]["id"]
+    listed = client.get(f"/api/stories/{ostory['id']}/objectives").json()
+    check("api: objective listed + auto flag",
+          listed["objectives"][0]["id"] == oid and listed.get("auto_objectives") is True)
+    dbg3 = client.get(f"/api/debug/prompt?story_id={ostory['id']}").json()
+    allc3 = "\n".join(m["content"] for m in dbg3["messages"])
+    check("api: active objective injected into prompt",
+          "Find the hidden key." in allc3 and "objective" in allc3.lower(), allc3[:200])
+    client.put(f"/api/stories/{ostory['id']}/objectives/{oid}", json={"status": "done"})
+    check("api: objective status set",
+          client.get(f"/api/stories/{ostory['id']}/objectives").json()["objectives"][0]["status"] == "done")
+    dbg3b = client.get(f"/api/debug/prompt?story_id={ostory['id']}").json()
+    check("api: a done objective is not injected",
+          not any("Find the hidden key." in m["content"] for m in dbg3b["messages"]))
+    check("api: invalid objective status rejected",
+          client.put(f"/api/stories/{ostory['id']}/objectives/{oid}", json={"status": "bogus"}).status_code == 400)
+    check("api: delete objective", client.delete(f"/api/stories/{ostory['id']}/objectives/{oid}").json().get("ok"))
+    check("api: objective gone", client.get(f"/api/stories/{ostory['id']}/objectives").json()["objectives"] == [])
+
+    # auto-resolve: an active objective + enough turns -> the model marks it done
+    aseed = [{"role": "assistant", "content": "The gate looms."}]
+    for i in range(2):
+        aseed.append({"role": "user", "content": f"I search {i}"})
+        aseed.append({"role": "assistant", "content": f"you look around {i}"})
+    aostory = client.post("/api/stories", json={"title": "AObj", "character_id": char["id"],
+                                                "character_name": "Aria", "model": "mistral-nemo:12b",
+                                                "messages": aseed}).json()
+    client.post(f"/api/stories/{aostory['id']}/objectives", json={"text": "Open the gate."})
+    r = client.post("/api/chat", json={"story_id": aostory["id"], "action": "send", "user_message": "I heave the gate open"})
+    odone = [json.loads(l[6:]) for l in r.text.splitlines() if l.startswith("data: ") and '"done"' in l]
+    check("api: objective_updates returned on the turn",
+          odone and odone[-1].get("objective_updates") and odone[-1]["objective_updates"][0]["status"] == "done",
+          r.text[-200:])
+    check("api: objective auto-marked done",
+          client.get(f"/api/stories/{aostory['id']}/objectives").json()["objectives"][0]["status"] == "done")
+    # auto-objectives OFF halts it
+    aostory2 = client.post("/api/stories", json={"title": "AObj2", "character_id": char["id"],
+                                                 "character_name": "Aria", "model": "mistral-nemo:12b",
+                                                 "messages": aseed, "settings": {"auto_objectives": False}}).json()
+    client.post(f"/api/stories/{aostory2['id']}/objectives", json={"text": "Open the gate."})
+    client.post("/api/chat", json={"story_id": aostory2["id"], "action": "send", "user_message": "I heave the gate open"})
+    check("api: auto-objectives off keeps it active",
+          client.get(f"/api/stories/{aostory2['id']}/objectives").json()["objectives"][0]["status"] == "active")
+
 
 def main():
     print("Running AI Roleplayer backend self-test...\n")
@@ -904,7 +970,7 @@ def main():
                test_macro_resolution, test_depth_zero_and_est, test_cards_hardening,
                test_cards, test_rag, test_paper_features, test_ban_phrases,
                test_storage_atomic, test_storage_id_safety, test_memory_logic,
-               test_relationship_logic, test_integration]:
+               test_relationship_logic, test_objectives_logic, test_integration]:
         try:
             fn()
         except Exception as e:
