@@ -253,17 +253,21 @@ therefore this app) can run:
 2. **Convert to GGUF** with `llama.cpp`'s conversion script.
 3. **Quantize** — `Q4_K_M` (small/fast, great default), `Q5_K_M` (a bit nicer),
    or `Q8_0` (highest quality, bigger). A 12B at Q4_K_M runs on ~10–12GB VRAM.
-4. **Write an Ollama `Modelfile`:**
+4. **Write an Ollama `Modelfile`** (or just use the ready-made
+   [`training/roleplay.Modelfile`](training/roleplay.Modelfile) — a tuned
+   Mistral-Nemo `[INST]` recipe with the right stop tokens):
    ```
    FROM ./your-model-Q4_K_M.gguf
    TEMPLATE """{{ .System }} ... """   # match your base's chat template
    PARAMETER temperature 0.9
    PARAMETER stop "<|im_end|>"
    ```
-5. **Register it:** `ollama create my-roleplayer -f Modelfile`
+5. **Register it:** drop that Modelfile next to your `.gguf`, then
+   `ollama create my-roleplayer -f roleplay.Modelfile`
 6. **Done** — `my-roleplayer` now appears in this app's **⚙ Settings → model**
-   dropdown. Pick it and play. The app auto-applies a sampler preset; tweak in
-   the advanced panel.
+   dropdown. Pick it and play. The app auto-applies a Nemo-tuned sampler preset
+   for the `my-roleplayer` name (temperature 0.8, `min_p` 0.08); tweak in the
+   advanced panel.
 
 > Disk/RAM for conversion: keep ~32GB system RAM free (64GB for 14B+) and lots
 > of free disk for the intermediate float16 files.

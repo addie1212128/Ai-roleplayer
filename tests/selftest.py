@@ -42,6 +42,8 @@ def test_samplers():
     s = preset_for("mistral-nemo:12b")
     check("preset: nemo min_p=0.08", s["min_p"] == 0.08)
     check("preset: cydonia repeat_penalty=1.0", preset_for("hf.co/x/Cydonia-24B")["repeat_penalty"] == 1.0)
+    check("preset: custom roleplay model tuned (name lacks 'nemo')",
+          preset_for("my-roleplayer:latest")["min_p"] == 0.08 and preset_for("my-roleplayer")["temperature"] == 0.8)
     check("preset: unknown falls back to defaults", preset_for("something-random")["temperature"] == DEFAULTS["temperature"])
     opts = build_options({"num_ctx": 16384, "temperature": 1.0, "keep_alive": "30m", "model": "x", "bogus": 1})
     check("build_options keeps num_ctx", opts.get("num_ctx") == 16384)
