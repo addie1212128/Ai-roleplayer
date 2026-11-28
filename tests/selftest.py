@@ -408,6 +408,24 @@ def test_objectives_logic():
     check("obj: line lists active only", "find the key" in oline and "nope" not in oline and "objective" in oline.lower(), oline)
 
 
+def test_writing_quality():
+    s = context.writing_directives({"style": "noir", "length": "brief", "vary_openings": False}, [])
+    check("writing: style + length injected",
+          "noir" in s.lower() and "paragraph" in s.lower() and "Writing direction" in s, s)
+    check("writing: unknown style ignored", context.writing_directives({"style": "zzz"}, []) == "")
+    hist = [{"role": "assistant", "content": "She smiles warmly at you there."},
+            {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": "She smiles again, softer now friend."}]
+    s2 = context.writing_directives({"vary_openings": True}, hist)
+    check("writing: vary-openings nudge lists recent openings",
+          "Vary your sentence openings" in s2 and "She smiles" in s2, s2)
+    check("writing: nothing to say -> empty",
+          context.writing_directives({"vary_openings": False}, hist) == "")
+    check("writing: recent_openings dedupes + limits",
+          context.recent_openings([{"role": "assistant", "content": "A b c d e"},
+                                    {"role": "assistant", "content": "A b c zz"}], n=3, words=3) == ["A b c"])
+
+
 # ============================================================ integration test
 
 _last_payload = {}
@@ -962,6 +980,20 @@ def test_integration():
     check("api: auto-objectives off keeps it active",
           client.get(f"/api/stories/{aostory2['id']}/objectives").json()["objectives"][0]["status"] == "active")
 
+    # --- writing quality: style / length / anti-repetition flow to the prompt
+    wstory = client.post("/api/stories", json={"title": "Write", "character_id": char["id"],
+                                               "character_name": "Aria", "model": "mistral-nemo:12b",
+                                               "messages": [{"role": "assistant", "content": "Rain taps the window softly."},
+                                                            {"role": "user", "content": "hi"},
+                                                            {"role": "assistant", "content": "Rain taps the glass again now."}]}).json()
+    client.put(f"/api/stories/{wstory['id']}/meta",
+               json={"settings": {"style": "noir", "length": "long", "vary_openings": True}})
+    dbgw = client.get(f"/api/debug/prompt?story_id={wstory['id']}").json()
+    allcw = "\n".join(m["content"] for m in dbgw["messages"])
+    check("api: writing style injected", "noir" in allcw.lower() and "Writing direction" in allcw, allcw[:160])
+    check("api: anti-repetition lists a recent opening",
+          "Vary your sentence openings" in allcw and "Rain taps" in allcw)
+
 
 def main():
     print("Running AI Roleplayer backend self-test...\n")
@@ -970,7 +1002,8 @@ def main():
                test_macro_resolution, test_depth_zero_and_est, test_cards_hardening,
                test_cards, test_rag, test_paper_features, test_ban_phrases,
                test_storage_atomic, test_storage_id_safety, test_memory_logic,
-               test_relationship_logic, test_objectives_logic, test_integration]:
+               test_relationship_logic, test_objectives_logic, test_writing_quality,
+               test_integration]:
         try:
             fn()
         except Exception as e:

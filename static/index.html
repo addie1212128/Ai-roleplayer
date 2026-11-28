@@ -100,6 +100,8 @@
           <h2>Start a roleplay</h2>
           <p>Choose a character on the left — or create/import one — to begin an
           adventure. Your stories save automatically as you play.</p>
+          <button id="empty-new-char" class="primary">＋ Create a character</button>
+          <p class="hint">Tip: press <kbd>?</kbd> any time for keyboard shortcuts.</p>
         </div>
       </div>
 
@@ -294,6 +296,32 @@
         </div>
       </div>
       <label class="field"><span>Banned words &amp; phrases <em>(one per line — the AI rewrites around these; great for killing clichés)</em></span><textarea id="s-ban" rows="3" placeholder="shiver down the spine&#10;barely above a whisper&#10;eyes sparkling with mischief"></textarea></label>
+      <div class="row">
+        <label class="field" style="flex:1">
+          <span>Writing style</span>
+          <select id="s-style">
+            <option value="">Default (match the greeting)</option>
+            <option value="cinematic">Cinematic</option>
+            <option value="noir">Noir</option>
+            <option value="purple">Purple prose</option>
+            <option value="terse">Terse &amp; punchy</option>
+            <option value="literary">Literary</option>
+            <option value="pulp">Pulp action</option>
+            <option value="comedic">Comedic</option>
+            <option value="poetic">Poetic</option>
+          </select>
+        </label>
+        <label class="field" style="flex:1">
+          <span>Reply length</span>
+          <select id="s-length">
+            <option value="">Default</option>
+            <option value="brief">Brief</option>
+            <option value="medium">Medium</option>
+            <option value="long">Long</option>
+          </select>
+        </label>
+      </div>
+      <label class="inline" style="gap:6px; color:var(--muted); font-size:13px"><input id="s-varyopenings" type="checkbox" style="width:auto" /> Vary openings — nudge the AI away from starting replies the same way (anti-repetition)</label>
       <details>
         <summary>Advanced samplers</summary>
         <div class="row">

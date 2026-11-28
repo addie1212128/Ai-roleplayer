@@ -464,6 +464,70 @@ def objectives_line(objectives: list[dict], char_name: str) -> str:
             f"checklist: {items}]")
 
 
+# ---------------------------------------------------------------------------
+# writing quality: selectable style, reply length, dynamic anti-repetition
+# ---------------------------------------------------------------------------
+
+STYLE_DIRECTIVES = {
+    "cinematic": "cinematic — vivid sensory detail, strong visual framing, present-tense immediacy",
+    "noir": "noir — terse, moody, shadowed and world-weary, with sharp hardboiled dialogue",
+    "purple": "lush and ornate (purple prose) — rich metaphor and elaborate description",
+    "terse": "terse and punchy — short sentences, minimal description, fast momentum",
+    "literary": "literary — measured, character-interior, precise diction",
+    "pulp": "pulp action — high energy, bold verbs, propulsive pacing",
+    "comedic": "lightly comedic — wit, timing and playful banter, without breaking the scene",
+    "poetic": "poetic — lyrical rhythm and imagery while staying in the scene",
+}
+
+LENGTH_DIRECTIVES = {
+    "brief": "keep this reply short — a single tight paragraph",
+    "medium": "keep this reply to roughly two paragraphs",
+    "long": "write a fuller, immersive reply of three or more paragraphs",
+}
+
+
+def recent_openings(history: list[dict], n: int = 3, words: int = 5) -> list[str]:
+    """The opening few words of the most recent assistant replies (deduped),
+    used to nudge the model away from starting every reply the same way."""
+    outs: list[str] = []
+    seen: set[str] = set()
+    for m in reversed(history or []):
+        if m.get("role") != "assistant":
+            continue
+        ws = (m.get("content") or "").strip().split()
+        if not ws:
+            continue
+        frag = " ".join(ws[:words])
+        k = frag.lower()
+        if k and k not in seen:
+            seen.add(k)
+            outs.append(frag)
+        if len(outs) >= n:
+            break
+    return outs
+
+
+def writing_directives(settings: dict, history: list[dict]) -> str:
+    """One combined '[Writing direction — …]' line from the story's style/length
+    choices and a dynamic anti-repetition nudge. Empty when nothing applies."""
+    parts: list[str] = []
+    style = str(settings.get("style") or "").lower()
+    if style in STYLE_DIRECTIVES:
+        parts.append("Style: " + STYLE_DIRECTIVES[style] + ".")
+    length = str(settings.get("length") or "").lower()
+    if length in LENGTH_DIRECTIVES:
+        parts.append("Length: " + LENGTH_DIRECTIVES[length] + ".")
+    if settings.get("vary_openings", True):
+        opens = recent_openings(history)
+        if len(opens) >= 2:
+            quoted = "; ".join(f'"{o}…"' for o in opens)
+            parts.append(f"Vary your sentence openings — recent replies began {quoted}; "
+                         f"open this one differently.")
+    if not parts:
+        return ""
+    return "[Writing direction — " + " ".join(parts) + "]"
+
+
 def summaries_block(summaries: list[dict]) -> str:
     if not summaries:
         return ""
@@ -575,6 +639,10 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
     obj_line = objectives_line(story.get("objectives"), char_name)
     if obj_line:
         depth_injections.append((3, {"role": "system", "content": obj_line}))
+
+    wd = writing_directives(settings, history_all)
+    if wd:
+        depth_injections.append((1, {"role": "system", "content": wd}))
 
     phi = substitute((character.get("post_history_instructions") or "").strip(), char_name, user_name)
     if phi:

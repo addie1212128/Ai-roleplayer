@@ -28,6 +28,10 @@ Tavern character-card import.
 - 💬 **Immersive streaming** — in-character replies that type out live, actions
   in *italics*, with a scope-controlled prompt that stops the model speaking for
   you or breaking character. Optional **text-to-speech** reads replies aloud.
+- ✍️ **Writing-quality controls** — pick a **writing style** (cinematic, noir,
+  purple prose, terse, literary, pulp, comedic, poetic), a **reply length**, and
+  a dynamic **anti-repetition** nudge that keeps the AI from opening every reply
+  the same way — all per story.
 - 🔄 **Full control of each reply** — **swipe** for alternates, **regenerate**,
   **guided regenerate** (redo a reply with a one-off note like "shorter, angrier"),
   **continue**, **edit** any message, **copy** it, or **delete from** a point.
@@ -140,7 +144,8 @@ Your browser opens at **<http://localhost:8000>**. Pick a character and play.
    failed as it resolves them, or click a goal's circle to set its status yourself.
 7. **🌿 Branches** (header) save and restore alternate timelines; **⌨️** (or `?`)
    lists keyboard shortcuts (`←/→` swap versions, `R` regenerate, `G` guided,
-   `C` focus the composer, `Esc` close a dialog).
+   `C` composer, `M` memories, `O` objectives, `B` branches, `,` settings,
+   `Esc` close a dialog).
 
 ### Tips for a smart, immersive bot
 - **The context size matters most.** The app defaults to 16K; raise it (Settings)

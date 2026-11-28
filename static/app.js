@@ -530,6 +530,10 @@ const SHORTCUTS = [
   ["R", "Regenerate last reply"],
   ["G", "Guided regenerate (give a note)"],
   ["C", "Focus the composer"],
+  ["M", "Memories"],
+  ["O", "Objectives"],
+  ["B", "Branches"],
+  [",", "Story settings"],
   ["Esc", "Close dialog / cancel"],
   ["?", "Show this list"],
 ];
@@ -552,6 +556,10 @@ function bindShortcuts() {
     if (!state.story || state.streaming) return;
     const i = _lastIdx();
     if (e.key === "c") { e.preventDefault(); const inp = $("#input"); if (inp) inp.focus(); return; }
+    if (e.key === "m") { e.preventDefault(); openMemoryModal(); return; }
+    if (e.key === "o") { e.preventDefault(); openObjectivesModal(); return; }
+    if (e.key === "b") { e.preventDefault(); openBranchModal(); return; }
+    if (e.key === ",") { e.preventDefault(); openSettings(); return; }
     if (e.key === "r") { if (_lastIsAssistant()) { e.preventDefault(); chatAction("regenerate"); } return; }
     if (e.key === "g") { if (_lastIsAssistant()) { e.preventDefault(); const b = $("#messages .msg.ai:last-child .bubble"); if (b) startGuide(i, b); } return; }
     if (e.key === "ArrowLeft") { if (_lastIsAssistant()) { e.preventDefault(); swipe(i, -1); } return; }
@@ -1262,6 +1270,9 @@ async function openSettings() {
   $("#s-automem").checked = s.auto_memory !== false;   // default on
   $("#s-autorel").checked = s.auto_relationship !== false;  // default on
   $("#s-autoobj").checked = s.auto_objectives !== false;    // default on
+  $("#s-style").value = s.style || "";
+  $("#s-length").value = s.length || "";
+  $("#s-varyopenings").checked = s.vary_openings !== false; // default on
   $("#s-scene").value = state.story.scene || "";
   $("#s-tags").value = (state.story.tags || []).join(", ");
   renderBgPreview();
@@ -1313,6 +1324,7 @@ async function saveSettings() {
     rag_enabled: $("#s-rag").checked, embed_model: $("#s-embed").value.trim() || "nomic-embed-text",
     auto_memory: $("#s-automem").checked, auto_relationship: $("#s-autorel").checked,
     auto_objectives: $("#s-autoobj").checked,
+    style: $("#s-style").value, length: $("#s-length").value, vary_openings: $("#s-varyopenings").checked,
   };
   const tags = [...new Set($("#s-tags").value.split(",").map((t) => t.trim()).filter(Boolean))];
   const patch = { model: $("#s-model").value, persona_id: $("#s-persona").value || null, settings, scene: $("#s-scene").value, tags };
@@ -1415,6 +1427,7 @@ function init() {
 
   // character modal
   $("#new-char-btn").onclick = () => openCharModal(null);
+  { const enc = $("#empty-new-char"); if (enc) enc.onclick = () => openCharModal(null); }  // first-run CTA
   $("#edit-active-char").onclick = () => { const c = currentCharacter(); if (c) openCharModal(c); };
   $("#char-cancel").onclick = closeCharModal;
   $("#char-save").onclick = saveCharFromModal;

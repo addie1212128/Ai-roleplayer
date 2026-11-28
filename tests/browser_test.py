@@ -128,6 +128,7 @@ def main():
         page.wait_for_selector("#character-list .list-item", timeout=5000)
         n = page.locator("#character-list .list-item").count()
         check("UI: characters listed", n >= 1, f"count={n}")
+        check("UI: empty-state quick-start button", page.locator("#empty-new-char").count() == 1)
 
         # start a story with the first character
         page.locator("#character-list .list-item").first.click()
@@ -174,6 +175,13 @@ def main():
         page.click("#shortcuts-btn")
         page.wait_for_function("!document.querySelector('#toast').classList.contains('hidden')", timeout=3000)
         check("UI: shortcuts toast shows", "Shortcuts" in page.inner_text("#toast"))
+        # keyboard shortcut: 'o' opens the objectives drawer
+        page.click("#active-name")  # move focus off any control
+        page.keyboard.press("o")
+        page.wait_for_selector("#objectives-modal:not(.hidden)", timeout=3000)
+        check("UI: 'o' shortcut opens objectives", page.locator("#objectives-modal:not(.hidden)").count() == 1)
+        page.keyboard.press("Escape")
+        page.wait_for_function("document.querySelector('#objectives-modal').classList.contains('hidden')", timeout=3000)
 
         # chat branching: save the current timeline, see it listed, restore it
         page.on("dialog", lambda d: d.accept())  # auto-accept restore/delete confirms
@@ -227,6 +235,9 @@ def main():
         check("UI: auto-memory toggle present", page.locator("#s-automem").count() == 1)
         check("UI: auto-relationship toggle present", page.locator("#s-autorel").count() == 1)
         check("UI: auto-objectives toggle present", page.locator("#s-autoobj").count() == 1)
+        check("UI: writing style + length + vary-openings controls",
+              page.locator("#s-style").count() == 1 and page.locator("#s-length").count() == 1
+              and page.locator("#s-varyopenings").count() == 1)
         check("UI: scene-background controls present",
               page.locator("#s-bg-preview").count() == 1 and page.locator("#s-bg-upload").count() == 1
               and page.locator("#s-bg-clear").count() == 1)
