@@ -219,6 +219,16 @@
         <label class="field"><span>Living situation</span><input id="c-living" type="text" /></label>
       </details>
       <details>
+        <summary>Worldbuilding &amp; GM sections (optional) — setting, rules, NPCs, intimate</summary>
+        <p class="hint">Longer free-form sections, added to the prompt as labelled <code>[SECTION]</code> blocks (great for a Game-Master / sandbox-RPG character). You can use <code>{{char}}</code> and <code>{{user}}</code> in any of these.</p>
+        <label class="field"><span>Setting <em>(time period, world type, genre rules)</em></span><textarea id="c-setting" rows="3"></textarea></label>
+        <label class="field"><span>About {{user}} <em>(how the character sees you, shared history, what you pick at the start)</em></span><textarea id="c-about-user" rows="3"></textarea></label>
+        <label class="field"><span>Rules <em>(GM constraints — e.g. “no modern tech”, “introduce every NPC”)</em></span><textarea id="c-rules" rows="3"></textarea></label>
+        <label class="field"><span>Other characters / NPCs <em>(secondary characters the bot can bring in)</em></span><textarea id="c-npcs" rows="2"></textarea></label>
+        <label class="field"><span>Intimate profile <em>(NSFW — orientation, experience, turn-ons/offs, boundaries; leave blank if N/A)</em></span><textarea id="c-intimate" rows="2"></textarea></label>
+        <label class="field"><span>Additional context <em>(anything else — extra worldbuilding or notes)</em></span><textarea id="c-extra-notes" rows="2"></textarea></label>
+      </details>
+      <details>
         <summary>Default generation settings (optional) — this character's own creativity &amp; length</summary>
         <p class="hint">Used as this character's defaults when a story doesn't set its own. Leave blank to use the model's preset.</p>
         <div class="row">

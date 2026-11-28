@@ -53,6 +53,10 @@ Tavern character-card import.
   you're stuck), **✨ generate a character** from a one-line concept, a
   **light/dark theme**, **story search**, and **keyboard shortcuts** (press `?`).
 - 🧑 **Personas** — tell the AI who *you* are for better, more personal replies.
+- 🧩 **Deep character cards** — beyond the basics, give a character structured
+  **worldbuilding / GM sections** (setting, rules, other characters & NPCs, an
+  intimate profile, how they see you) that drop into the prompt as labelled
+  blocks — ideal for a game-master or sandbox-RPG character.
 - 📥 **Import community characters** — load Tavern / SillyTavern **V2 & V3 cards**
   (`.json` or `.png`), so thousands of existing characters just work. Export too.
 - 💾 **Export & backup** — download any story (JSON to re-import, or a readable

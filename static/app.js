@@ -823,7 +823,8 @@ function openCharModal(char) {
   const lbSel = $("#c-lorebook");
   lbSel.innerHTML = `<option value="">None</option>` + state.lorebooks.map((b) => `<option value="${b.id}">${escapeHtml(b.name)}</option>`).join("");
   lbSel.value = g("lorebook_id");
-  const pf = { "c-age": "age", "c-gender": "gender", "c-career": "career", "c-aspiration": "aspiration", "c-traits": "traits", "c-skills": "skills", "c-speech": "speech_style", "c-relationships": "relationships", "c-living": "living" };
+  const pf = { "c-age": "age", "c-gender": "gender", "c-career": "career", "c-aspiration": "aspiration", "c-traits": "traits", "c-skills": "skills", "c-speech": "speech_style", "c-relationships": "relationships", "c-living": "living",
+    "c-setting": "setting", "c-about-user": "about_user", "c-rules": "rules", "c-intimate": "intimate", "c-npcs": "npcs", "c-extra-notes": "extra_notes" };
   for (const [id, key] of Object.entries(pf)) $("#" + id).value = g(key);
   const ds = (char && char.default_settings) || {};
   $("#c-def-temp").value = ds.temperature != null ? ds.temperature : "";
@@ -872,6 +873,9 @@ async function saveCharFromModal() {
     traits: $("#c-traits").value.trim(), skills: $("#c-skills").value.trim(),
     speech_style: $("#c-speech").value.trim(), relationships: $("#c-relationships").value.trim(),
     living: $("#c-living").value.trim(),
+    setting: $("#c-setting").value.trim(), about_user: $("#c-about-user").value.trim(),
+    rules: $("#c-rules").value.trim(), intimate: $("#c-intimate").value.trim(),
+    npcs: $("#c-npcs").value.trim(), extra_notes: $("#c-extra-notes").value.trim(),
     default_settings: Object.keys(ds).length ? ds : null,
   };
   await api.saveCharacter(char);

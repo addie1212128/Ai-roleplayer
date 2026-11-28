@@ -92,6 +92,13 @@ class Character(BaseModel):
     speech_style: str = ""
     relationships: str = ""
     living: str = ""
+    # Longer, free-form card sections (GM / worldbuilding style)
+    setting: str = ""
+    about_user: str = ""
+    rules: str = ""
+    intimate: str = ""
+    npcs: str = ""
+    extra_notes: str = ""
 
 
 class StoryCreate(BaseModel):

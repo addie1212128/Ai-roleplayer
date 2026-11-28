@@ -163,6 +163,30 @@ def _profile_block(character: dict) -> str:
     return ("\n" + "\n".join(lines)) if lines else ""
 
 
+# Longer, free-form card sections (GM / worldbuilding style). Each renders as a
+# labelled [SECTION] block appended to the system prompt, only when filled in.
+# Macros ({{char}}/{{user}}) inside the values resolve with the rest of the block.
+_CARD_SECTIONS = [
+    ("SETTING", "setting"),
+    ("ABOUT {{user}}", "about_user"),
+    ("RULES", "rules"),
+    ("INTIMATE PROFILE", "intimate"),
+    ("OTHER CHARACTERS", "npcs"),
+    ("ADDITIONAL CONTEXT", "extra_notes"),
+]
+
+
+def character_sections(character: dict) -> str:
+    """Render the character's extra worldbuilding/GM sections as labelled blocks,
+    appended after the main system block. Empty string when none are filled."""
+    blocks = []
+    for label, key in _CARD_SECTIONS:
+        val = str(character.get(key) or "").strip()
+        if val:
+            blocks.append(f"[{label}]\n{val}")
+    return ("\n\n" + "\n\n".join(blocks)) if blocks else ""
+
+
 def build_system_block(character: dict, persona: Optional[dict]) -> str:
     desc = (character.get("description") or "").strip()
     personality = (character.get("personality") or "").strip()
@@ -195,9 +219,8 @@ def build_system_block(character: dict, persona: Optional[dict]) -> str:
         _DEFAULT_SYSTEM,
     )
     override = (character.get("system_prompt") or "").strip()
-    if override:
-        return override.replace("{{original}}", default)
-    return default
+    base = override.replace("{{original}}", default) if override else default
+    return base + character_sections(character)
 
 
 # ---------------------------------------------------------------------------

@@ -329,6 +329,9 @@ def main():
         page.wait_for_selector("#char-modal:not(.hidden)", timeout=3000)
         check("UI: char editor has example field", page.locator("#c-example").count() == 1)
         check("UI: char editor has profile fields", page.locator("#c-career").count() == 1)
+        check("UI: char editor has worldbuilding/GM sections",
+              page.locator("#c-setting").count() == 1 and page.locator("#c-rules").count() == 1
+              and page.locator("#c-npcs").count() == 1 and page.locator("#c-intimate").count() == 1)
         check("UI: char default-settings fields",
               page.locator("#c-def-temp").count() == 1 and page.locator("#c-def-pred").count() == 1)
         check("UI: permanent-token badge computed", "tokens" in page.inner_text("#perm-tokens"))

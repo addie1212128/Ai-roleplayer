@@ -426,6 +426,28 @@ def test_writing_quality():
                                     {"role": "assistant", "content": "A b c zz"}], n=3, words=3) == ["A b c"])
 
 
+def test_card_sections():
+    character = {"name": "GM", "description": "A game master.",
+                 "setting": "Kingdom of {{char}}; dark medieval; magic is rare.",
+                 "rules": "No modern tech. {{char}} introduces every NPC.",
+                 "intimate": "straight; experienced",
+                 "npcs": "The Ruler of Valen; the Guildmistress.",
+                 "about_user": "{{user}} just arrived and is a stranger.",
+                 "extra_notes": "Grimdark tone."}
+    built = context.assemble_prompt({"messages": [{"role": "user", "content": "hi"}]},
+                                    character, {"name": "Rook", "description": "a traveler"}, None, {"num_ctx": 8192})
+    sysmsg = built["messages"][0]["content"]
+    check("card: setting section + {{char}} resolved", "[SETTING]" in sysmsg and "Kingdom of GM" in sysmsg, sysmsg[-400:])
+    check("card: rules section injected", "[RULES]" in sysmsg and "No modern tech" in sysmsg)
+    check("card: intimate section injected", "[INTIMATE PROFILE]" in sysmsg and "experienced" in sysmsg)
+    check("card: other-characters section", "[OTHER CHARACTERS]" in sysmsg and "Guildmistress" in sysmsg)
+    check("card: about-{{user}} section resolved",
+          "[ABOUT Rook]" in sysmsg and "Rook just arrived" in sysmsg, sysmsg[-400:])
+    plain = context.assemble_prompt({"messages": []}, {"name": "Q", "description": "d"}, None, None, {"num_ctx": 8192})
+    check("card: no section labels when empty",
+          "[SETTING]" not in plain["messages"][0]["content"] and "[RULES]" not in plain["messages"][0]["content"])
+
+
 # ============================================================ integration test
 
 _last_payload = {}
@@ -994,6 +1016,23 @@ def test_integration():
     check("api: anti-repetition lists a recent opening",
           "Vary your sentence openings" in allcw and "Rain taps" in allcw)
 
+    # --- rich character card sections (setting / rules / NPCs / intimate) ---
+    gm = client.post("/api/characters", json={"name": "Warden", "description": "A game master.",
+                                              "greeting": "The gate looms.",
+                                              "setting": "Kingdom of Valen, dark medieval.",
+                                              "rules": "No modern tech. Introduce every NPC.",
+                                              "npcs": "The Ruler of Valen.",
+                                              "intimate": "", "about_user": "You are a newcomer."}).json()
+    check("api: character stores card sections", gm.get("setting") == "Kingdom of Valen, dark medieval.")
+    gmstory = client.post("/api/stories", json={"title": "GM", "character_id": gm["id"], "character_name": "Warden",
+                                                "model": "mistral-nemo:12b",
+                                                "messages": [{"role": "assistant", "content": "The gate looms."}]}).json()
+    gsys = client.get(f"/api/debug/prompt?story_id={gmstory['id']}").json()["messages"][0]["content"]
+    check("api: card sections in assembled prompt",
+          "[SETTING]" in gsys and "Kingdom of Valen" in gsys and "[RULES]" in gsys and "[OTHER CHARACTERS]" in gsys,
+          gsys[-300:])
+    check("api: empty intimate section omitted", "[INTIMATE PROFILE]" not in gsys)
+
 
 def main():
     print("Running AI Roleplayer backend self-test...\n")
@@ -1003,7 +1042,7 @@ def main():
                test_cards, test_rag, test_paper_features, test_ban_phrases,
                test_storage_atomic, test_storage_id_safety, test_memory_logic,
                test_relationship_logic, test_objectives_logic, test_writing_quality,
-               test_integration]:
+               test_card_sections, test_integration]:
         try:
             fn()
         except Exception as e:
