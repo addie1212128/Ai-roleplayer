@@ -62,6 +62,11 @@ Tavern character-card import.
 - 💾 **Export & backup** — download any story (JSON to re-import, or a readable
   **Markdown transcript** to keep/share), or grab a one-click zip of *all* your
   data so a lost machine never loses your saves.
+- 📓 **Save chapters → Obsidian** — snapshot a session to an **Obsidian-friendly
+  Markdown note** (YAML frontmatter + established facts + objectives + the full
+  transcript) with the 📓 button, or auto-export every story each morning. Point
+  the output straight at your vault with `RP_CHAPTERS_DIR` to build a world from
+  your play. See [Saving chapters](#saving-chapters-for-obsidian).
 - 🎚️ **Per-model tuned settings** — sensible sampler presets per model, a
   creativity slider, context size, reply length, and an advanced panel. **Save
   your own named sampler presets**, give each **character its own default
@@ -182,6 +187,27 @@ persistence. See the exact prompt for any story at
 ### Where your data lives
 - `data/characters/`, `data/stories/`, `data/lorebooks/`, `data/personas/` — all
   local JSON, git-ignored.
+
+### Saving chapters (for Obsidian)
+Hit the **📓** button in the chat header to save the current session as a Markdown
+note — YAML frontmatter (title, character, date, tags), your **established facts**,
+**objectives** (as a task list), the **relationship**, and the full **transcript**.
+It drops into `data/chapters/` by default. Environment variables (set before
+`python run.py`):
+
+| Variable | Default | What it does |
+|---|---|---|
+| `RP_CHAPTERS_DIR` | `data/chapters` | Where notes are written — **point it at your Obsidian vault** (e.g. `C:\Users\you\Vault\Roleplay`). |
+| `RP_AUTO_CHAPTERS` | off | Set to `1` to auto-export **every** story once a day. |
+| `RP_CHAPTERS_HOUR` | `8` | Hour (0–23, local time) the daily "morning save" runs. |
+
+PowerShell example — write chapters straight into a vault and auto-save each morning:
+```powershell
+$env:RP_CHAPTERS_DIR = "$HOME\Documents\MyVault\Roleplay"
+$env:RP_AUTO_CHAPTERS = "1"
+python run.py
+```
+(The auto-save only runs while the app is running.)
 
 ---
 

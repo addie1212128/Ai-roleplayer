@@ -29,7 +29,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 
-from . import cards, context, memory, objectives, rag, relationship, storage
+from . import cards, chapters, context, memory, objectives, rag, relationship, storage
 from .samplers import DEFAULTS, build_options, pick_sampler_fields, preset_for
 
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
@@ -38,6 +38,19 @@ OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
 API_TOKEN = os.environ.get("RP_TOKEN", "").strip()
 ROOT = Path(__file__).resolve().parent.parent
 STATIC = ROOT / "static"
+
+# Chapter export (Obsidian-friendly markdown). Output dir defaults to
+# data/chapters/ but RP_CHAPTERS_DIR can point it straight at a vault.
+AUTO_CHAPTERS = os.environ.get("RP_AUTO_CHAPTERS", "").strip().lower() in ("1", "true", "yes", "on")
+try:
+    CHAPTERS_HOUR = int(os.environ.get("RP_CHAPTERS_HOUR", "8"))
+except ValueError:
+    CHAPTERS_HOUR = 8
+
+
+def _chapters_dir() -> Path:
+    env = os.environ.get("RP_CHAPTERS_DIR", "").strip()
+    return Path(env) if env else (storage.DATA / "chapters")
 
 app = FastAPI(title="AI Roleplayer")
 storage.seed_presets()
@@ -124,6 +137,10 @@ class StoryMeta(BaseModel):
     scene: Optional[str] = None
     tags: Optional[List[str]] = None
     pinned: Optional[bool] = None
+
+
+class ChapterReq(BaseModel):
+    label: str = ""
 
 
 class ChatReq(BaseModel):
@@ -905,6 +922,22 @@ async def export_transcript(sid: str):
             f"attachment; filename=\"{ascii_name}.md\"; filename*=UTF-8''{quote(fname)}.md"})
 
 
+@app.post("/api/stories/{sid}/chapter")
+async def save_chapter(sid: str, req: ChapterReq):
+    """Save the session as an Obsidian-friendly Markdown chapter note on disk
+    (under RP_CHAPTERS_DIR, default data/chapters/)."""
+    story = storage.get_story(sid)
+    if not story:
+        raise HTTPException(404, "Story not found")
+    if not [m for m in story.get("messages", []) if m.get("role") in ("user", "assistant")]:
+        raise HTTPException(400, "Nothing to save yet — play a turn first.")
+    try:
+        path = chapters.write_chapter(story, _chapters_dir(), label=(req.label or "")[:60].strip())
+    except OSError as e:
+        raise HTTPException(500, f"Couldn't write the chapter file ({e}).")
+    return {"ok": True, "filename": path.name, "dir": str(path.parent), "path": str(path)}
+
+
 @app.post("/api/stories/import")
 async def import_story(req: ImportReq):
     try:
@@ -1442,6 +1475,15 @@ async def remove_sampler_preset(pid: str):
     if not storage.delete_sampler_preset(pid):
         raise HTTPException(404, "Preset not found")
     return {"ok": True}
+
+
+# --- auto chapter export ("morning save") ------------------------------------
+
+@app.on_event("startup")
+async def _start_auto_chapters():
+    """Opt-in daily export of every story to the chapters dir (RP_AUTO_CHAPTERS=1)."""
+    if AUTO_CHAPTERS:
+        asyncio.create_task(chapters.auto_loop(_chapters_dir, CHAPTERS_HOUR))
 
 
 # --- static UI ----------------------------------------------------------------

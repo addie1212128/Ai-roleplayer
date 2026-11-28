@@ -324,6 +324,14 @@ def main():
         page.wait_for_function("document.querySelector('#objectives-modal').classList.contains('hidden')", timeout=3000)
         check("UI: Escape closes objectives", page.locator("#objectives-modal.hidden").count() == 1)
 
+        # ---- save chapter: writes a markdown note (prompt auto-accepted) ----
+        check("UI: save-chapter button present", page.locator("#chapter-btn").count() == 1)
+        page.click("#chapter-btn")
+        page.wait_for_function(
+            "document.querySelector('#toast') && document.querySelector('#toast').innerText.includes('Saved')",
+            timeout=4000)
+        check("UI: chapter save toasts", "Saved" in page.inner_text("#toast"))
+
         # character editor opens with advanced fields
         page.click("#edit-active-char")
         page.wait_for_selector("#char-modal:not(.hidden)", timeout=3000)

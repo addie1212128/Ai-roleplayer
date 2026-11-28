@@ -64,6 +64,7 @@ const api = {
   deleteCharMemory: (cid, mid) => fetch(`/api/characters/${cid}/memories/${mid}`, { method: "DELETE", headers: authH() }),
   relationship: (id) => jget(`/api/stories/${id}/relationship`),
   setRelationship: (id, patch) => jsend(`/api/stories/${id}/relationship`, "PUT", patch),
+  saveChapter: (id, label) => jsend(`/api/stories/${id}/chapter`, "POST", { label: label || "" }),
   objectives: (id) => jget(`/api/stories/${id}/objectives`),
   addObjective: (id, text) => jsend(`/api/stories/${id}/objectives`, "POST", { text }),
   updateObjective: (id, oid, patch) => jsend(`/api/stories/${id}/objectives/${oid}`, "PUT", patch),
@@ -278,6 +279,7 @@ function updateHeader() {
   $("#edit-active-char").classList.toggle("hidden", !char);
   $("#memory-btn").classList.toggle("hidden", !open);
   $("#objectives-btn").classList.toggle("hidden", !open);
+  $("#chapter-btn").classList.toggle("hidden", !open);
   $("#branch-btn").classList.toggle("hidden", !open);
   $("#settings-btn").classList.toggle("hidden", !open);
   $("#composer").classList.toggle("hidden", !open);
@@ -1527,6 +1529,17 @@ function init() {
     $("#rel-band").textContent = affinityBand(e.target.value);
   });
   bindModal("#rel-modal", []);
+
+  // save chapter (export the session as an Obsidian-friendly markdown note)
+  $("#chapter-btn").onclick = async () => {
+    if (!state.story) return;
+    const label = prompt("Save this session as a chapter.\nOptional name (e.g. “Chapter 3 — The Fenwood”):", "");
+    if (label === null) return;  // cancelled
+    try {
+      const r = await api.saveChapter(state.story.id, label.trim());
+      showToast("📓 Saved “" + r.filename + "”");
+    } catch (e) { showToast("⚠️ " + e.message); }
+  };
 
   // objectives (story goals / quests)
   $("#objectives-btn").onclick = openObjectivesModal;

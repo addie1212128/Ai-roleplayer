@@ -462,6 +462,31 @@ def test_gm_preset():
     check("preset: gm macros fully resolve", "{{user}}" not in sysmsg and "{{char}}" not in sysmsg)
 
 
+def test_chapters():
+    from app import chapters
+    story = {"id": "cx1", "title": "The Fenwood Hunt", "character_name": "Yorsha", "tags": ["grimdark"],
+             "summaries": [{"text": "- Sam took a monster contract."}],
+             "memories": [{"text": "Sam is demon-touched.", "pinned": True}],
+             "objectives": [{"text": "Slay the fen-beast", "status": "done"},
+                            {"text": "Return the head", "status": "active"}],
+             "relationship": {"affinity": 20, "status": "wary allies"},
+             "messages": [{"role": "assistant", "content": "The trees watch."},
+                          {"role": "user", "content": "I draw my blade."}]}
+    md = chapters.chapter_markdown(story, {"name": "Yorsha"}, label="Chapter 1")
+    check("chapters: frontmatter + character", md.startswith("---") and "title:" in md and "Yorsha" in md)
+    check("chapters: tags include story tag", "grimdark" in md and "roleplay" in md)
+    check("chapters: established-facts section", "## Established facts" in md and "demon-touched" in md)
+    check("chapters: objectives as task list",
+          "- [x] Slay the fen-beast" in md and "- [ ] Return the head" in md)
+    check("chapters: relationship line", "wary allies" in md and "affinity 20" in md)
+    check("chapters: transcript turns",
+          "## Transcript" in md and "**You:** I draw my blade." in md and "**Yorsha:** The trees watch." in md)
+    check("chapters: label in heading", "Chapter 1 — The Fenwood Hunt" in md)
+    check("chapters: safe_name strips path chars",
+          "/" not in chapters.safe_name("a/b") and ":" not in chapters.safe_name("a:b") and bool(chapters.safe_name("")))
+    check("chapters: scheduler delay positive", chapters._seconds_until(8) > 0)
+
+
 # ============================================================ integration test
 
 _last_payload = {}
@@ -1047,6 +1072,26 @@ def test_integration():
           gsys[-300:])
     check("api: empty intimate section omitted", "[INTIMATE PROFILE]" not in gsys)
 
+    # --- chapter export (Obsidian markdown) ---------------------------------
+    import app.chapters as _ch
+    from pathlib import Path as _P
+    cxs = client.post("/api/stories", json={"title": "Chapter Export", "character_id": char["id"],
+                                            "character_name": "Aria", "model": "mistral-nemo:12b",
+                                            "messages": [{"role": "assistant", "content": "Welcome."},
+                                                         {"role": "user", "content": "I sit by the fire."}]}).json()
+    ce = client.post(f"/api/stories/{cxs['id']}/chapter", json={"label": "Chapter 1"}).json()
+    check("api: chapter saved", ce.get("ok") and ce.get("filename", "").endswith(".md"))
+    ctext = _P(ce["path"]).read_text(encoding="utf-8")
+    check("api: chapter file has frontmatter + transcript",
+          _P(ce["path"]).exists() and ctext.startswith("---") and "## Transcript" in ctext and "**You:** I sit by the fire." in ctext)
+    empty = client.post("/api/stories", json={"title": "Empty"}).json()
+    check("api: empty-story chapter rejected",
+          client.post(f"/api/stories/{empty['id']}/chapter", json={}).status_code == 400)
+    tmpdir = tempfile.mkdtemp(prefix="rp_chapters_")
+    nwritten = _ch.export_all(tmpdir)
+    check("api: export_all writes a note per non-empty story",
+          nwritten >= 1 and any(str(f).endswith(".md") for f in _P(tmpdir).glob("*.md")))
+
 
 def main():
     print("Running AI Roleplayer backend self-test...\n")
@@ -1056,7 +1101,7 @@ def main():
                test_cards, test_rag, test_paper_features, test_ban_phrases,
                test_storage_atomic, test_storage_id_safety, test_memory_logic,
                test_relationship_logic, test_objectives_logic, test_writing_quality,
-               test_card_sections, test_gm_preset, test_integration]:
+               test_card_sections, test_gm_preset, test_chapters, test_integration]:
         try:
             fn()
         except Exception as e:
