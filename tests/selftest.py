@@ -448,6 +448,20 @@ def test_card_sections():
           "[SETTING]" not in plain["messages"][0]["content"] and "[RULES]" not in plain["messages"][0]["content"])
 
 
+def test_gm_preset():
+    p = ROOT / "presets" / "characters" / "gm-valen.json"
+    check("preset: gm-valen bundled", p.exists())
+    gm = json.loads(p.read_text(encoding="utf-8"))
+    for k in ("setting", "about_user", "rules", "intimate", "npcs", "extra_notes", "greeting", "example_dialogue"):
+        check(f"preset: gm-valen has '{k}'", bool(gm.get(k)))
+    check("preset: gm-valen has alt greetings", isinstance(gm.get("alternate_greetings"), list) and len(gm["alternate_greetings"]) >= 1)
+    built = context.assemble_prompt({"messages": [{"role": "assistant", "content": gm["greeting"]}]},
+                                    gm, {"name": "Rook", "description": "a wanderer"}, None, {"num_ctx": 8192})
+    sysmsg = built["messages"][0]["content"]
+    check("preset: gm sections render", "[SETTING]" in sysmsg and "[RULES]" in sysmsg and "Kingdom of Valen" in sysmsg, sysmsg[-200:])
+    check("preset: gm macros fully resolve", "{{user}}" not in sysmsg and "{{char}}" not in sysmsg)
+
+
 # ============================================================ integration test
 
 _last_payload = {}
@@ -1042,7 +1056,7 @@ def main():
                test_cards, test_rag, test_paper_features, test_ban_phrases,
                test_storage_atomic, test_storage_id_safety, test_memory_logic,
                test_relationship_logic, test_objectives_logic, test_writing_quality,
-               test_card_sections, test_integration]:
+               test_card_sections, test_gm_preset, test_integration]:
         try:
             fn()
         except Exception as e:
