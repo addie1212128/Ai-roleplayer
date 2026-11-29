@@ -153,6 +153,15 @@ def set_suspended(uid: str, suspended: bool) -> Optional[dict]:
     return user
 
 
+def set_content_allowed(uid: str, allowed: bool) -> Optional[dict]:
+    user = get_user(uid)
+    if not user:
+        return None
+    user["content_allowed"] = bool(allowed)
+    storage.account_save("users", uid, user)
+    return user
+
+
 # ---- invites -----------------------------------------------------------------
 
 def create_invite(created_by: str) -> dict:

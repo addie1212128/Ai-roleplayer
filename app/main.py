@@ -206,6 +206,10 @@ class SuspendReq(BaseModel):
     suspended: bool = True
 
 
+class ContentReq(BaseModel):
+    allowed: bool = False
+
+
 class ChatReq(BaseModel):
     model_config = ConfigDict(extra="allow")
     story_id: str
@@ -359,6 +363,38 @@ def _extract_json(text: str) -> Optional[dict]:
         return None
 
 
+def _content_allowed() -> bool:
+    """Whether intimate content is allowed for the current request's user. Always
+    true in single-user mode; per-account in accounts mode (default off)."""
+    if not auth.accounts_enabled():
+        return True
+    uid = storage.get_scope()
+    u = auth.get_user(uid) if uid else None
+    return bool(u and u.get("content_allowed"))
+
+
+_rate_hits: dict = {}
+
+
+def _rate_limited(uid: Optional[str]) -> bool:
+    """Per-user sliding-window limiter for chat (accounts mode). RP_RATE_LIMIT =
+    max messages/minute per user, 0 = off. In-memory (per process)."""
+    try:
+        limit = int(os.environ.get("RP_RATE_LIMIT", "0") or 0)
+    except ValueError:
+        limit = 0
+    if limit <= 0 or not uid:
+        return False
+    now = time.time()
+    hits = [t for t in _rate_hits.get(uid, []) if t > now - 60.0]
+    if len(hits) >= limit:
+        _rate_hits[uid] = hits
+        return True
+    hits.append(now)
+    _rate_hits[uid] = hits
+    return False
+
+
 def effective_settings(story: dict, override: dict, char_defaults: Optional[dict] = None) -> dict:
     """preset(model)  <-  character defaults  <-  story.settings  <-  per-call override.
 
@@ -372,6 +408,7 @@ def effective_settings(story: dict, override: dict, char_defaults: Optional[dict
     s.update(story.get("settings") or {})
     s.update(override or {})
     s["model"] = model
+    s["content_allowed"] = _content_allowed()   # per-account content boundary
     return s
 
 
@@ -600,6 +637,16 @@ async def api_admin_suspend(uid: str, req: SuspendReq, request: Request):
     return {"ok": True, "user": auth.public_user(user)}
 
 
+@app.post("/api/admin/users/{uid}/content")
+async def api_admin_content(uid: str, req: ContentReq, request: Request):
+    """Turn intimate content on/off for a tester (admin only)."""
+    _require_admin(request)
+    user = auth.set_content_allowed(uid, req.allowed)
+    if not user:
+        raise HTTPException(404, "User not found.")
+    return {"ok": True, "user": auth.public_user(user)}
+
+
 @app.get("/api/admin/users/{uid}/world")
 async def api_admin_peek(uid: str, request: Request):
     """Read-only peek into a tester's world (admin only)."""
@@ -657,6 +704,8 @@ async def generate_character(req: GenCharReq):
 
 @app.post("/api/chat")
 async def chat(req: ChatReq):
+    if _rate_limited(storage.get_scope()):
+        raise HTTPException(429, "You're sending messages too fast — give it a moment.")
     if not storage.get_story(req.story_id):
         raise HTTPException(404, "Story not found")
 

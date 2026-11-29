@@ -1541,6 +1541,31 @@ def test_accounts():
         check("media: avatar stored under alice's scope",
               any((storage.DATA / "users" / aliceid / "avatars").glob(f"{acid}.*")))
 
+        # --- M4: per-account content boundary + rate limit -------------------
+        ic = alice.post("/api/characters", json={"name": "Spicy", "description": "d",
+                        "intimate": "VERYINTIMATEMARKER details"}).json()
+        ist = alice.post("/api/stories", json={"title": "S", "character_id": ic["id"], "character_name": "Spicy",
+                         "model": "mistral-nemo:12b", "messages": [{"role": "assistant", "content": "hi"}]}).json()
+        allc = "\n".join(m["content"] for m in alice.get(f"/api/debug/prompt?story_id={ist['id']}").json()["messages"])
+        check("safety: intimate stripped when content off",
+              "VERYINTIMATEMARKER" not in allc and "[INTIMATE PROFILE]" not in allc, allc[:120])
+        admin.post(f"/api/admin/users/{aliceid}/content", json={"allowed": True})
+        allc2 = "\n".join(m["content"] for m in alice.get(f"/api/debug/prompt?story_id={ist['id']}").json()["messages"])
+        check("safety: intimate present once admin enables it",
+              "VERYINTIMATEMARKER" in allc2 and "[INTIMATE PROFILE]" in allc2, allc2[-200:])
+        check("safety: non-admin can't toggle content",
+              alice.post(f"/api/admin/users/{aliceid}/content", json={"allowed": True}).status_code == 403)
+        # rate limit: 1/min -> the second message is refused
+        os.environ["RP_RATE_LIMIT"] = "1"
+        try:
+            main._rate_hits.clear()
+            alice.post("/api/chat", json={"story_id": ist["id"], "action": "send", "user_message": "one"})
+            r2 = alice.post("/api/chat", json={"story_id": ist["id"], "action": "send", "user_message": "two"})
+            check("safety: rate limit refuses the 2nd message", r2.status_code == 429, str(r2.status_code))
+        finally:
+            os.environ.pop("RP_RATE_LIMIT", None)
+            main._rate_hits.clear()
+
         # login flow: wrong then right password, then logout drops access
         sess = TestClient(main.app)
         check("accounts: wrong password 401",

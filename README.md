@@ -183,6 +183,7 @@ under `data/users/<id>/`.
 | `LANTERN_ACCOUNTS` | off | `1` enables accounts (login required for the API). |
 | `LANTERN_ADMIN` | — | If set, the first signup **must** use this username to become admin; otherwise the first account is admin automatically. |
 | `LANTERN_SECURE_COOKIES` | off | Set `1` in production (behind HTTPS) so the session cookie is `Secure`. |
+| `RP_RATE_LIMIT` | `0` (off) | Max chat messages per minute **per account**, so one tester can't hammer your model. |
 
 - **Bootstrap:** the first account is the **admin**; everyone after needs a
   single-use **invite code** (admin mints them with the 🎟️ button / `POST /api/invites`).

@@ -50,6 +50,7 @@ const api = {
   revokeInvite: (code) => jsend(`/api/invites/${encodeURIComponent(code)}/revoke`, "POST"),
   adminUsers: () => jget("/api/admin/users"),
   suspendUser: (id, suspended) => jsend(`/api/admin/users/${id}/suspend`, "POST", { suspended }),
+  setContent: (id, allowed) => jsend(`/api/admin/users/${id}/content`, "POST", { allowed }),
   peekWorld: (id) => jget(`/api/admin/users/${id}/world`),
   characters: () => jget("/api/characters"),
   saveCharacter: (c) => jsend(c.id ? `/api/characters/${c.id}` : "/api/characters", c.id ? "PUT" : "POST", c),
@@ -1949,6 +1950,13 @@ async function renderAdminUsers() {
         `<div class="admin-row-sub">${u.characters} char · ${u.stories} stories</div></div>`;
       const acts = document.createElement("div"); acts.className = "admin-row-acts";
       if (u.role !== "admin") {
+        const cont = document.createElement("button");
+        cont.className = "mini"; cont.textContent = u.content_allowed ? "🔞" : "🚫";
+        cont.title = u.content_allowed ? "Intimate content ON — click to turn off" : "Intimate content OFF — click to turn on";
+        cont.onclick = async () => {
+          try { await api.setContent(u.id, !u.content_allowed); await renderAdminUsers(); }
+          catch (e) { showToast("⚠️ " + e.message); }
+        };
         const peek = document.createElement("button");
         peek.className = "mini"; peek.textContent = "👁"; peek.title = "Peek into their world";
         peek.onclick = () => peekWorld(u);
@@ -1959,7 +1967,7 @@ async function renderAdminUsers() {
           try { await api.suspendUser(u.id, !u.suspended); await renderAdminUsers(); }
           catch (e) { showToast("⚠️ " + e.message); }
         };
-        acts.append(peek, susp);
+        acts.append(cont, peek, susp);
       }
       row.appendChild(acts);
       box.appendChild(row);

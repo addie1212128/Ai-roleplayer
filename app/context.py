@@ -176,18 +176,22 @@ _CARD_SECTIONS = [
 ]
 
 
-def character_sections(character: dict) -> str:
+def character_sections(character: dict, allow_intimate: bool = True) -> str:
     """Render the character's extra worldbuilding/GM sections as labelled blocks,
-    appended after the main system block. Empty string when none are filled."""
+    appended after the main system block. Empty string when none are filled.
+    When allow_intimate is False, the intimate profile is dropped (per-account
+    content boundary in accounts mode)."""
     blocks = []
     for label, key in _CARD_SECTIONS:
+        if key == "intimate" and not allow_intimate:
+            continue
         val = str(character.get(key) or "").strip()
         if val:
             blocks.append(f"[{label}]\n{val}")
     return ("\n\n" + "\n\n".join(blocks)) if blocks else ""
 
 
-def build_system_block(character: dict, persona: Optional[dict]) -> str:
+def build_system_block(character: dict, persona: Optional[dict], allow_intimate: bool = True) -> str:
     desc = (character.get("description") or "").strip()
     personality = (character.get("personality") or "").strip()
     scenario = (character.get("scenario") or "").strip()
@@ -220,7 +224,7 @@ def build_system_block(character: dict, persona: Optional[dict]) -> str:
     )
     override = (character.get("system_prompt") or "").strip()
     base = override.replace("{{original}}", default) if override else default
-    return base + character_sections(character)
+    return base + character_sections(character, allow_intimate)
 
 
 # ---------------------------------------------------------------------------
@@ -613,7 +617,8 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
     budget = max(512, num_ctx - num_predict - reserve)
 
     # --- fixed (stable-ish) head ---
-    system_block = substitute(build_system_block(character, persona), char_name, user_name)
+    system_block = substitute(build_system_block(character, persona, settings.get("content_allowed", True)),
+                              char_name, user_name)
     if settings.get("inner_monologue"):
         system_block += (
             f"\n\n[INNER MONOLOGUE] Reveal {char_name}'s private thoughts in double "

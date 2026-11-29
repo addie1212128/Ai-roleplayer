@@ -140,7 +140,12 @@ unchanged. Isolation tests + browser media checks green._
   scope, instead of the shared static mount.
 - **Tests**: a user's avatar/background isn't reachable by another user.
 
-### M4 — Safety
+### M4 — Safety ✅ DONE
+_Shipped: a per-account **content boundary** (`content_allowed`, off by default) that
+strips the character's intimate section from the prompt, admin-toggled
+(`POST /api/admin/users/{id}/content` + a 🔞 button); a per-account **rate limit**
+(`RP_RATE_LIMIT` messages/min) on chat; the age gate was already in M1. Tests green._
+
 - **Age gate** on signup (18+ confirm, stored). **Per-account content boundary**
   (intimate on/off, admin-set, enforced in prompt assembly). **Rate limit** per account
   (simple per-user request/token budget). Admin **suspend** already from M2.
