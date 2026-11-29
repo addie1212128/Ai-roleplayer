@@ -545,6 +545,63 @@ def test_vault_logic():
         rag.embed_texts = orig
 
 
+def test_worldvault_logic():
+    from app import worldvault
+    # a character with GM sections, a lorebook, and a story that uses both
+    ch = storage.save_character({"name": "Rowan Vex", "description": "A fen-witch.",
+                                 "setting": "The Fenwood, where {{char}} keeps the old pacts.",
+                                 "rules": "{{char}} never lies outright.", "npcs": "The Toll-Keeper."})
+    book = storage.save_lorebook({"name": "Fen lore", "entries": [
+        {"keys": ["The Covenant"], "content": "An old pact binds the fen."},
+        {"keys": [], "content": ""}]})   # the empty entry must be skipped
+    st = storage.save_story({"title": "The Fenwood Hunt", "character_id": ch["id"],
+                             "character_name": "Rowan Vex", "lorebook_id": book["id"],
+                             "memories": [{"text": "Rowan is demon-touched.", "pinned": True}],
+                             "objectives": [{"text": "Slay the fen-beast", "status": "done"},
+                                            {"text": "Return the head", "status": "active"}],
+                             "messages": [{"role": "assistant", "content": "The trees watch."},
+                                          {"role": "user", "content": "I draw my blade."}]})
+    d = Path(tempfile.mkdtemp(prefix="rp_world_"))
+    summary = worldvault.export_world(d, "Rowan's Reach", story_ids=[st["id"]])
+    wdir = d / "Worlds" / "Rowan's Reach"
+    check("world: summary counts",
+          summary["characters"] == 1 and summary["chapters"] == 1 and summary["lore"] == 1, str(summary))
+    check("world: folder structure written",
+          (wdir / "_World.md").exists() and (wdir / "Characters" / "Rowan Vex.md").exists()
+          and (wdir / "Lore" / "The Covenant.md").exists())
+    chapter_files = list((wdir / "Chapters").glob("*.md"))
+    check("world: one chapter note written", len(chapter_files) == 1, str(chapter_files))
+
+    hub = (wdir / "_World.md").read_text(encoding="utf-8")
+    check("world: hub links character (path-qualified)",
+          "[[Worlds/Rowan's Reach/Characters/Rowan Vex|Rowan Vex]]" in hub, hub)
+    check("world: hub links lore", "Lore/The Covenant|The Covenant]]" in hub, hub)
+    check("world: hub lists established facts", "demon-touched" in hub)
+    check("world: hub objectives task list",
+          "- [x] Slay the fen-beast" in hub and "- [ ] Return the head" in hub, hub)
+
+    chtxt = (wdir / "Characters" / "Rowan Vex.md").read_text(encoding="utf-8")
+    check("world: character frontmatter world + type",
+          'world: "Rowan\'s Reach"' in chtxt and "type: character" in chtxt, chtxt[:200])
+    check("world: character backlink to hub", "[[Worlds/Rowan's Reach/_World|Rowan's Reach]]" in chtxt)
+    check("world: character GM sections + macro resolved",
+          "## Setting" in chtxt and "The Fenwood, where Rowan Vex keeps" in chtxt and "## Rules" in chtxt, chtxt)
+
+    chap = chapter_files[0].read_text(encoding="utf-8")
+    check("world: chapter carries world + backlinks",
+          'world: "Rowan\'s Reach"' in chap and "Part of [[_World|Rowan's Reach]]" in chap
+          and "[[Rowan Vex]]" in chap, chap[:300])
+    check("world: chapter has transcript", "**You:** I draw my blade." in chap)
+
+    gx = (d / "_Galaxy.md").read_text(encoding="utf-8")
+    check("world: galaxy index links the world", "[[Worlds/Rowan's Reach/_World|Rowan's Reach]]" in gx, gx)
+    # a second world joins the galaxy index alongside the first
+    worldvault.export_world(d, "Second Sphere", story_ids=[st["id"]])
+    gx2 = (d / "_Galaxy.md").read_text(encoding="utf-8")
+    check("world: galaxy lists multiple worlds",
+          "Rowan's Reach/_World|Rowan's Reach]]" in gx2 and "Second Sphere/_World|Second Sphere]]" in gx2, gx2)
+
+
 # ============================================================ integration test
 
 _last_payload = {}
@@ -1183,6 +1240,28 @@ def test_integration():
     finally:
         os.environ.pop("RP_VAULT_DIR", None)
 
+    # --- world export: a story -> Worlds/<name>/ in the vault (Galaxy layout) ----
+    wvdir = tempfile.mkdtemp(prefix="rp_worldexp_")
+    os.environ["RP_VAULT_DIR"] = wvdir
+    try:
+        wstory = client.post("/api/stories", json={"title": "Export World", "character_id": char["id"],
+                                                   "character_name": "Aria", "model": "mistral-nemo:12b",
+                                                   "messages": [{"role": "assistant", "content": "Welcome in."},
+                                                                {"role": "user", "content": "I sit."}]}).json()
+        we = client.post("/api/vault/export-world",
+                         json={"world": "Aria's World", "story_id": wstory["id"]}).json()
+        check("api: world export ok",
+              we.get("ok") and we.get("chapters", 0) >= 1 and we.get("characters", 0) >= 1, str(we))
+        wdir = _P(wvdir) / "Worlds" / "Aria's World"
+        check("api: world hub + chapter + galaxy on disk",
+              (wdir / "_World.md").exists() and any((wdir / "Chapters").glob("*.md"))
+              and (_P(wvdir) / "_Galaxy.md").exists())
+        emptyw = client.post("/api/stories", json={"title": "Empty W"}).json()
+        check("api: empty-story world export -> 400",
+              client.post("/api/vault/export-world", json={"story_id": emptyw["id"]}).status_code == 400)
+    finally:
+        os.environ.pop("RP_VAULT_DIR", None)
+
 
 def main():
     print("Running AI Roleplayer backend self-test...\n")
@@ -1193,7 +1272,7 @@ def main():
                test_storage_atomic, test_storage_id_safety, test_memory_logic,
                test_relationship_logic, test_objectives_logic, test_writing_quality,
                test_card_sections, test_gm_preset, test_chapters, test_vault_logic,
-               test_integration]:
+               test_worldvault_logic, test_integration]:
         try:
             fn()
         except Exception as e:

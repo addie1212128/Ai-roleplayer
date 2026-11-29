@@ -70,6 +70,7 @@ const api = {
   clearHero: () => fetch("/api/hero", { method: "DELETE", headers: authH() }),
   vault: () => jget("/api/vault"),
   reindexVault: () => jsend("/api/vault/reindex", "POST"),
+  exportWorld: (body) => jsend("/api/vault/export-world", "POST", body || {}),
   objectives: (id) => jget(`/api/stories/${id}/objectives`),
   addObjective: (id, text) => jsend(`/api/stories/${id}/objectives`, "POST", { text }),
   updateObjective: (id, oid, patch) => jsend(`/api/stories/${id}/objectives/${oid}`, "PUT", patch),
@@ -1702,6 +1703,20 @@ function init() {
     b.disabled = true; b.textContent = "Indexing…";
     try { const r = await api.reindexVault(); showToast(`📚 Indexed ${r.indexed} passage(s)`); await refreshVaultStatus(); }
     catch (e) { showToast("⚠️ " + e.message); }
+    finally { b.disabled = false; b.textContent = orig; }
+  };
+
+  // world export: write characters/lore/chapters into Worlds/<name>/ (Galaxy layout)
+  $("#s-vault-export").onclick = async () => {
+    const name = (prompt("Name this world (a 'solar system' folder in your vault):",
+                         "My World") || "").trim();
+    if (!name) return;
+    const b = $("#s-vault-export"); const orig = b.textContent;
+    b.disabled = true; b.textContent = "Exporting…";
+    try {
+      const r = await api.exportWorld({ world: name });
+      showToast(`🌌 Exported “${r.world}” — ${r.characters} char · ${r.lore} lore · ${r.chapters} chapter(s)`);
+    } catch (e) { showToast("⚠️ " + e.message); }
     finally { b.disabled = false; b.textContent = orig; }
   };
 

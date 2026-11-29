@@ -29,7 +29,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 
-from . import cards, chapters, context, memory, objectives, rag, relationship, storage, vault
+from . import cards, chapters, context, memory, objectives, rag, relationship, storage, vault, worldvault
 from .samplers import DEFAULTS, build_options, pick_sampler_fields, preset_for
 
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
@@ -147,6 +147,12 @@ class StoryMeta(BaseModel):
 
 class ChapterReq(BaseModel):
     label: str = ""
+
+
+class WorldExportReq(BaseModel):
+    world: str = ""                       # world/solar-system name (defaults below)
+    story_id: Optional[str] = None        # export just this story as a world
+    # story_id omitted -> export every story into one world
 
 
 class ChatReq(BaseModel):
@@ -954,6 +960,31 @@ async def save_chapter(sid: str, req: ChapterReq):
     except OSError as e:
         raise HTTPException(500, f"Couldn't write the chapter file ({e}).")
     return {"ok": True, "filename": path.name, "dir": str(path.parent), "path": str(path)}
+
+
+@app.post("/api/vault/export-world")
+async def export_world(req: WorldExportReq):
+    """Export a *world* into the vault as a Galaxy-ready solar system:
+    Worlds/<name>/ with a _World hub, Characters/, Lore/ and Chapters/, plus a
+    refreshed _Galaxy index. Writes into RP_VAULT_DIR (falls back to
+    RP_CHAPTERS_DIR, then data/chapters)."""
+    dest = _vault_dir() or _chapters_dir()
+    if req.story_id:
+        story = storage.get_story(req.story_id)
+        if not story:
+            raise HTTPException(404, "Story not found")
+        if not [m for m in story.get("messages", []) if m.get("role") in ("user", "assistant")]:
+            raise HTTPException(400, "Nothing to export yet — play a turn first.")
+        world = (req.world or story.get("title") or "My World").strip()[:60]
+        story_ids = [req.story_id]
+    else:
+        world = (req.world or "My World").strip()[:60]
+        story_ids = None
+    try:
+        summary = worldvault.export_world(dest, world, story_ids=story_ids)
+    except OSError as e:
+        raise HTTPException(500, f"Couldn't write the world files ({e}).")
+    return {"ok": True, **summary}
 
 
 @app.post("/api/stories/import")

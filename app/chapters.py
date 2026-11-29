@@ -36,8 +36,14 @@ def _yaml_escape(s: str) -> str:
     return (s or "").replace("\n", " ").replace('"', "'").strip()
 
 
-def chapter_markdown(story: dict, character: Optional[dict] = None, label: str = "") -> str:
-    """Render a story into an Obsidian chapter note (frontmatter + sections)."""
+def chapter_markdown(story: dict, character: Optional[dict] = None, label: str = "",
+                     world: Optional[str] = None) -> str:
+    """Render a story into an Obsidian chapter note (frontmatter + sections).
+
+    When ``world`` is given, the note joins that world's "solar system": it gains
+    a ``world`` frontmatter key and a backlink to the world hub + character, so an
+    Obsidian galaxy/graph plugin clusters it with the rest of the world.
+    """
     title = story.get("title") or "Untitled"
     char = (character or {}).get("name") or story.get("character_name") or "Character"
     msgs = [m for m in story.get("messages", []) if m.get("role") in ("user", "assistant")]
@@ -50,13 +56,20 @@ def chapter_markdown(story: dict, character: Optional[dict] = None, label: str =
         f'character: "{_yaml_escape(char)}"',
         f"date: {stamp}",
         f"turns: {len(msgs)}",
+    ]
+    if world:
+        fm += [f'world: "{_yaml_escape(world)}"', "type: chapter"]
+    fm += [
         "tags: [" + ", ".join(tags) + "]",
         "---",
         "",
     ]
 
-    body = [f"# {(label + ' — ' if label else '') + title}", "",
-            f"*A roleplay with **{char}**.*", ""]
+    body = [f"# {(label + ' — ' if label else '') + title}", ""]
+    if world:
+        body += [f"> Part of [[_World|{_yaml_escape(world)}]] · with [[{char}]]", ""]
+    else:
+        body += [f"*A roleplay with **{char}**.*", ""]
 
     summaries = [s.get("text", "").strip() for s in story.get("summaries", []) if s.get("text", "").strip()]
     if summaries:

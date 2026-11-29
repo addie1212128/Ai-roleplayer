@@ -235,12 +235,34 @@ current scene and injects them as `[From your world notes]`.
 | `RP_EMBED_MODEL` | `nomic-embed-text` | Local Ollama embedding model used to index the vault. Run `ollama pull nomic-embed-text` once. |
 
 ```powershell
-$env:RP_VAULT_DIR = "$HOME\Documents\MyVault"   # your whole worldbuilding vault
+$env:RP_VAULT_DIR = "$HOME\Documents\role-player-story-vault"   # your worldbuilding vault
 python run.py
 ```
 The vault indexes once at startup; press **Re-index** under **Settings → World memory**
-after you edit notes, and toggle **Use world memory** per story. It's read-only —
-LANTERN never writes to or changes your vault.
+after you edit notes, and toggle **Use world memory** per story. Reading is read-only —
+LANTERN never changes notes it didn't create.
+
+### Export a world → your vault (Galaxy layout)
+**Settings → World memory → 🌌 Export world** (or `POST /api/vault/export-world`)
+writes your characters, lore and chapters into the vault as a self-contained
+**"solar system"**:
+
+```
+role-player-story-vault/
+  _Galaxy.md                 ← index of every world (the galaxy)
+  Worlds/
+    My World/
+      _World.md              ← the "star": hub note linking everything below
+      Characters/*.md        ← one note per character (with GM sections)
+      Lore/*.md              ← lore entries from the story's lorebook
+      Chapters/*.md          ← the session transcripts
+```
+
+Every note carries frontmatter + `[[wikilinks]]` back to its world hub, so an
+Obsidian **Galaxy / graph** plugin clusters each world into its own solar system,
+and `_Galaxy.md` links them all — ready to curate isolated worlds into a larger
+game world. Pass `{"story_id": "…"}` to export just one story as its own world,
+or omit it to gather every story into one world.
 
 ---
 
