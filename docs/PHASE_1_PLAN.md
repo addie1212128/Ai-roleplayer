@@ -129,7 +129,12 @@ checks + a real-browser admin-panel run, all green._
 - Admin-only UI panel (visible when `me.role == "admin"`).
 - **Tests**: admin gating (non-admin → 403), suspend blocks login, read-only peek.
 
-### M3 — Per-user media
+### M3 — Per-user media ✅ DONE
+_Shipped: avatars/backgrounds/hero write to the user's scoped dir and are served by
+authed, scope-aware `/avatars` & `/backgrounds` routes (replacing the static mounts),
+so one tester can't fetch another's images; backup is scoped too. Single-user mode
+unchanged. Isolation tests + browser media checks green._
+
 - Scope avatars/backgrounds/hero per user (the "media stays global" TODO from Phase 0c):
   store under the user's scope and serve them through an **authed** route that respects
   scope, instead of the shared static mount.

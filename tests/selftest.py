@@ -1528,6 +1528,19 @@ def test_accounts():
               TestClient(main.app).post("/api/signup",
                   json={"username": "late", "password": "latepass1", "invite": rcode, "age_confirm": True}).status_code == 400)
 
+        # --- M3: per-user media isolation ------------------------------------
+        alice = TestClient(main.app)   # M2 suspend/unsuspend killed her old session
+        alice.post("/api/login", json={"username": "alice", "password": "wonderland"})
+        png1x1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+        acid = next(c["id"] for c in alice.get("/api/characters").json() if c["name"] == "AliceOnly")
+        av = alice.post(f"/api/characters/{acid}/avatar", json={"data_b64": png1x1, "ext": "png"}).json()
+        check("media: alice avatar set", str(av.get("avatar_image", "")).startswith("/avatars/"))
+        check("media: alice can fetch her own avatar", alice.get(av["avatar_image"]).status_code == 200)
+        check("media: admin can't fetch alice's avatar (scoped)", admin.get(av["avatar_image"]).status_code == 404)
+        check("media: anon can't fetch avatar", TestClient(main.app).get(av["avatar_image"]).status_code == 404)
+        check("media: avatar stored under alice's scope",
+              any((storage.DATA / "users" / aliceid / "avatars").glob(f"{acid}.*")))
+
         # login flow: wrong then right password, then logout drops access
         sess = TestClient(main.app)
         check("accounts: wrong password 401",

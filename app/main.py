@@ -296,26 +296,29 @@ MAX_BG_BYTES = 12_000_000          # scene backgrounds can be a bit larger
 
 
 def _save_avatar(cid: str, raw: bytes, ext: str) -> str:
-    """Write a character's avatar image; returns the servable path."""
-    storage.AVATAR_DIR.mkdir(parents=True, exist_ok=True)
-    for p in storage.AVATAR_DIR.glob(f"{cid}.*"):  # drop any previous ext
+    """Write a character's avatar image; returns the servable path. Scoped per
+    user in accounts mode (the serve route resolves the same scope)."""
+    d = storage.scoped_dir(storage.AVATAR_DIR)
+    d.mkdir(parents=True, exist_ok=True)
+    for p in d.glob(f"{cid}.*"):  # drop any previous ext
         try:
             p.unlink()
         except OSError:
             pass
-    (storage.AVATAR_DIR / f"{cid}.{ext}").write_bytes(raw)
+    (d / f"{cid}.{ext}").write_bytes(raw)
     return f"/avatars/{cid}.{ext}"
 
 
 def _save_background(sid: str, raw: bytes, ext: str) -> str:
     """Write a story's scene-background image; returns the servable path."""
-    storage.BG_DIR.mkdir(parents=True, exist_ok=True)
-    for p in storage.BG_DIR.glob(f"{sid}.*"):      # drop any previous ext
+    d = storage.scoped_dir(storage.BG_DIR)
+    d.mkdir(parents=True, exist_ok=True)
+    for p in d.glob(f"{sid}.*"):      # drop any previous ext
         try:
             p.unlink()
         except OSError:
             pass
-    (storage.BG_DIR / f"{sid}.{ext}").write_bytes(raw)
+    (d / f"{sid}.{ext}").write_bytes(raw)
     return f"/backgrounds/{sid}.{ext}"
 
 
@@ -991,7 +994,7 @@ async def clear_avatar(cid: str):
     char = storage.get_character(cid)
     if not char:
         raise HTTPException(404, "Character not found")
-    for p in storage.AVATAR_DIR.glob(f"{cid}.*"):
+    for p in storage.scoped_dir(storage.AVATAR_DIR).glob(f"{cid}.*"):
         try:
             p.unlink()
         except OSError:
@@ -1146,13 +1149,15 @@ async def backup():
     personas, avatars) as a single zip, so a lost container never loses saves."""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        for d in (storage.CHAR_DIR, storage.STORY_DIR, storage.LORE_DIR,
-                  storage.PERSONA_DIR, storage.AVATAR_DIR, storage.BG_DIR):
+        for base in (storage.CHAR_DIR, storage.STORY_DIR, storage.LORE_DIR,
+                     storage.PERSONA_DIR, storage.AVATAR_DIR, storage.BG_DIR,
+                     storage.VEC_DIR, storage.SAMPLER_DIR):
+            d = storage.scoped_dir(base)   # the signed-in user's data in accounts mode
             if not d.exists():
                 continue
             for f in d.rglob("*"):
                 if f.is_file():
-                    z.write(f, arcname=str(f.relative_to(storage.DATA)))
+                    z.write(f, arcname=f"{base.name}/{f.relative_to(d)}")
     return Response(content=buf.getvalue(), media_type="application/zip",
                     headers={"Content-Disposition": 'attachment; filename="ai-roleplayer-backup.zip"'})
 
@@ -1277,7 +1282,7 @@ async def clear_background(sid: str):
         story = storage.get_story(sid)
         if not story:
             raise HTTPException(404, "Story not found")
-        for p in storage.BG_DIR.glob(f"{sid}.*"):
+        for p in storage.scoped_dir(storage.BG_DIR).glob(f"{sid}.*"):
             try:
                 p.unlink()
             except OSError:
@@ -1289,7 +1294,7 @@ async def clear_background(sid: str):
 # --- hub hero/banner image (app-global) ---------------------------------------
 
 def _hero_path() -> Optional[str]:
-    for p in storage.BG_DIR.glob("_hero.*"):
+    for p in storage.scoped_dir(storage.BG_DIR).glob("_hero.*"):
         return f"/backgrounds/{p.name}"
     return None
 
@@ -1312,24 +1317,59 @@ async def set_hero(req: AvatarReq):
         raise HTTPException(400, "Could not decode the image.")
     if len(raw) > MAX_BG_BYTES:
         raise HTTPException(400, "Image too large (max 12 MB).")
-    storage.BG_DIR.mkdir(parents=True, exist_ok=True)
-    for p in storage.BG_DIR.glob("_hero.*"):
+    d = storage.scoped_dir(storage.BG_DIR)
+    d.mkdir(parents=True, exist_ok=True)
+    for p in d.glob("_hero.*"):
         try:
             p.unlink()
         except OSError:
             pass
-    (storage.BG_DIR / f"_hero.{ext}").write_bytes(raw)
+    (d / f"_hero.{ext}").write_bytes(raw)
     return {"ok": True, "hero_image": f"/backgrounds/_hero.{ext}"}
 
 
 @app.delete("/api/hero")
 async def clear_hero():
-    for p in storage.BG_DIR.glob("_hero.*"):
+    for p in storage.scoped_dir(storage.BG_DIR).glob("_hero.*"):
         try:
             p.unlink()
         except OSError:
             pass
     return {"ok": True, "hero_image": None}
+
+
+# --- media serving (scope-aware; replaces the old static mounts) --------------
+
+def _media_file(base_dir, name: str, request: Request):
+    """Resolve an avatar/background file to serve, scoped to the signed-in user
+    in accounts mode so one tester can't fetch another's images. None -> 404."""
+    if not name or "/" in name or "\\" in name or ".." in name:
+        return None
+    if auth.accounts_enabled():
+        user = auth.user_for_request(request)
+        if not user:
+            return None
+        with storage.using_scope(user["id"]):
+            p = storage.scoped_dir(base_dir) / name
+    else:
+        p = base_dir / name
+    return p if p.is_file() else None
+
+
+@app.get("/avatars/{name}")
+async def serve_avatar(name: str, request: Request):
+    p = _media_file(storage.AVATAR_DIR, name, request)
+    if not p:
+        raise HTTPException(404, "Not found")
+    return FileResponse(str(p))
+
+
+@app.get("/backgrounds/{name}")
+async def serve_background(name: str, request: Request):
+    p = _media_file(storage.BG_DIR, name, request)
+    if not p:
+        raise HTTPException(404, "Not found")
+    return FileResponse(str(p))
 
 
 # --- world memory (read an Obsidian vault) ------------------------------------
@@ -1747,8 +1787,8 @@ async def _start_vault_index():
 # --- static UI ----------------------------------------------------------------
 
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
-app.mount("/avatars", StaticFiles(directory=str(storage.AVATAR_DIR)), name="avatars")
-app.mount("/backgrounds", StaticFiles(directory=str(storage.BG_DIR)), name="backgrounds")
+# /avatars and /backgrounds are served by scope-aware routes above (per-user in
+# accounts mode), not static mounts, so one tester can't read another's media.
 
 
 @app.get("/")

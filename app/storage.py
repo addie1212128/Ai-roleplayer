@@ -102,6 +102,12 @@ def _dir(base: Path) -> Path:
     return base
 
 
+def scoped_dir(base: Path) -> Path:
+    """Public: the active scope's copy of a base dir (for media served/stored
+    per user). Returns `base` unchanged when no scope is set."""
+    return _dir(base)
+
+
 def _ensure_dirs() -> None:
     for d in _DIRS:
         _dir(d).mkdir(parents=True, exist_ok=True)
