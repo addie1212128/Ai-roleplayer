@@ -230,33 +230,27 @@ Shipped on the `claude/roleplay-story-bot-v6twol` branch, fully tested:
   full isolation — dormant by default (no scope set ⇒ today's flat layout, byte-for-
   byte), so Phase 1 multi-tenancy drops straight in. (Media stays global for now.)
 
-**Phase 1 — Accounts & isolation.** Invite-code login, per-account namespacing,
-admin role + read-only "view any world."
+**Phase 1 — Accounts, isolation, admin, safety + deploy.** Now fully specified,
+with the locked decisions above (VPS + Tailscale + invite codes), as milestones
+M1–M5 plus the infra steps, in **[`PHASE_1_PLAN.md`](PHASE_1_PLAN.md)**.
 
-**Phase 2 — Deploy.** Pick host + model backend; persistent disk; HTTPS; secrets;
-spend cap live.
-
-**Phase 3 — Safety.** Age gate, content-boundary flags, admin suspend, rate limits.
-
-**Phase 4 — Vault pipeline polish.** Per-world → Galaxy schema, sync to your PC,
-admin "pull idea into main world" helper.
-
-> I'd suggest I just **start on Phase 0 now** — it's free, self-contained, fully
-> tested, costs you nothing, and whichever hosting path you eventually choose, this
-> work is needed. You can watch it come together and decide on money later.
+> Phase 0 is ✅ done. Phase 1 starts with **M1 (accounts + isolation)** — buildable
+> now, locally, no VPS needed; the deploy files land once M1–M4 are built.
 
 ---
 
 ## 9. Decisions still open (for when you're ready)
 
-1. **Where your model runs** — ✅ decided: **your own model** (B hybrid, your PC,
-   to start; move to C — your model on a GPU box — when it bottlenecks).
-2. **Tunnel** — Tailscale (private) vs Cloudflare Tunnel (public URL + auth). Both
-   work with what's shipped; pick at hosting time.
-3. **Host** (for the UI + worlds) — Render / Fly / VPS. (Easy to change; not urgent.)
-4. **Sign-in** — invite codes (recommended) vs email accounts.
-5. **Intimate content for testers** — on, off, or per-world admin switch.
-6. **Vault sync** — Syncthing / git / rclone from host → your PC.
+1. **Where your model runs** — ✅ **your own model** (your PC to start; a GPU box you
+   control later).
+2. **Tunnel** — ✅ **Tailscale** (private point-to-point; your model never public).
+3. **Host** — ✅ **a cheap VPS** (Hetzner CX22 / DigitalOcean / Vultr) + Caddy for HTTPS.
+4. **Sign-in** — ✅ **invite codes** → username + password.
+5. **Intimate content for testers** — off by default, admin flips per account.
+6. **Vault sync** — ✅ **Syncthing** (VPS ⇄ your Obsidian vault, over the tailnet).
+
+➡️ These are all written up with step-by-step infra + a milestone build plan in
+**[`PHASE_1_PLAN.md`](PHASE_1_PLAN.md)**.
 
 ---
 
