@@ -7,6 +7,8 @@ writer can't leave a half-written / corrupt file.
 """
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import json
 import os
 import re
@@ -54,9 +56,55 @@ def use_data_dir(path) -> None:
     _DIRS = (CHAR_DIR, STORY_DIR, LORE_DIR, PERSONA_DIR, AVATAR_DIR, VEC_DIR, SAMPLER_DIR, BG_DIR)
 
 
+# --- optional per-user scope (multi-tenant prep) -----------------------------
+# A hosted LANTERN will serve many people, each with a fully isolated world. The
+# seam lives here, dormant: with no scope set (the default — and all the app does
+# today) every store uses the flat data/ layout above, byte-for-byte unchanged.
+# Set a scope for the current async context (e.g. per web request) and that user's
+# documents live under data/users/<uid>/… instead, read and written in complete
+# isolation. Media (avatars/backgrounds) stay global for now — scoping served
+# static files is a separate step.
+_scope: "contextvars.ContextVar[Optional[str]]" = contextvars.ContextVar("rp_scope", default=None)
+
+
+def set_scope(uid: Optional[str]):
+    """Scope every document store to data/users/<uid>/ for this async context.
+    Returns a token for reset_scope(); an unsafe/empty uid clears the scope."""
+    return _scope.set(uid if _safe_id(uid) else None)
+
+
+def reset_scope(token) -> None:
+    try:
+        _scope.reset(token)
+    except (ValueError, LookupError):
+        pass
+
+
+def get_scope() -> Optional[str]:
+    return _scope.get()
+
+
+@contextlib.contextmanager
+def using_scope(uid: Optional[str]):
+    """`with storage.using_scope(uid): ...` — scope reads/writes to one user."""
+    tok = set_scope(uid)
+    try:
+        yield
+    finally:
+        reset_scope(tok)
+
+
+def _dir(base: Path) -> Path:
+    """Map a base store dir to the active scope's copy, or itself when unscoped."""
+    uid = _scope.get()
+    if uid and _safe_id(uid):
+        return DATA / "users" / uid / base.name
+    return base
+
+
 def _ensure_dirs() -> None:
     for d in _DIRS:
-        d.mkdir(parents=True, exist_ok=True)
+        _dir(d).mkdir(parents=True, exist_ok=True)
 
 
 def seed_presets() -> None:
@@ -92,6 +140,7 @@ def _write(path: Path, obj: dict, compact: bool = False) -> None:
 
 def _list(dir_: Path) -> list[dict]:
     _ensure_dirs()
+    dir_ = _dir(dir_)
     return [o for f in sorted(dir_.glob("*.json")) if (o := _read(f))]
 
 
@@ -100,7 +149,7 @@ def _list(dir_: Path) -> list[dict]:
 def _doc_get(dir_: Path, oid) -> Optional[dict]:
     if not _safe_id(oid):
         return None
-    return _read(dir_ / f"{oid}.json")
+    return _read(_dir(dir_) / f"{oid}.json")
 
 
 def _doc_save(dir_: Path, doc: dict, compact: bool = False) -> dict:
@@ -110,14 +159,14 @@ def _doc_save(dir_: Path, doc: dict, compact: bool = False) -> dict:
         doc["id"] = new_id()
         doc["created"] = time.time()
     doc["updated"] = time.time()
-    _write(dir_ / f"{doc['id']}.json", doc, compact=compact)
+    _write(_dir(dir_) / f"{doc['id']}.json", doc, compact=compact)
     return doc
 
 
 def _doc_delete(dir_: Path, oid) -> bool:
     if not _safe_id(oid):
         return False
-    f = dir_ / f"{oid}.json"
+    f = _dir(dir_) / f"{oid}.json"
     if f.exists():
         f.unlink()
         return True
@@ -178,7 +227,7 @@ def save_story(story: dict) -> dict:
 def delete_story(sid: str) -> bool:
     ok = _doc_delete(STORY_DIR, sid)
     if ok and _safe_id(sid):  # drop the vector sidecar too
-        vf = VEC_DIR / f"{sid}.json"
+        vf = _dir(VEC_DIR) / f"{sid}.json"
         if vf.exists():
             try:
                 vf.unlink()
@@ -195,7 +244,7 @@ def get_vec(sid: str) -> Optional[dict]:
 
 def save_vec(sid: str, data: dict) -> None:
     if _safe_id(sid):
-        _write(VEC_DIR / f"{sid}.json", data, compact=True)  # vectors are large
+        _write(_dir(VEC_DIR) / f"{sid}.json", data, compact=True)  # vectors are large
 
 
 # ----- lorebooks --------------------------------------------------------------

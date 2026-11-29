@@ -650,6 +650,47 @@ def test_llm_backend():
         pass
 
 
+def test_storage_scope():
+    # default (unscoped) layout is unchanged — writes stay flat under data/
+    c0 = storage.save_character({"name": "Default Char", "description": "d"})
+    check("scope: default write stays flat",
+          (storage.CHAR_DIR / f"{c0['id']}.json").exists() and storage.get_scope() is None)
+    # scope to a user -> an isolated store under data/users/<uid>/
+    tok = storage.set_scope("alice")
+    try:
+        ca = storage.save_character({"name": "Alice Char", "description": "a"})
+        check("scope: scoped write lands under users/<uid>/",
+              (storage.DATA / "users" / "alice" / "characters" / f"{ca['id']}.json").exists())
+        check("scope: scoped read sees own doc", storage.get_character(ca["id"]) is not None)
+        names = [c["name"] for c in storage.list_characters()]
+        check("scope: scoped list is isolated",
+              "Alice Char" in names and "Default Char" not in names, str(names))
+    finally:
+        storage.reset_scope(tok)
+    names0 = [c["name"] for c in storage.list_characters()]
+    check("scope: default list doesn't see scoped docs",
+          "Default Char" in names0 and "Alice Char" not in names0, str(names0))
+    # two users are isolated from each other, even at the same doc id
+    with storage.using_scope("bob"):
+        storage.save_story({"id": "scopestory", "title": "Bob story", "messages": []})
+        check("scope: bob sees his story", storage.get_story("scopestory") is not None)
+    with storage.using_scope("carol"):
+        check("scope: carol can't see bob's story (same id)", storage.get_story("scopestory") is None)
+    # vectors scope too
+    with storage.using_scope("dave"):
+        storage.save_vec("vx", {"model": "m", "chunks": [{"key": "k", "text": "t", "vec": [1.0]}]})
+        check("scope: scoped vector isolated",
+              storage.get_vec("vx") is not None
+              and (storage.DATA / "users" / "dave" / "vectors" / "vx.json").exists())
+    check("scope: default has no scoped vector", storage.get_vec("vx") is None)
+    # an unsafe uid can't escape the store — it falls back to the flat layout
+    tok2 = storage.set_scope("../evil")
+    try:
+        check("scope: unsafe uid -> no scope (no traversal)", storage.get_scope() is None)
+    finally:
+        storage.reset_scope(tok2)
+
+
 # ============================================================ integration test
 
 _last_payload = {}
@@ -1399,7 +1440,8 @@ def main():
                test_storage_atomic, test_storage_id_safety, test_memory_logic,
                test_relationship_logic, test_objectives_logic, test_writing_quality,
                test_card_sections, test_gm_preset, test_chapters, test_vault_logic,
-               test_worldvault_logic, test_llm_backend, test_integration]:
+               test_worldvault_logic, test_llm_backend, test_storage_scope,
+               test_integration]:
         try:
             fn()
         except Exception as e:

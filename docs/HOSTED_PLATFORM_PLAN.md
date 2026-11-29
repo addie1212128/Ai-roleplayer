@@ -210,15 +210,19 @@ redeploy. Model backend A or B keeps the GPU off this box entirely.
 
 ## 8. Build roadmap (phased, so you spend only when ready)
 
-**Phase 0 — Prep (free, no hosting, no account needed, useful even locally).**
-Buildable right now, de-risks every path above:
-- Pluggable **model backend** seam + a **cloud (OpenAI-compatible / OpenRouter)**
-  backend alongside Ollama, with a spend cap. (Only "live" if you pick path A, but
-  harmless to have.)
-- Per-world **vault export** layout (extend `chapters.py` → `_World.md` + Characters/
-  Places/Lore + Galaxy frontmatter).
-- A storage **scope seam** (`data/users/<uid>/…`) with a single default user, so
-  nothing changes locally but multi-tenancy drops in cleanly later.
+**Phase 0 — Prep (free, no hosting, no account needed, useful even locally). ✅ DONE.**
+Shipped on the `claude/roleplay-story-bot-v6twol` branch, fully tested:
+- ✅ Per-world **vault export** (`app/worldvault.py`): writes `Worlds/<name>/` with a
+  `_World` hub + Characters/Lore/Chapters + a `_Galaxy` index, Galaxy-plugin-ready.
+  Settings → World memory → 🌌 Export world.
+- ✅ Pluggable **model backend** (`app/llm.py`): `RP_MODEL_BACKEND=ollama|openai`
+  streams from local Ollama or any OpenAI-compatible API (OpenRouter by default),
+  with monthly token-usage accounting + a hard spend cap (`RP_MONTHLY_TOKEN_CAP`),
+  and an embed-backend override for the hybrid. `GET /api/llm_status` shows it.
+- ✅ Storage **scope seam** (`storage.using_scope(uid)` / `set_scope`): a per-async-
+  context `contextvars` scope routes each user's docs to `data/users/<uid>/…` in
+  full isolation — dormant by default (no scope set ⇒ today's flat layout, byte-for-
+  byte), so Phase 1 multi-tenancy drops straight in. (Media stays global for now.)
 
 **Phase 1 — Accounts & isolation.** Invite-code login, per-account namespacing,
 admin role + read-only "view any world."
