@@ -476,3 +476,21 @@ body {
 .account-bar.hidden { display: none; }
 .account-who { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .account-actions { display: flex; gap: 4px; flex: 0 0 auto; }
+
+/* Admin dashboard (Phase 1 M2) */
+.admin-section { margin-bottom: 18px; }
+.admin-sec-head { display: flex; align-items: center; justify-content: space-between; }
+.admin-section h4 { margin: 0 0 8px; font-size: 14px; color: var(--muted); }
+.admin-list { display: flex; flex-direction: column; gap: 6px; max-height: 240px; overflow-y: auto; }
+.admin-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px;
+  background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; }
+.admin-row.suspended { opacity: .6; }
+.admin-row-main b { font-size: 14px; }
+.admin-row-sub { color: var(--muted); font-size: 12px; }
+.admin-row-acts { display: flex; gap: 4px; flex: 0 0 auto; }
+.tag { font-size: 10px; text-transform: uppercase; letter-spacing: .05em; padding: 1px 6px; border-radius: 6px;
+  background: color-mix(in srgb, var(--accent) 25%, transparent); color: var(--accent); }
+.tag.warn { background: color-mix(in srgb, #e8706a 28%, transparent); color: #ff9a92; }
+.admin-peek { margin-top: 4px; padding: 10px 12px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; }
+.admin-peek-head { display: flex; align-items: center; justify-content: space-between; font-weight: 600; margin-bottom: 6px; }
+.admin-peek-list { margin: 6px 0 0; padding-left: 18px; font-size: 13px; }

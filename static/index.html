@@ -56,6 +56,7 @@
       <div id="account-bar" class="account-bar hidden">
         <span id="account-who" class="account-who"></span>
         <span class="account-actions">
+          <button id="admin-btn" class="mini" title="Admin dashboard" style="display:none">🛠️</button>
           <button id="invite-btn" class="mini" title="Create an invite code for a tester">🎟️</button>
           <button id="logout-btn" class="mini" title="Log out">⎋</button>
         </span>
@@ -537,6 +538,26 @@
         <button id="lore-cancel" class="ghost">Cancel</button>
         <button id="lore-save" class="primary">Save</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Admin dashboard (accounts mode, admins only) -->
+  <div id="admin-modal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head"><h3>🛠️ Admin</h3></div>
+      <div class="admin-section">
+        <div class="admin-sec-head">
+          <h4>Testers</h4>
+          <button id="admin-new-invite" class="ghost">🎟️ New invite</button>
+        </div>
+        <div id="admin-users" class="admin-list"></div>
+      </div>
+      <div class="admin-section">
+        <h4>Invite codes</h4>
+        <div id="admin-invites" class="admin-list"></div>
+      </div>
+      <div id="admin-peek" class="admin-peek hidden"></div>
+      <div class="modal-actions"><span class="spacer"></span><button id="admin-close" class="ghost">Close</button></div>
     </div>
   </div>
 

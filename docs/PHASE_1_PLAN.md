@@ -116,7 +116,13 @@ Dormant unless `LANTERN_ACCOUNTS=1`. 20 API checks (isolation, invites, login/su
 - **Tests**: isolation across users (one can't read another's stories/characters),
   invite-code single-use, login/logout, scope reset between requests.
 
-### M2 — Admin dashboard (you)
+### M2 — Admin dashboard (you) ✅ DONE
+_Shipped: admin endpoints (`GET /api/admin/users` with per-user counts,
+`POST /api/admin/users/{id}/suspend` with a self-suspend guard, read-only
+`GET /api/admin/users/{id}/world` via `using_scope`, `POST /api/invites/{code}/revoke`)
++ a 🛠️ admin modal (users with suspend/peek, invites with copy/revoke/new). 14 API
+checks + a real-browser admin-panel run, all green._
+
 - `GET /api/admin/users` (list), `POST /api/admin/users/{id}/suspend` (disable + kill
   sessions), `POST /api/admin/invites` / `GET /api/admin/invites` (issue/list/revoke),
   `GET /api/admin/users/{id}/world` (read-only peek via `using_scope`).

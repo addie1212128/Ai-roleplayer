@@ -47,6 +47,10 @@ const api = {
   logout: () => jsend("/api/logout", "POST"),
   createInvite: () => jsend("/api/invites", "POST"),
   listInvites: () => jget("/api/invites"),
+  revokeInvite: (code) => jsend(`/api/invites/${encodeURIComponent(code)}/revoke`, "POST"),
+  adminUsers: () => jget("/api/admin/users"),
+  suspendUser: (id, suspended) => jsend(`/api/admin/users/${id}/suspend`, "POST", { suspended }),
+  peekWorld: (id) => jget(`/api/admin/users/${id}/world`),
   characters: () => jget("/api/characters"),
   saveCharacter: (c) => jsend(c.id ? `/api/characters/${c.id}` : "/api/characters", c.id ? "PUT" : "POST", c),
   deleteCharacter: (id) => fetch(`/api/characters/${id}`, { method: "DELETE", headers: authH() }),
@@ -1839,6 +1843,9 @@ function init() {
   $("#auth-toggle").onclick = (e) => { e.preventDefault(); setAuthMode(state.authMode === "login" ? "signup" : "login"); };
   const lo = $("#logout-btn"); if (lo) lo.onclick = async () => { try { await api.logout(); } catch {} location.reload(); };
   const ib = $("#invite-btn"); if (ib) ib.onclick = createInviteFlow;
+  const ab = $("#admin-btn"); if (ab) ab.onclick = openAdmin;
+  const ac = $("#admin-close"); if (ac) ac.onclick = () => $("#admin-modal").classList.add("hidden");
+  const ani = $("#admin-new-invite"); if (ani) ani.onclick = async () => { await createInviteFlow(); await renderAdminInvites(); };
 
   // initial load — gated by auth when accounts mode is on
   (async () => {
@@ -1902,8 +1909,10 @@ function updateAccountBar() {
   const bar = $("#account-bar"); if (!bar) return;
   if (state.accounts && state.me) {
     bar.classList.remove("hidden");
-    $("#account-who").textContent = state.me.username + (state.me.role === "admin" ? " · admin" : "");
-    const ib = $("#invite-btn"); if (ib) ib.style.display = state.me.role === "admin" ? "" : "none";
+    const isAdmin = state.me.role === "admin";
+    $("#account-who").textContent = state.me.username + (isAdmin ? " · admin" : "");
+    const ib = $("#invite-btn"); if (ib) ib.style.display = isAdmin ? "" : "none";
+    const ab = $("#admin-btn"); if (ab) ab.style.display = isAdmin ? "" : "none";
   } else {
     bar.classList.add("hidden");
   }
@@ -1916,6 +1925,88 @@ async function createInviteFlow() {
     try { await navigator.clipboard.writeText(code); } catch {}
     showToast("🎟️ Invite code (copied): " + code);
   } catch (e) { showToast("⚠️ " + e.message); }
+}
+
+// ---------- admin dashboard (M2) ----------
+async function openAdmin() {
+  $("#admin-peek").classList.add("hidden");
+  $("#admin-modal").classList.remove("hidden");
+  await Promise.all([renderAdminUsers(), renderAdminInvites()]);
+}
+
+async function renderAdminUsers() {
+  const box = $("#admin-users"); box.textContent = "Loading…";
+  try {
+    const users = (await api.adminUsers()).users || [];
+    box.innerHTML = users.length ? "" : "No accounts yet.";
+    users.forEach((u) => {
+      const row = document.createElement("div");
+      row.className = "admin-row" + (u.suspended ? " suspended" : "");
+      row.innerHTML =
+        `<div class="admin-row-main"><b>${escapeHtml(u.username)}</b>` +
+        (u.role === "admin" ? ' <span class="tag">admin</span>' : "") +
+        (u.suspended ? ' <span class="tag warn">suspended</span>' : "") +
+        `<div class="admin-row-sub">${u.characters} char · ${u.stories} stories</div></div>`;
+      const acts = document.createElement("div"); acts.className = "admin-row-acts";
+      if (u.role !== "admin") {
+        const peek = document.createElement("button");
+        peek.className = "mini"; peek.textContent = "👁"; peek.title = "Peek into their world";
+        peek.onclick = () => peekWorld(u);
+        const susp = document.createElement("button");
+        susp.className = "mini"; susp.textContent = u.suspended ? "▶" : "⏸";
+        susp.title = u.suspended ? "Unsuspend" : "Suspend";
+        susp.onclick = async () => {
+          try { await api.suspendUser(u.id, !u.suspended); await renderAdminUsers(); }
+          catch (e) { showToast("⚠️ " + e.message); }
+        };
+        acts.append(peek, susp);
+      }
+      row.appendChild(acts);
+      box.appendChild(row);
+    });
+  } catch (e) { box.textContent = "⚠️ " + e.message; }
+}
+
+async function renderAdminInvites() {
+  const box = $("#admin-invites"); box.textContent = "Loading…";
+  try {
+    const invites = (await api.listInvites()).invites || [];
+    box.innerHTML = invites.length ? "" : "No invite codes yet.";
+    const rank = (i) => (i.revoked ? 2 : i.used_by ? 1 : 0);
+    invites.sort((a, b) => rank(a) - rank(b));
+    invites.forEach((i) => {
+      const status = i.revoked ? "revoked" : i.used_by ? "used" : "unused";
+      const row = document.createElement("div"); row.className = "admin-row";
+      row.innerHTML = `<div class="admin-row-main"><code>${escapeHtml(i.code)}</code> <span class="admin-row-sub">${status}</span></div>`;
+      const acts = document.createElement("div"); acts.className = "admin-row-acts";
+      if (status === "unused") {
+        const copy = document.createElement("button");
+        copy.className = "mini"; copy.textContent = "📋"; copy.title = "Copy";
+        copy.onclick = async () => { try { await navigator.clipboard.writeText(i.code); showToast("Copied " + i.code); } catch {} };
+        const rev = document.createElement("button");
+        rev.className = "mini"; rev.textContent = "🗑"; rev.title = "Revoke";
+        rev.onclick = async () => { try { await api.revokeInvite(i.code); await renderAdminInvites(); } catch (e) { showToast("⚠️ " + e.message); } };
+        acts.append(copy, rev);
+      }
+      row.appendChild(acts);
+      box.appendChild(row);
+    });
+  } catch (e) { box.textContent = "⚠️ " + e.message; }
+}
+
+async function peekWorld(u) {
+  const panel = $("#admin-peek");
+  panel.classList.remove("hidden"); panel.textContent = "Loading…";
+  try {
+    const w = await api.peekWorld(u.id);
+    const chars = (w.characters || []).map((c) => escapeHtml(c.name)).join(", ") || "—";
+    const stories = (w.stories || []).map((s) =>
+      `<li>${escapeHtml(s.title)} <span class="admin-row-sub">(${s.turns} turns)</span></li>`).join("") || "<li>—</li>";
+    panel.innerHTML =
+      `<div class="admin-peek-head">👁 ${escapeHtml(u.username)}'s world <button id="admin-peek-close" class="mini">✕</button></div>` +
+      `<div class="admin-row-sub">Characters: ${chars}</div><ul class="admin-peek-list">${stories}</ul>`;
+    $("#admin-peek-close").onclick = () => panel.classList.add("hidden");
+  } catch (e) { panel.textContent = "⚠️ " + e.message; }
 }
 
 init();

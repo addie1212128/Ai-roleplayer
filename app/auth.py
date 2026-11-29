@@ -66,6 +66,10 @@ def get_user(uid: str) -> Optional[dict]:
     return storage.account_get("users", uid)
 
 
+def list_users() -> list[dict]:
+    return storage.account_list("users")
+
+
 def find_user_by_username(username: str) -> Optional[dict]:
     u = (username or "").strip().lower()
     if not u:

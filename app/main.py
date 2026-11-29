@@ -202,6 +202,10 @@ class LoginReq(BaseModel):
     password: str = ""
 
 
+class SuspendReq(BaseModel):
+    suspended: bool = True
+
+
 class ChatReq(BaseModel):
     model_config = ConfigDict(extra="allow")
     story_id: str
@@ -556,6 +560,53 @@ async def api_create_invite(request: Request):
 async def api_list_invites(request: Request):
     _require_admin(request)
     return {"invites": auth.list_invites()}
+
+
+@app.post("/api/invites/{code}/revoke")
+async def api_revoke_invite(code: str, request: Request):
+    _require_admin(request)
+    if not auth.revoke_invite(code):
+        raise HTTPException(404, "Invite not found.")
+    return {"ok": True}
+
+
+# --- admin dashboard (M2) -----------------------------------------------------
+
+@app.get("/api/admin/users")
+async def api_admin_users(request: Request):
+    """Every account, with per-user story/character counts (admin only)."""
+    _require_admin(request)
+    out = []
+    for u in sorted(auth.list_users(), key=lambda x: x.get("created", 0)):
+        with storage.using_scope(u["id"]):
+            stories, chars = len(storage.list_stories()), len(storage.list_characters())
+        pu = auth.public_user(u)
+        pu.update(created=u.get("created"), stories=stories, characters=chars)
+        out.append(pu)
+    return {"users": out}
+
+
+@app.post("/api/admin/users/{uid}/suspend")
+async def api_admin_suspend(uid: str, req: SuspendReq, request: Request):
+    admin = _require_admin(request)
+    if uid == admin["id"]:
+        raise HTTPException(400, "You can't suspend your own admin account.")
+    user = auth.set_suspended(uid, req.suspended)
+    if not user:
+        raise HTTPException(404, "User not found.")
+    return {"ok": True, "user": auth.public_user(user)}
+
+
+@app.get("/api/admin/users/{uid}/world")
+async def api_admin_peek(uid: str, request: Request):
+    """Read-only peek into a tester's world (admin only)."""
+    _require_admin(request)
+    if not auth.get_user(uid):
+        raise HTTPException(404, "User not found.")
+    with storage.using_scope(uid):
+        stories = storage.list_stories()
+        characters = [{"id": c.get("id"), "name": c.get("name")} for c in storage.list_characters()]
+    return {"uid": uid, "stories": stories, "characters": characters}
 
 
 @app.get("/api/presets")

@@ -188,7 +188,9 @@ under `data/users/<id>/`.
   single-use **invite code** (admin mints them with the 🎟️ button / `POST /api/invites`).
 - **Sign-up** asks for a username, password (8+ chars), invite code, and an 18+
   confirmation. Passwords are pbkdf2-hashed; sessions are server-side, httpOnly cookies.
-- The admin can **suspend** an account (kills its sessions). Intimate content is **off
+- The admin gets a 🛠️ **dashboard** (sidebar) to see every tester with their story
+  counts, **suspend/unsuspend** accounts (killing their sessions), **peek read-only**
+  into any tester's world, and mint/revoke invite codes. Intimate content is **off
   per account** by default.
 
 This is the foundation for the hosted platform — see

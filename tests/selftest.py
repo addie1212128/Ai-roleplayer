@@ -1495,6 +1495,39 @@ def test_accounts():
         # non-admin can't mint invites
         check("accounts: non-admin can't create invites", alice.post("/api/invites").status_code == 403)
 
+        # --- M2: admin dashboard ---------------------------------------------
+        aliceid = auth_find_uid("alice")
+        bossid = auth_find_uid("boss")
+        ulist = admin.get("/api/admin/users").json()["users"]
+        unames = {u["username"] for u in ulist}
+        check("admin: lists all users with counts",
+              {"boss", "alice"} <= unames and all("stories" in u and "characters" in u for u in ulist), str(unames))
+        check("admin: non-admin blocked from users list", alice.get("/api/admin/users").status_code == 403)
+        # read-only peek into alice's world shows HER data, not the admin's
+        peek = admin.get(f"/api/admin/users/{aliceid}/world").json()
+        pnames = [c["name"] for c in peek["characters"]]
+        check("admin: peek shows the target's characters",
+              "AliceOnly" in pnames and "AdminOnly" not in pnames, str(pnames))
+        check("admin: admin scope intact after peek",
+              "AdminOnly" in [c["name"] for c in admin.get("/api/characters").json()])
+        check("admin: peek missing user -> 404", admin.get("/api/admin/users/nope/world").status_code == 404)
+        # suspend alice: her live session dies + fresh login blocked, then restore
+        check("admin: suspend ok", admin.post(f"/api/admin/users/{aliceid}/suspend", json={"suspended": True}).status_code == 200)
+        check("admin: suspended user's live session blocked", alice.get("/api/characters").status_code == 401)
+        check("admin: suspended user can't log in",
+              TestClient(main.app).post("/api/login", json={"username": "alice", "password": "wonderland"}).status_code == 403)
+        admin.post(f"/api/admin/users/{aliceid}/suspend", json={"suspended": False})
+        check("admin: unsuspend restores login",
+              TestClient(main.app).post("/api/login", json={"username": "alice", "password": "wonderland"}).status_code == 200)
+        check("admin: can't suspend self",
+              admin.post(f"/api/admin/users/{bossid}/suspend", json={"suspended": True}).status_code == 400)
+        # invite revoke
+        rcode = admin.post("/api/invites").json()["invite"]["code"]
+        check("admin: revoke invite ok", admin.post(f"/api/invites/{rcode}/revoke").status_code == 200)
+        check("admin: revoked invite can't be used",
+              TestClient(main.app).post("/api/signup",
+                  json={"username": "late", "password": "latepass1", "invite": rcode, "age_confirm": True}).status_code == 400)
+
         # login flow: wrong then right password, then logout drops access
         sess = TestClient(main.app)
         check("accounts: wrong password 401",
