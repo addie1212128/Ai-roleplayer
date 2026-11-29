@@ -23,13 +23,12 @@ from pathlib import Path
 from typing import List, Optional
 from urllib.parse import quote
 
-import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 
-from . import cards, chapters, context, memory, objectives, rag, relationship, storage, vault, worldvault
+from . import cards, chapters, context, llm, memory, objectives, rag, relationship, storage, vault, worldvault
 from .samplers import DEFAULTS, build_options, pick_sampler_fields, preset_for
 
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
@@ -57,6 +56,14 @@ def _chapters_dir() -> Path:
 def _vault_dir() -> Optional[Path]:
     env = os.environ.get("RP_VAULT_DIR", "").strip()
     return Path(env) if env else None
+
+
+def _backend_error(e) -> str:
+    """A friendly generation-failure message for whichever backend is live."""
+    if llm.backend() == "openai":
+        return ("The model backend didn't respond — check RP_OPENAI_BASE_URL / "
+                f"RP_OPENAI_API_KEY (or your monthly token cap). ({e})")
+    return f"Could not reach Ollama at {OLLAMA_URL}. Is it running? ({e})"
 
 app = FastAPI(title="AI Roleplayer")
 storage.seed_presets()
@@ -369,19 +376,13 @@ def _resolve_actors(story: dict):
 
 
 async def _summarize_block(text: str, model: str) -> Optional[str]:
-    payload = {
-        "model": model, "stream": False, "keep_alive": "30m",
-        "messages": [
-            {"role": "system", "content": context.SUMMARIZE_PROMPT},
-            {"role": "user", "content": text},
-        ],
-        "options": {"temperature": 0.0, "num_predict": 256, "num_ctx": 8192},
-    }
+    messages = [
+        {"role": "system", "content": context.SUMMARIZE_PROMPT},
+        {"role": "user", "content": text},
+    ]
+    options = {"temperature": 0.0, "num_predict": 256, "num_ctx": 8192}
     try:
-        async with httpx.AsyncClient(timeout=120.0) as client:
-            r = await client.post(f"{OLLAMA_URL}/api/chat", json=payload)
-            r.raise_for_status()
-            out = r.json().get("message", {}).get("content", "")
+        out = await llm.complete_chat(messages, options, model, OLLAMA_URL)
         return context.strip_think(out).strip() or None
     except Exception:
         return None
@@ -447,14 +448,13 @@ def _snapshot(story: dict, name: str, auto: bool = False) -> dict:
 
 @app.get("/api/models")
 async def list_models():
-    try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            r = await client.get(f"{OLLAMA_URL}/api/tags")
-            r.raise_for_status()
-            data = r.json()
-        return {"ok": True, "models": [m["name"] for m in data.get("models", [])]}
-    except Exception as e:
-        return {"ok": False, "models": [], "error": str(e)}
+    return await llm.list_models(OLLAMA_URL)
+
+
+@app.get("/api/llm_status")
+async def llm_status():
+    """Which model backend is live + this month's token usage against the cap."""
+    return llm.status()
 
 
 @app.get("/api/presets")
@@ -481,19 +481,13 @@ async def generate_character(req: GenCharReq):
         "(2-4 sentences, with *actions* in asterisks and \"speech\" in quotes). "
         "Make description and personality vivid but concise. Output valid JSON only."
     )
-    payload = {
-        "model": model, "stream": False, "keep_alive": "30m",
-        "messages": [{"role": "system", "content": sys_prompt},
-                     {"role": "user", "content": f"Concept: {concept}"}],
-        "options": {"temperature": 0.9, "num_predict": 900, "num_ctx": 8192},
-    }
+    messages = [{"role": "system", "content": sys_prompt},
+                {"role": "user", "content": f"Concept: {concept}"}]
+    options = {"temperature": 0.9, "num_predict": 900, "num_ctx": 8192}
     try:
-        async with httpx.AsyncClient(timeout=120.0) as client:
-            r = await client.post(f"{OLLAMA_URL}/api/chat", json=payload)
-            r.raise_for_status()
-            out = r.json().get("message", {}).get("content", "")
+        out = await llm.complete_chat(messages, options, model, OLLAMA_URL)
     except Exception as e:
-        raise HTTPException(502, f"Could not reach Ollama at {OLLAMA_URL} ({e}).")
+        raise HTTPException(502, f"Could not reach the model backend ({e}).")
     data = _extract_json(context.strip_think(out))
     if not data:
         raise HTTPException(502, "The model didn't return usable character JSON — try again.")
@@ -638,44 +632,23 @@ async def chat(req: ChatReq):
                     f"[Director's note — apply this to the reply you are about to write; "
                     f"do not mention or quote this note: {note}]")})
 
-            payload = {
-                "model": model,
-                "messages": messages,
-                "stream": True,
-                "keep_alive": settings.get("keep_alive", "30m"),
-                "options": build_options(settings),
-            }
-
             full = ""
             prompt_tokens = eval_tokens = None
-            # read timeout = max gap between tokens; a stalled Ollama then raises
-            # (surfacing an error + releasing the per-story lock) instead of hanging forever.
-            chat_timeout = httpx.Timeout(connect=10.0, read=180.0, write=30.0, pool=None)
+            # The backend abstraction (app/llm.py) streams from Ollama or an
+            # OpenAI-compatible API; a stalled read raises (surfacing an error +
+            # releasing the per-story lock) instead of hanging forever.
             try:
-                async with httpx.AsyncClient(timeout=chat_timeout) as client:
-                    async with client.stream("POST", f"{OLLAMA_URL}/api/chat", json=payload) as r:
-                        if r.status_code != 200:
-                            body = await r.aread()
-                            yield _sse({"error": f"Ollama returned {r.status_code}: "
-                                                 f"{body.decode('utf-8', 'ignore')}"})
-                            return
-                        async for line in r.aiter_lines():
-                            if not line.strip():
-                                continue
-                            try:
-                                obj = json.loads(line)
-                            except json.JSONDecodeError:
-                                continue
-                            tok = obj.get("message", {}).get("content")
-                            if tok:
-                                full += tok
-                                yield _sse({"token": tok})
-                            if obj.get("done"):
-                                prompt_tokens = obj.get("prompt_eval_count")
-                                eval_tokens = obj.get("eval_count")
+                async for ev in llm.stream_chat(messages, build_options(settings), model,
+                                                 OLLAMA_URL, keep_alive=settings.get("keep_alive", "30m")):
+                    tok = ev.get("token")
+                    if tok:
+                        full += tok
+                        yield _sse({"token": tok})
+                    if ev.get("done"):
+                        prompt_tokens = ev.get("prompt_tokens")
+                        eval_tokens = ev.get("eval_tokens")
             except Exception as e:
-                yield _sse({"error": f"Could not reach Ollama at {OLLAMA_URL}. "
-                                     f"Is it running? ({e})"})
+                yield _sse({"error": _backend_error(e)})
                 return
 
             clean = context.strip_think(full)

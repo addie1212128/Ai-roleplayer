@@ -20,9 +20,7 @@ import re
 import time
 from typing import Optional
 
-import httpx
-
-from . import storage
+from . import llm, storage
 
 REL_EVERY = 6            # assess once this many new messages accumulate
 REL_LOOKBACK = 24        # transcript window handed to the model
@@ -115,10 +113,7 @@ async def assess(transcript: str, char_name: str, user_name: str, current: dict,
         "options": {"temperature": 0.2, "num_predict": 160, "num_ctx": 8192},
     }
     try:
-        async with httpx.AsyncClient(timeout=120.0) as client:
-            r = await client.post(f"{ollama_url}/api/chat", json=payload)
-            r.raise_for_status()
-            out = r.json().get("message", {}).get("content", "")
+        out = await llm.complete_chat(payload["messages"], payload["options"], model, ollama_url)
     except Exception:
         return None
     out = re.sub(r"<think(?:ing)?>.*?</think(?:ing)?>", "", out, flags=re.DOTALL | re.IGNORECASE)

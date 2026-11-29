@@ -16,9 +16,7 @@ import re
 import time
 from typing import Optional
 
-import httpx
-
-from . import storage
+from . import llm, storage
 
 OBJ_EVERY = 4            # reassess once this many new messages accumulate
 OBJ_LOOKBACK = 20
@@ -99,10 +97,7 @@ async def assess(transcript: str, active_objs: list[dict], model: str, ollama_ur
         "options": {"temperature": 0.0, "num_predict": 120, "num_ctx": 8192},
     }
     try:
-        async with httpx.AsyncClient(timeout=120.0) as client:
-            r = await client.post(f"{ollama_url}/api/chat", json=payload)
-            r.raise_for_status()
-            out = r.json().get("message", {}).get("content", "")
+        out = await llm.complete_chat(payload["messages"], payload["options"], model, ollama_url)
     except Exception:
         return None
     out = re.sub(r"<think(?:ing)?>.*?</think(?:ing)?>", "", out, flags=re.DOTALL | re.IGNORECASE)

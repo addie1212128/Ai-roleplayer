@@ -602,6 +602,54 @@ def test_worldvault_logic():
           "Rowan's Reach/_World|Rowan's Reach]]" in gx2 and "Second Sphere/_World|Second Sphere]]" in gx2, gx2)
 
 
+def test_llm_backend():
+    from app import llm
+    for k in ("RP_MODEL_BACKEND", "RP_EMBED_BACKEND", "RP_MONTHLY_TOKEN_CAP",
+              "RP_OPENAI_SEND_EXTRA_SAMPLERS"):
+        os.environ.pop(k, None)
+    # backend selection
+    check("llm: default backend ollama", llm.backend() == "ollama")
+    os.environ["RP_MODEL_BACKEND"] = "openrouter"
+    check("llm: openrouter -> openai backend", llm.backend() == "openai")
+    check("llm: embed backend follows chat", llm.embed_backend() == "openai")
+    os.environ["RP_EMBED_BACKEND"] = "ollama"
+    check("llm: embed backend override (hybrid)", llm.embed_backend() == "ollama")
+    os.environ.pop("RP_EMBED_BACKEND", None)
+    os.environ.pop("RP_MODEL_BACKEND", None)
+    # option translation: Ollama knobs -> OpenAI params (+ OpenRouter extras)
+    opts = llm._openai_options({"temperature": 0.8, "top_p": 0.9, "num_predict": 200,
+                                "min_p": 0.08, "top_k": 40, "repeat_penalty": 1.1,
+                                "num_ctx": 8192, "keep_alive": "30m"})
+    check("llm: translate temp/top_p/max_tokens",
+          opts.get("temperature") == 0.8 and opts.get("top_p") == 0.9 and opts.get("max_tokens") == 200, str(opts))
+    check("llm: translate extras (OpenRouter)",
+          opts.get("min_p") == 0.08 and opts.get("top_k") == 40 and opts.get("repetition_penalty") == 1.1, str(opts))
+    check("llm: drops non-API keys", "num_ctx" not in opts and "keep_alive" not in opts)
+    os.environ["RP_OPENAI_SEND_EXTRA_SAMPLERS"] = "0"
+    strict = llm._openai_options({"temperature": 0.7, "min_p": 0.08, "top_k": 40})
+    check("llm: strict mode omits extras",
+          "min_p" not in strict and "top_k" not in strict and strict.get("temperature") == 0.7, str(strict))
+    os.environ.pop("RP_OPENAI_SEND_EXTRA_SAMPLERS", None)
+    # spend cap: usage accounting + ceiling
+    try:
+        (storage.DATA / "usage.json").unlink()
+    except OSError:
+        pass
+    check("llm: no cap by default", llm.cap() == 0 and llm.over_cap() is False)
+    llm._record(10, 5)
+    p, c = llm.usage_this_month()
+    check("llm: usage recorded", p == 10 and c == 5, f"{p},{c}")
+    os.environ["RP_MONTHLY_TOKEN_CAP"] = "10"
+    check("llm: over_cap trips past ceiling", llm.over_cap() is True)
+    os.environ["RP_MONTHLY_TOKEN_CAP"] = "100"
+    check("llm: under cap ok", llm.over_cap() is False)
+    os.environ.pop("RP_MONTHLY_TOKEN_CAP", None)
+    try:
+        (storage.DATA / "usage.json").unlink()   # don't skew the integration cap test
+    except OSError:
+        pass
+
+
 # ============================================================ integration test
 
 _last_payload = {}
@@ -664,6 +712,55 @@ def _start_fake_ollama(port):
             yield json.dumps({"message": {"content": ""}, "done": True,
                               "prompt_eval_count": 123, "eval_count": 45}) + "\n"
         return StreamingResponse(gen(), media_type="application/x-ndjson")
+
+    # --- OpenAI-compatible surface (so the same server doubles as a cloud API) --
+    def _assistant_content(messages):
+        sysmsg = (messages or [{}])[0].get("content", "")
+        if "design characters" in sysmsg:
+            return ('{"name":"Ember","description":"A fire mage.","personality":"Bold.",'
+                    '"scenario":"A ruined tower.","greeting":"*flames flicker* Hello."}')
+        if "memory archivist" in sysmsg:
+            return '["Sam is a tired traveler.", "Aria runs the tavern on a rainy night."]'
+        if "track the emotional arc" in sysmsg:
+            return '{"affinity_delta": 8, "status": "budding trust", "mood": "Happy", "reason": "x"}'
+        if "objective tracker" in sysmsg:
+            return '{"completed": [1], "failed": []}'
+        return "- A thing happened."
+
+    @fake.get("/v1/models")
+    async def oai_models():
+        return {"data": [{"id": "openrouter/test-model"}, {"id": "mistral-nemo:12b"}]}
+
+    @fake.post("/v1/embeddings")
+    async def oai_embed(request: Request):
+        body = await request.json()
+        inp = body.get("input") or []
+        if isinstance(inp, str):
+            inp = [inp]
+        vocab = ["dragon", "castle", "ship", "forest", "king", "market"]
+
+        def vec(t):
+            tl = t.lower()
+            return [1.0 if w in tl else 0.0 for w in vocab] + [0.05]
+        return {"data": [{"embedding": vec(t)} for t in inp]}
+
+    @fake.post("/v1/chat/completions")
+    async def oai_chat(request: Request):
+        body = await request.json()
+        messages = body.get("messages") or []
+        if not body.get("stream"):
+            return JSONResponse({"choices": [{"message": {"content": _assistant_content(messages)}}],
+                                 "usage": {"prompt_tokens": 7, "completion_tokens": 5}})
+        _last_payload.clear()
+        _last_payload.update(body)
+
+        async def gen():
+            for tok in ["*She ", "smiles.* ", "\"Hello", " there.\""]:
+                yield "data: " + json.dumps({"choices": [{"delta": {"content": tok}}]}) + "\n\n"
+            yield "data: " + json.dumps({"choices": [{"delta": {}}],
+                                         "usage": {"prompt_tokens": 11, "completion_tokens": 4}}) + "\n\n"
+            yield "data: [DONE]\n\n"
+        return StreamingResponse(gen(), media_type="text/event-stream")
 
     config = uvicorn.Config(fake, host="127.0.0.1", port=port, log_level="error")
     server = uvicorn.Server(config)
@@ -1262,6 +1359,36 @@ def test_integration():
     finally:
         os.environ.pop("RP_VAULT_DIR", None)
 
+    # --- cloud model backend (OpenAI-compatible) via the same fake server -------
+    os.environ["RP_MODEL_BACKEND"] = "openai"
+    os.environ["RP_OPENAI_BASE_URL"] = f"http://127.0.0.1:{port}/v1"
+    os.environ["RP_OPENAI_API_KEY"] = "test-key"
+    try:
+        mj = client.get("/api/models").json()
+        check("api: cloud backend lists models from /v1/models",
+              mj.get("ok") and mj.get("backend") == "openai" and "openrouter/test-model" in mj.get("models", []), str(mj))
+        ostory = client.post("/api/stories", json={"title": "Cloud", "character_id": char["id"],
+                                                   "character_name": "Aria", "model": "openrouter/test-model",
+                                                   "messages": [{"role": "assistant", "content": "Welcome in."}]}).json()
+        r = client.post("/api/chat", json={"story_id": ostory["id"], "action": "send", "user_message": "hello cloud"})
+        toks = [json.loads(l[6:]) for l in r.text.splitlines() if l.startswith("data: ")]
+        text = "".join(t.get("token", "") for t in toks)
+        done = [t for t in toks if t.get("done")]
+        check("api: cloud backend streams a reply", "Hello there." in text, text)
+        check("api: cloud request used the OpenAI path",
+              _last_payload.get("model") == "openrouter/test-model" and "max_tokens" in _last_payload, str(list(_last_payload)[:6]))
+        check("api: cloud usage tokens surfaced", done and done[0].get("prompt_tokens") == 11, str(done[:1]))
+        st = client.get("/api/llm_status").json()
+        check("api: llm_status reports cloud backend + usage",
+              st.get("backend") == "openai" and st.get("used_this_month", 0) >= 1, str(st))
+        # spend cap blocks a send once this month's usage is past the ceiling
+        os.environ["RP_MONTHLY_TOKEN_CAP"] = "1"
+        r2 = client.post("/api/chat", json={"story_id": ostory["id"], "action": "send", "user_message": "again"})
+        check("api: spend cap blocks a cloud send", "cap reached" in r2.text.lower(), r2.text[:160])
+    finally:
+        for k in ("RP_MODEL_BACKEND", "RP_OPENAI_BASE_URL", "RP_OPENAI_API_KEY", "RP_MONTHLY_TOKEN_CAP"):
+            os.environ.pop(k, None)
+
 
 def main():
     print("Running AI Roleplayer backend self-test...\n")
@@ -1272,7 +1399,7 @@ def main():
                test_storage_atomic, test_storage_id_safety, test_memory_logic,
                test_relationship_logic, test_objectives_logic, test_writing_quality,
                test_card_sections, test_gm_preset, test_chapters, test_vault_logic,
-               test_worldvault_logic, test_integration]:
+               test_worldvault_logic, test_llm_backend, test_integration]:
         try:
             fn()
         except Exception as e:

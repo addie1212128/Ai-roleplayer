@@ -25,9 +25,7 @@ import re
 import time
 from typing import Optional
 
-import httpx
-
-from . import storage
+from . import llm, storage
 
 # How many NEW messages must accumulate before an auto-extraction runs. Kept
 # above a couple of turns so extraction is occasional, not every reply.
@@ -156,10 +154,7 @@ async def extract_memories(transcript: str, existing_texts: list[str], model: st
         "options": {"temperature": 0.0, "num_predict": 300, "num_ctx": 8192},
     }
     try:
-        async with httpx.AsyncClient(timeout=120.0) as client:
-            r = await client.post(f"{ollama_url}/api/chat", json=payload)
-            r.raise_for_status()
-            out = r.json().get("message", {}).get("content", "")
+        out = await llm.complete_chat(payload["messages"], payload["options"], model, ollama_url)
     except Exception:
         return None  # hard failure -> let a later turn try this block again
     # strip reasoning blocks the same way the main path does

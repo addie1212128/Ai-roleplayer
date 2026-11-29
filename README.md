@@ -139,6 +139,31 @@ Your browser opens at **<http://localhost:8000>**. Pick a character and play.
 > launch `uvicorn` directly instead of `run.py`, set `RP_TOKEN=<something>`
 > yourself before binding beyond loopback.)
 
+### Model backend — local Ollama (default) or a cloud API
+By default LANTERN talks to the **Ollama on your PC** — nothing to configure. For
+a **hosted** setup (a web host has no GPU to run a big model), point it at any
+**OpenAI-compatible** API instead (the plan targets [OpenRouter](https://openrouter.ai),
+which carries uncensored/RP models; vanilla OpenAI or a self-hosted vLLM work too):
+
+| Variable | Default | What it does |
+|---|---|---|
+| `RP_MODEL_BACKEND` | `ollama` | `openai` routes chat through an OpenAI-compatible API. |
+| `RP_OPENAI_BASE_URL` | `https://openrouter.ai/api/v1` | The API base URL. |
+| `RP_OPENAI_API_KEY` | — | Your API key (sent as a Bearer token). |
+| `RP_EMBED_BACKEND` | follows chat | Set `ollama` to keep embeddings local while chat is in the cloud (the **hybrid**). |
+| `RP_MONTHLY_TOKEN_CAP` | `0` (off) | A hard monthly token ceiling — once hit, generations are refused, so a hosted test round can't run up a surprise bill. |
+| `RP_OPENAI_SEND_EXTRA_SAMPLERS` | `1` | Sends `top_k` / `min_p` / `repetition_penalty` (OpenRouter accepts them; set `0` for strict OpenAI). |
+
+```powershell
+$env:RP_MODEL_BACKEND = "openai"
+$env:RP_OPENAI_API_KEY = "sk-or-..."      # an OpenRouter key
+$env:RP_MONTHLY_TOKEN_CAP = "2000000"     # optional safety ceiling
+python run.py
+```
+
+`GET /api/llm_status` shows the live backend and this month's token usage against
+the cap. Your name, email and project never go to the provider — only the prompt.
+
 ---
 
 ## How to play
