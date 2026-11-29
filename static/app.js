@@ -65,6 +65,11 @@ const api = {
   relationship: (id) => jget(`/api/stories/${id}/relationship`),
   setRelationship: (id, patch) => jsend(`/api/stories/${id}/relationship`, "PUT", patch),
   saveChapter: (id, label) => jsend(`/api/stories/${id}/chapter`, "POST", { label: label || "" }),
+  hero: () => jget("/api/hero"),
+  setHero: (data_b64, ext) => jsend("/api/hero", "POST", { data_b64, ext }),
+  clearHero: () => fetch("/api/hero", { method: "DELETE", headers: authH() }),
+  vault: () => jget("/api/vault"),
+  reindexVault: () => jsend("/api/vault/reindex", "POST"),
   objectives: (id) => jget(`/api/stories/${id}/objectives`),
   addObjective: (id, text) => jsend(`/api/stories/${id}/objectives`, "POST", { text }),
   updateObjective: (id, oid, patch) => jsend(`/api/stories/${id}/objectives/${oid}`, "PUT", patch),
@@ -784,7 +789,9 @@ function renderHub() {
 
   const fmt = (n) => (n || 0).toLocaleString();
   const hero = document.createElement("div");
-  hero.className = "hub-hero";
+  hero.className = "hub-hero" + (state.hero ? " has-img" : "");
+  if (state.hero) hero.style.backgroundImage =
+    `linear-gradient(rgba(14,10,23,.5), rgba(14,10,23,.86)), url("${encodeURI(state.hero)}")`;
   hero.innerHTML =
     `<div class="hub-title">LANTERN</div>` +
     `<div class="hub-sub">Stories that remember you</div>` +
@@ -794,6 +801,10 @@ function renderHub() {
       `<div class="stat"><span class="si">🏰</span><b>${fmt((state.lorebooks || []).length)}</b><span>Worlds</span></div>` +
       `<div class="stat"><span class="si">💬</span><b>${fmt(totalTurns)}</b><span>Messages</span></div>` +
     `</div>`;
+  const edit = document.createElement("button");
+  edit.className = "hero-edit"; edit.title = "Set a banner image"; edit.textContent = "🖼";
+  edit.onclick = (e) => { e.stopPropagation(); $("#hero-file").click(); };
+  hero.appendChild(edit);
   hub.appendChild(hero);
 
   if (stories.length) {
@@ -1358,6 +1369,16 @@ async function deleteObjectiveItem(o) {
   } catch (e) { showToast("⚠️ " + e.message); }
 }
 
+async function refreshVaultStatus() {
+  const el = $("#s-vault-status"); if (!el) return;
+  try {
+    const v = await api.vault();
+    el.textContent = v.enabled
+      ? `Vault: ${v.dir} · ${v.indexed} passage(s) indexed (embed: ${v.embed_model}).`
+      : "No vault configured — set RP_VAULT_DIR to your Obsidian vault and restart the app.";
+  } catch { /* leave the default hint */ }
+}
+
 // ---------- settings drawer ----------
 async function openSettings() {
   if (!state.story) return;
@@ -1378,6 +1399,8 @@ async function openSettings() {
   set("#s-reppen", s.repeat_penalty); set("#s-repn", s.repeat_last_n);
   $("#s-rag").checked = !!s.rag_enabled;
   $("#s-embed").value = s.embed_model || "nomic-embed-text";
+  $("#s-worldmem").checked = s.world_memory !== false;   // default on
+  refreshVaultStatus();
   $("#s-inner").checked = !!s.inner_monologue;
   $("#s-automem").checked = s.auto_memory !== false;   // default on
   $("#s-autorel").checked = s.auto_relationship !== false;  // default on
@@ -1434,6 +1457,7 @@ async function saveSettings() {
   const settings = {
     ...currentSamplerInputs(),
     rag_enabled: $("#s-rag").checked, embed_model: $("#s-embed").value.trim() || "nomic-embed-text",
+    world_memory: $("#s-worldmem").checked,
     auto_memory: $("#s-automem").checked, auto_relationship: $("#s-autorel").checked,
     auto_objectives: $("#s-autoobj").checked,
     style: $("#s-style").value, length: $("#s-length").value, vary_openings: $("#s-varyopenings").checked,
@@ -1672,6 +1696,15 @@ function init() {
   $("#settings-cancel").onclick = () => $("#settings-modal").classList.add("hidden");
   $("#settings-save").onclick = saveSettings;
 
+  // world memory: reindex the Obsidian vault
+  $("#s-vault-reindex").onclick = async () => {
+    const b = $("#s-vault-reindex"); const orig = b.textContent;
+    b.disabled = true; b.textContent = "Indexing…";
+    try { const r = await api.reindexVault(); showToast(`📚 Indexed ${r.indexed} passage(s)`); await refreshVaultStatus(); }
+    catch (e) { showToast("⚠️ " + e.message); }
+    finally { b.disabled = false; b.textContent = orig; }
+  };
+
   // scene background (uploads/clears immediately, like avatars)
   $("#s-bg-upload").onclick = () => { if (state.story) $("#s-bg-file").click(); };
   $("#s-bg-file").addEventListener("change", (e) => {
@@ -1764,12 +1797,27 @@ function init() {
   });
   $("#stop-btn").onclick = () => { if (state.abort) state.abort.abort(); };
 
+  // hub banner image
+  $("#hero-file").addEventListener("change", (e) => {
+    const f = e.target.files[0]; e.target.value = "";
+    if (!f) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const b64 = String(reader.result).split(",").pop();
+      const ext = (f.name.split(".").pop() || "png").toLowerCase();
+      try { const r = await api.setHero(b64, ext); state.hero = r.hero_image; renderHub(); showToast("🖼 Banner set"); }
+      catch (err) { showToast("⚠️ " + err.message); }
+    };
+    reader.readAsDataURL(f);
+  });
+
   bindShortcuts();
 
   // initial load
   (async () => {
     await refreshModels();
     await Promise.all([refreshCharacters(), refreshStories(), refreshPersonas(), refreshLorebooks()]);
+    try { state.hero = (await api.hero()).hero_image; renderHub(); } catch {}
   })();
 }
 

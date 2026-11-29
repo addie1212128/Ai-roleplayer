@@ -29,7 +29,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 
-from . import cards, chapters, context, memory, objectives, rag, relationship, storage
+from . import cards, chapters, context, memory, objectives, rag, relationship, storage, vault
 from .samplers import DEFAULTS, build_options, pick_sampler_fields, preset_for
 
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
@@ -51,6 +51,12 @@ except ValueError:
 def _chapters_dir() -> Path:
     env = os.environ.get("RP_CHAPTERS_DIR", "").strip()
     return Path(env) if env else (storage.DATA / "chapters")
+
+
+# Obsidian vault read as shared "world memory". Dormant until RP_VAULT_DIR is set.
+def _vault_dir() -> Optional[Path]:
+    env = os.environ.get("RP_VAULT_DIR", "").strip()
+    return Path(env) if env else None
 
 app = FastAPI(title="AI Roleplayer")
 storage.seed_presets()
@@ -587,6 +593,18 @@ async def chat(req: ChatReq):
                 except Exception:
                     rag_block = ""
 
+            # Shared "world memory" read from an Obsidian vault (RP_VAULT_DIR).
+            if _vault_dir() and settings.get("world_memory", True):
+                try:
+                    embed_model = settings.get("embed_model") or rag.DEFAULT_EMBED_MODEL
+                    last_user = next((m.get("content", "") for m in reversed(ctx_msgs)
+                                      if m.get("role") == "user"), "")
+                    vb = await vault.retrieve(last_user, embed_model, OLLAMA_URL)
+                    if vb:
+                        rag_block = "\n\n".join(x for x in (rag_block, vb) if x)
+                except Exception:
+                    pass
+
             if active:
                 assemble_char = context.build_group_character(active, members)
             elif grp_imp:
@@ -1112,6 +1130,77 @@ async def clear_background(sid: str):
         return _story_response(storage.save_story(story))
 
 
+# --- hub hero/banner image (app-global) ---------------------------------------
+
+def _hero_path() -> Optional[str]:
+    for p in storage.BG_DIR.glob("_hero.*"):
+        return f"/backgrounds/{p.name}"
+    return None
+
+
+@app.get("/api/hero")
+async def get_hero():
+    return {"hero_image": _hero_path()}
+
+
+@app.post("/api/hero")
+async def set_hero(req: AvatarReq):
+    ext = (req.ext or "png").lower().lstrip(".")
+    if ext == "jpeg":
+        ext = "jpg"
+    if ext not in _IMG_EXTS:
+        raise HTTPException(400, "Unsupported image type")
+    try:
+        raw = base64.b64decode(req.data_b64)
+    except Exception:
+        raise HTTPException(400, "Could not decode the image.")
+    if len(raw) > MAX_BG_BYTES:
+        raise HTTPException(400, "Image too large (max 12 MB).")
+    storage.BG_DIR.mkdir(parents=True, exist_ok=True)
+    for p in storage.BG_DIR.glob("_hero.*"):
+        try:
+            p.unlink()
+        except OSError:
+            pass
+    (storage.BG_DIR / f"_hero.{ext}").write_bytes(raw)
+    return {"ok": True, "hero_image": f"/backgrounds/_hero.{ext}"}
+
+
+@app.delete("/api/hero")
+async def clear_hero():
+    for p in storage.BG_DIR.glob("_hero.*"):
+        try:
+            p.unlink()
+        except OSError:
+            pass
+    return {"ok": True, "hero_image": None}
+
+
+# --- world memory (read an Obsidian vault) ------------------------------------
+
+def _embed_model() -> str:
+    return os.environ.get("RP_EMBED_MODEL", "").strip() or rag.DEFAULT_EMBED_MODEL
+
+
+@app.get("/api/vault")
+async def vault_status():
+    d = _vault_dir()
+    return {"enabled": d is not None, "dir": str(d) if d else None,
+            "indexed": vault.indexed_count(), "embed_model": _embed_model()}
+
+
+@app.post("/api/vault/reindex")
+async def vault_reindex():
+    d = _vault_dir()
+    if not d:
+        raise HTTPException(400, "No vault configured — set RP_VAULT_DIR and restart the app.")
+    try:
+        n = await vault.reindex(d, _embed_model(), OLLAMA_URL)
+    except Exception as e:
+        raise HTTPException(502, f"Couldn't index the vault ({e}).")
+    return {"ok": True, "indexed": n, "dir": str(d)}
+
+
 # --- durable memories (per-story + per-character) -----------------------------
 
 @app.get("/api/stories/{sid}/memories")
@@ -1484,6 +1573,19 @@ async def _start_auto_chapters():
     """Opt-in daily export of every story to the chapters dir (RP_AUTO_CHAPTERS=1)."""
     if AUTO_CHAPTERS:
         asyncio.create_task(chapters.auto_loop(_chapters_dir, CHAPTERS_HOUR))
+
+
+@app.on_event("startup")
+async def _start_vault_index():
+    """Index the Obsidian vault once at startup so world memory is ready."""
+    d = _vault_dir()
+    if d:
+        async def _bg():
+            try:
+                await vault.reindex(d, _embed_model(), OLLAMA_URL)
+            except Exception:
+                pass
+        asyncio.create_task(_bg())
 
 
 # --- static UI ----------------------------------------------------------------

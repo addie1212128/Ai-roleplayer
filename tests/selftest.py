@@ -487,6 +487,64 @@ def test_chapters():
     check("chapters: scheduler delay positive", chapters._seconds_until(8) > 0)
 
 
+def test_vault_logic():
+    import asyncio
+    from app import vault
+
+    # _clean: strip YAML frontmatter, collapse blank-line runs, keep the body
+    cleaned = vault._clean("---\ntitle: Lore\ntags: [a]\n---\nThe DRAGON sleeps.\n\n\n\nUnder the CASTLE.")
+    check("vault: _clean strips frontmatter", "title: Lore" not in cleaned and "The DRAGON sleeps." in cleaned, cleaned)
+    check("vault: _clean collapses blank runs", "\n\n\n" not in cleaned)
+
+    # scan: reads .md (incl. subdirs), ignores non-md, skips oversized, drops frontmatter
+    d = Path(tempfile.mkdtemp(prefix="rp_vault_"))
+    (d / "Dragon.md").write_text("---\nx: 1\n---\nThe DRAGON guards the CASTLE hoard.", encoding="utf-8")
+    (d / "notes.txt").write_text("ignored non-markdown", encoding="utf-8")
+    sub = d / "lore"; sub.mkdir()
+    (sub / "Market.md").write_text("The MARKET sells fish by the SHIP docks.", encoding="utf-8")
+    (d / "huge.md").write_text("x" * (vault.MAX_FILE_BYTES + 1), encoding="utf-8")
+    scanned = dict(vault.scan(d))
+    check("vault: scan finds md in subdirs", "Dragon" in scanned and "Market" in scanned, str(list(scanned)))
+    check("vault: scan ignores non-md", "notes" not in scanned)
+    check("vault: scan skips oversized file", "huge" not in scanned)
+    check("vault: scan drops frontmatter from body", "x: 1" not in scanned.get("Dragon", ""))
+    check("vault: scan of missing dir -> []", vault.scan(d / "nope") == [] and vault.scan(None) == [])
+
+    # chunk_note: word-bounded chunks, each tagged with its source note name
+    chunks = vault.chunk_note("Dragon", "word " * (vault.CHUNK_WORDS + 50))
+    check("vault: chunk_note splits long note",
+          len(chunks) == 2 and all(c.startswith("[Dragon] ") for c in chunks), str(len(chunks)))
+    check("vault: empty note -> no chunks", vault.chunk_note("Empty", "   ") == [])
+
+    # reindex + retrieve against a fake embed model (vocab-matched, like test_rag)
+    vocab = ["dragon", "castle", "ship", "forest", "king", "market"]
+
+    def fake_vec(t):
+        tl = t.lower()
+        return rag._normalize([1.0 if w in tl else 0.0 for w in vocab] + [0.05])
+
+    async def fake_embed(texts, model, url):
+        return [fake_vec(t) for t in texts]
+
+    orig = rag.embed_texts
+    rag.embed_texts = fake_embed
+    try:
+        n = asyncio.run(vault.reindex(d, "fake", "http://x"))
+        check("vault: reindex embeds every note", n >= 2, str(n))
+        check("vault: indexed_count reflects store", vault.indexed_count() == n)
+        block = asyncio.run(vault.retrieve("tell me about the dragon and its castle", "fake", "http://x", k=2))
+        check("vault: retrieve returns world-notes block",
+              block.startswith("[From your world notes]") and "DRAGON" in block, block[:80])
+        check("vault: retrieve tags the source note", "[Dragon]" in block, block[:120])
+        # a query that shares no vocabulary falls below the similarity floor -> nothing
+        empty = asyncio.run(vault.retrieve("zebra umbrella pancake", "fake", "http://x", k=2))
+        check("vault: unrelated query retrieves nothing", empty == "", empty[:80])
+        # empty query is a no-op even with a populated store
+        check("vault: blank query -> no block", asyncio.run(vault.retrieve("   ", "fake", "http://x")) == "")
+    finally:
+        rag.embed_texts = orig
+
+
 # ============================================================ integration test
 
 _last_payload = {}
@@ -1095,6 +1153,36 @@ def test_integration():
     check("api: export_all writes a note per non-empty story",
           nwritten >= 1 and any(str(f).endswith(".md") for f in _P(tmpdir).glob("*.md")))
 
+    # --- world memory: Obsidian vault read side (status / reindex / injection) --
+    vdir = tempfile.mkdtemp(prefix="rp_vault_int_")
+    _P(vdir, "Dragon.md").write_text(
+        "---\ntags: [lore]\n---\nThe DRAGON guards the CASTLE hoard beneath the keep.", encoding="utf-8")
+    check("api: vault disabled until RP_VAULT_DIR set", client.get("/api/vault").json().get("enabled") is False)
+    check("api: reindex without a vault -> 400", client.post("/api/vault/reindex").status_code == 400)
+    os.environ["RP_VAULT_DIR"] = vdir
+    try:
+        vs = client.get("/api/vault").json()
+        check("api: vault enabled when RP_VAULT_DIR set", vs.get("enabled") is True and vs.get("dir") == vdir, str(vs))
+        rv = client.post("/api/vault/reindex").json()
+        check("api: vault reindex embeds notes", rv.get("ok") and rv.get("indexed", 0) >= 1, str(rv))
+        check("api: vault status shows indexed count", client.get("/api/vault").json().get("indexed", 0) >= 1)
+        vstory = client.post("/api/stories", json={"title": "World", "character_id": char["id"],
+                                                   "character_name": "Aria", "model": "mistral-nemo:12b",
+                                                   "messages": [{"role": "assistant", "content": "Welcome in."}]}).json()
+        client.post("/api/chat", json={"story_id": vstory["id"], "action": "send",
+                                       "user_message": "tell me about the dragon"})
+        sent = " ".join(m.get("content", "") for m in _last_payload.get("messages", []))
+        check("api: vault world-memory injected into prompt",
+              "From your world notes" in sent and "DRAGON" in sent, sent[:140])
+        # world_memory OFF suppresses the injection
+        client.put(f"/api/stories/{vstory['id']}/meta", json={"settings": {"world_memory": False}})
+        client.post("/api/chat", json={"story_id": vstory["id"], "action": "send",
+                                       "user_message": "tell me about the dragon again"})
+        sent2 = " ".join(m.get("content", "") for m in _last_payload.get("messages", []))
+        check("api: world_memory off suppresses vault injection", "From your world notes" not in sent2, sent2[:140])
+    finally:
+        os.environ.pop("RP_VAULT_DIR", None)
+
 
 def main():
     print("Running AI Roleplayer backend self-test...\n")
@@ -1104,7 +1192,8 @@ def main():
                test_cards, test_rag, test_paper_features, test_ban_phrases,
                test_storage_atomic, test_storage_id_safety, test_memory_logic,
                test_relationship_logic, test_objectives_logic, test_writing_quality,
-               test_card_sections, test_gm_preset, test_chapters, test_integration]:
+               test_card_sections, test_gm_preset, test_chapters, test_vault_logic,
+               test_integration]:
         try:
             fn()
         except Exception as e:

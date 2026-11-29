@@ -73,6 +73,14 @@ character-card import.
   transcript) with the 📓 button, or auto-export every story each morning. Point
   the output straight at your vault with `RP_CHAPTERS_DIR` to build a world from
   your play. See [Saving chapters](#saving-chapters-for-obsidian).
+- 🔮 **World memory (read your Obsidian vault back in)** — point `RP_VAULT_DIR` at
+  a vault of lore, characters, places and past chapters, and the bot **semantically
+  retrieves the notes most relevant to the current scene** and weaves them in as
+  `[From your world notes]`. The loop closes: chapters you *write out* become
+  memory you *read back*. Re-index any time from **Settings → World memory**, or
+  toggle it per story. Dormant until `RP_VAULT_DIR` is set.
+- 🖼️ **Hub banner image** — give the home hub a personal **hero/banner image**
+  (the 🖼 button on the hub) to set the mood of your world.
 - 🎚️ **Per-model tuned settings** — sensible sampler presets per model, a
   creativity slider, context size, reply length, and an advanced panel. **Save
   your own named sampler presets**, give each **character its own default
@@ -214,6 +222,25 @@ $env:RP_AUTO_CHAPTERS = "1"
 python run.py
 ```
 (The auto-save only runs while the app is running.)
+
+### World memory — read your vault back in
+Chapters you save *out* can be read *back* in as living memory. Point `RP_VAULT_DIR`
+at a vault (or just at your `RP_CHAPTERS_DIR`) and the app indexes every `.md` note
+with a local embedding model, then retrieves the passages most relevant to the
+current scene and injects them as `[From your world notes]`.
+
+| Variable | Default | What it does |
+|---|---|---|
+| `RP_VAULT_DIR` | *(unset → off)* | Folder of Markdown notes to read as shared **world memory**. |
+| `RP_EMBED_MODEL` | `nomic-embed-text` | Local Ollama embedding model used to index the vault. Run `ollama pull nomic-embed-text` once. |
+
+```powershell
+$env:RP_VAULT_DIR = "$HOME\Documents\MyVault"   # your whole worldbuilding vault
+python run.py
+```
+The vault indexes once at startup; press **Re-index** under **Settings → World memory**
+after you edit notes, and toggle **Use world memory** per story. It's read-only —
+LANTERN never writes to or changes your vault.
 
 ---
 

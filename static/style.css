@@ -445,3 +445,10 @@ body {
 .composer { padding: 14px 20px 18px; }
 .composer textarea { background: var(--panel-2); border: 1px solid var(--border); border-radius: 14px; }
 #send-btn { border-radius: 12px; }
+
+/* Hub hero banner image */
+.hub-hero.has-img { background-size: cover; background-position: center; }
+.hub-hero.has-img .hub-title, .hub-hero.has-img .hub-sub,
+.hub-hero.has-img .hub-stats .stat b, .hub-hero.has-img .hub-stats .stat span:last-child { color: #fff; }
+.hero-edit { position: absolute; top: 12px; right: 14px; background: rgba(0,0,0,.4); border: 1px solid var(--border); color: #fff; border-radius: 10px; padding: 4px 9px; font-size: 14px; opacity: .5; cursor: pointer; }
+.hero-edit:hover { opacity: 1; border-color: var(--accent); }
