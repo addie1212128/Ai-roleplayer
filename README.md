@@ -196,7 +196,8 @@ under `data/users/<id>/`.
 
 This is the foundation for the hosted platform — see
 [`docs/PHASE_1_PLAN.md`](docs/PHASE_1_PLAN.md) for the full multi-tenant rollout
-(VPS + Tailscale to your own model, admin dashboard, deploy).
+and **[`deploy/README.md`](deploy/README.md)** for the copy-paste deploy guide
+(VPS + Tailscale to your own model, Caddy HTTPS, Syncthing vault sync).
 
 ---
 

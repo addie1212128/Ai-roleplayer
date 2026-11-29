@@ -1,0 +1,9 @@
+# LANTERN reverse proxy — Caddy handles HTTPS (Let's Encrypt) automatically.
+# 1. Point your domain's A record at the VPS IP.
+# 2. Replace lantern.example.com below with that domain.
+# 3. sudo cp deploy/Caddyfile /etc/caddy/Caddyfile && sudo systemctl reload caddy
+lantern.example.com {
+	encode zstd gzip
+	# The app binds to loopback; Caddy is the only thing exposed to the internet.
+	reverse_proxy 127.0.0.1:8000
+}

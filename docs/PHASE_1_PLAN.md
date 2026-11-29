@@ -76,13 +76,12 @@ Syncthing, Caddy, and your model are free.
 > Defense-in-depth: also set `RP_OLLAMA_API_KEY` (already supported) and have your PC
 > check it — optional on a private tailnet, cheap insurance if you later go public.
 
-### A3. Deploy LANTERN on the VPS (I'll ship these files)
-- A `deploy/` folder in the repo: a **systemd** unit (`lantern.service`), a
-  **Caddyfile** (`your-domain → 127.0.0.1:8000`, auto-HTTPS), and a short
-  `deploy/README.md` with the copy-paste commands (clone, venv, env file, enable
-  service, start Caddy).
-- Env on the VPS (`/etc/lantern.env`): `OLLAMA_URL` (tailnet), `RP_VAULT_DIR=/srv/lantern-vault`,
-  `HOST=127.0.0.1`, `PORT=8000`, `LANTERN_SECRET=<random>`, `LANTERN_ADMIN=<you>`.
+### A3. Deploy LANTERN on the VPS ✅ scaffolding shipped
+The **[`deploy/`](../deploy/)** folder has everything: `lantern.service` (systemd),
+`Caddyfile` (auto-HTTPS → `127.0.0.1:8000`), `lantern.env.example` (config),
+`setup.sh` (venv + deps), and `deploy/README.md` with the copy-paste commands for
+all of steps 1–5 (VPS, Tailscale, install, Caddy, Syncthing). Sessions are opaque
+server-side tokens, so there's no secret key to set.
 
 ### A4. Vault sync
 - Install Syncthing on the VPS and your PC; share `/srv/lantern-vault` (VPS) ⇄ your

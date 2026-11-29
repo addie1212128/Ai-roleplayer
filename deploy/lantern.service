@@ -1,0 +1,22 @@
+[Unit]
+Description=LANTERN roleplay server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=lantern
+Group=lantern
+WorkingDirectory=/opt/lantern
+EnvironmentFile=/etc/lantern.env
+# Accounts mode: auth is via sessions (LANTERN_ACCOUNTS), bound to loopback for Caddy.
+ExecStart=/opt/lantern/.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+Restart=on-failure
+RestartSec=3
+# Light hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

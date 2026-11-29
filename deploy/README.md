@@ -1,0 +1,121 @@
+# Deploying LANTERN (VPS + Tailscale → your own model)
+
+Get a hosted, multi-tenant LANTERN running on a cheap VPS, with generation served
+by **your own model** on your PC over a **private Tailscale tunnel**. Testers hit
+the public website; your model never touches the public internet.
+
+**What you need:** a VPS (~$5/mo), a domain, a free Tailscale account, and your PC
+running Ollama + `my-roleplayer`. ~30 minutes.
+
+```
+ Testers ──HTTPS──▶ VPS: Caddy :443 ─▶ LANTERN (uvicorn :8000)
+                                         └── OLLAMA_URL over Tailscale ──▶ your PC: Ollama + my-roleplayer
+                        RP_VAULT_DIR ──Syncthing──▶ your Obsidian vault (Galaxy)
+```
+
+Files in this folder: `lantern.service` (systemd), `Caddyfile` (HTTPS proxy),
+`lantern.env.example` (config), `setup.sh` (venv + deps).
+
+---
+
+## 1. VPS (Ubuntu 24.04)
+Create one — **Hetzner CX22** (~€4/mo) / DigitalOcean / Vultr (2 GB+). Point a
+domain's **A record** at its IP. Then:
+
+```bash
+sudo apt update && sudo apt install -y python3-venv git debian-keyring debian-archive-keyring apt-transport-https curl
+sudo useradd --system --create-home --home-dir /opt/lantern --shell /usr/sbin/nologin lantern || true
+```
+
+## 2. Tailscale — the private link to your model
+Install on **both** the VPS and your PC, then `tailscale up` on each and approve
+them in the admin console.
+
+```bash
+# on the VPS:
+curl -fsSL https://tailscale.com/install.sh | sh
+sudo tailscale up
+```
+
+**On your PC**, let the VPS reach Ollama over the tailnet (and *only* there):
+- Set the env var **`OLLAMA_HOST=0.0.0.0:11434`** and restart Ollama.
+- **Firewall:** allow inbound TCP 11434 **only on the Tailscale interface** (on
+  Windows: Windows Defender Firewall → the Tailscale adapter, not Public/Private).
+- In the Tailscale admin console → **Access Controls**, allow only the VPS to reach
+  your PC's `:11434` (tag the VPS and your PC, then an ACL like):
+  ```jsonc
+  "acls": [{ "action": "accept", "src": ["tag:lantern-vps"], "dst": ["tag:home-ollama:11434"] }]
+  ```
+- Note your PC's **MagicDNS name** (e.g. `your-pc.tailXXXX.ts.net`) — that goes in
+  `OLLAMA_URL`. Test from the VPS: `curl http://your-pc.tailXXXX.ts.net:11434/api/tags`.
+
+> ⚠️ Never expose Ollama on a public IP. The tailnet keeps it private; the firewall
+> + ACL keep it reachable only by the VPS. `RP_OLLAMA_API_KEY` is optional extra armor.
+
+## 3. Install LANTERN on the VPS
+```bash
+sudo -u lantern git clone <your-repo-url> /opt/lantern      # you have access to your repo
+cd /opt/lantern
+sudo -u lantern bash deploy/setup.sh                        # venv + dependencies
+sudo mkdir -p /srv/lantern-vault && sudo chown lantern:lantern /srv/lantern-vault
+```
+
+Config:
+```bash
+sudo cp deploy/lantern.env.example /etc/lantern.env
+sudo nano /etc/lantern.env            # set OLLAMA_URL, LANTERN_ADMIN, etc.
+sudo chown lantern:lantern /etc/lantern.env && sudo chmod 600 /etc/lantern.env
+```
+
+Service:
+```bash
+sudo cp deploy/lantern.service /etc/systemd/system/lantern.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now lantern
+systemctl status lantern            # should be "active (running)"
+```
+
+## 4. HTTPS with Caddy
+```bash
+# install Caddy (official repo)
+sudo apt install -y debian-keyring debian-archive-keyring apt-transport-https
+curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | sudo gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' | sudo tee /etc/apt/sources.list.d/caddy-stable.list
+sudo apt update && sudo apt install -y caddy
+
+# point Caddy at the app (edit the domain first!)
+sudo cp /opt/lantern/deploy/Caddyfile /etc/caddy/Caddyfile
+sudo nano /etc/caddy/Caddyfile        # replace lantern.example.com with your domain
+sudo systemctl reload caddy
+```
+Visit `https://your-domain` → the LANTERN login screen. **First signup must use the
+`LANTERN_ADMIN` name → you become admin.** Mint invite codes from the 🛠️ dashboard.
+
+## 5. Vault sync (Obsidian galaxy)
+Install **Syncthing** on the VPS and your PC; share `/srv/lantern-vault` (VPS) ⇄ your
+`role-player-story-vault` (PC). They sync over the tailnet. Open the vault in Obsidian
+with the **Galaxy** plugin → each tester's world is a solar system you can curate.
+
+---
+
+## Updating
+```bash
+cd /opt/lantern && sudo -u lantern git pull
+sudo -u lantern bash deploy/setup.sh          # refresh deps
+sudo systemctl restart lantern
+```
+
+## Backups
+`data/` holds every account + world. Back it up nightly, e.g. a root crontab line:
+```
+15 4 * * *  tar czf /srv/backups/lantern-$(date +\%F).tgz -C /opt/lantern data
+```
+
+## Troubleshooting
+- **502 from Caddy** → `systemctl status lantern` / `journalctl -u lantern -e`.
+- **"Could not reach Ollama"** → from the VPS, `curl $OLLAMA_URL/api/tags`; check
+  Tailscale is up on both ends, `OLLAMA_HOST=0.0.0.0`, and the firewall/ACL.
+- **Login loops / cookie not sticking** → make sure you're on `https://` and
+  `LANTERN_SECURE_COOKIES=1` (Secure cookies need HTTPS).
+- **Model slow / one at a time** → it's your single PC serving everyone; when that
+  bottlenecks, move the same model to a GPU box and just change `OLLAMA_URL`.
