@@ -82,6 +82,7 @@
           <span id="active-name">Pick a character to begin</span>
         </div>
         <div class="header-actions">
+          <button id="home-btn" class="ghost hidden" title="Home — back to the hub">🏠</button>
           <span id="ctx-meter" class="ctx-meter hidden" title="Prompt tokens used of context window">ctx —</span>
           <button id="theme-btn" class="ghost" title="Theme: system / dark / light">🌗 Auto</button>
           <button id="shortcuts-btn" class="ghost" title="Keyboard shortcuts">⌨️</button>
@@ -95,7 +96,9 @@
         </div>
       </header>
 
-      <div id="messages" class="messages">
+      <div id="hub" class="hub"></div>
+
+      <div id="messages" class="messages hidden">
         <div id="empty-state" class="empty-state">
           <div class="big">🎭</div>
           <h2>Start a roleplay</h2>

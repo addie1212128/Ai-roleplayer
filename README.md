@@ -12,6 +12,9 @@ Tavern character-card import.
 
 ## What it does
 
+- 🏠 **Home hub** — a dashboard landing screen with your stats, **Continue your
+  story** cards to resume where you left off, and character tiles to launch from.
+  The 🏠 button returns you here any time.
 - 🎭 **Characters** — name, personality, scenario, greeting, plus advanced
   fields (example dialogue, system-prompt override, post-history instructions,
   narrative voice, alternate greetings). Ships with three examples; create or

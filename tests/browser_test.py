@@ -130,10 +130,18 @@ def main():
         check("UI: characters listed", n >= 1, f"count={n}")
         check("UI: empty-state quick-start button", page.locator("#empty-new-char").count() == 1)
 
+        # the home hub shows on first load
+        page.wait_for_selector("#hub .char-card", timeout=5000)
+        check("UI: hub visible on load", page.locator("#hub:not(.hidden)").count() == 1)
+        check("UI: hub has stats + character cards",
+              page.locator("#hub .hub-stats .stat").count() >= 1 and page.locator("#hub .char-card").count() >= 1)
+
         # start a story with the first character
         page.locator("#character-list .list-item").first.click()
         page.wait_for_selector("#composer:not(.hidden)", timeout=5000)
         check("UI: composer shows after starting story", True)
+        check("UI: hub hides + home button shows with an open story",
+              page.locator("#hub.hidden").count() == 1 and page.locator("#home-btn:not(.hidden)").count() == 1)
         check("UI: greeting rendered", page.locator(".msg.ai .bubble").count() >= 1)
 
         # send a message
@@ -331,6 +339,16 @@ def main():
             "document.querySelector('#toast') && document.querySelector('#toast').innerText.includes('Saved')",
             timeout=4000)
         check("UI: chapter save toasts", "Saved" in page.inner_text("#toast"))
+
+        # ---- home hub round-trip: back to hub, then resume from a story card ----
+        page.click("#home-btn")
+        page.wait_for_selector("#hub:not(.hidden)", timeout=3000)
+        check("UI: home button returns to the hub",
+              page.locator("#hub:not(.hidden)").count() == 1 and page.locator("#messages.hidden").count() == 1)
+        check("UI: hub lists the story to continue", page.locator("#hub .story-card").count() >= 1)
+        page.locator("#hub .story-card").first.click()
+        page.wait_for_selector("#composer:not(.hidden)", timeout=3000)
+        check("UI: resume from a hub card reopens the chat", page.locator("#hub.hidden").count() == 1)
 
         # character editor opens with advanced fields
         page.click("#edit-active-char")

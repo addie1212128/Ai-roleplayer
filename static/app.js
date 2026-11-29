@@ -276,6 +276,9 @@ function updateHeader() {
   $("#active-name").textContent = group ? (state.story.title || "Group scene")
     : (char ? char.name : (state.story ? state.story.title : "Pick a character to begin"));
   const open = !!state.story;
+  $("#home-btn").classList.toggle("hidden", !open);
+  $("#hub").classList.toggle("hidden", open);
+  $("#messages").classList.toggle("hidden", !open);
   $("#edit-active-char").classList.toggle("hidden", !char);
   $("#memory-btn").classList.toggle("hidden", !open);
   $("#objectives-btn").classList.toggle("hidden", !open);
@@ -697,6 +700,100 @@ async function openStory(id) {
   state.story = await api.getStory(id);
   renderStories(); renderMessages(); updateHeader();
   $("#ctx-meter").classList.add("hidden");
+}
+
+// ---------- home hub (dashboard landing) ----------
+function goHome() {
+  state.story = null;
+  $("#ctx-meter").classList.add("hidden");
+  renderStories();
+  renderHub();
+  updateHeader();
+}
+
+function hubSection(title, gridEl, actionEl) {
+  const sec = document.createElement("div");
+  sec.className = "hub-section";
+  const head = document.createElement("div");
+  head.className = "hub-h";
+  head.textContent = title;
+  if (actionEl) head.appendChild(actionEl);
+  sec.append(head, gridEl);
+  return sec;
+}
+
+function hubStoryGrid(list) {
+  const grid = document.createElement("div");
+  grid.className = "hub-grid";
+  for (const s of list) {
+    const c = document.createElement("div");
+    c.className = "hub-card story-card" + (s.pinned ? " pinned" : "");
+    const tags = (s.tags || []).slice(0, 3).map((t) => `<span class="chip">#${escapeHtml(t)}</span>`).join("");
+    c.innerHTML =
+      `<div class="hc-title">${s.pinned ? "📌 " : "📖 "}${escapeHtml(s.title || "Untitled")}</div>` +
+      `<div class="hc-sub">${escapeHtml(s.character_name || "")}${s.character_name ? " · " : ""}${s.turns || 0} msgs</div>` +
+      (tags ? `<div class="hc-tags">${tags}</div>` : "");
+    c.onclick = () => openStory(s.id);
+    grid.appendChild(c);
+  }
+  return grid;
+}
+
+function hubCharGrid(list) {
+  const grid = document.createElement("div");
+  grid.className = "hub-grid";
+  const add = document.createElement("div");
+  add.className = "hub-card add-card";
+  add.innerHTML = `<div class="hc-add">＋</div><div class="hc-title">New character</div>`;
+  add.onclick = () => openCharModal(null);
+  grid.appendChild(add);
+  for (const ch of list) {
+    const c = document.createElement("div");
+    c.className = "hub-card char-card";
+    c.innerHTML =
+      `<div class="hc-av">${avatarHtml(ch)}</div>` +
+      `<div class="hc-title">${escapeHtml(ch.name)}</div>` +
+      `<div class="hc-sub">${escapeHtml(ch.description || "")}</div>`;
+    c.onclick = () => startStoryWith(ch);
+    grid.appendChild(c);
+  }
+  return grid;
+}
+
+function renderHub() {
+  const hub = $("#hub");
+  if (!hub) return;
+  hub.innerHTML = "";
+  const stories = state.stories || [];
+  const chars = state.characters || [];
+  const totalTurns = stories.reduce((a, s) => a + (s.turns || 0), 0);
+
+  const hero = document.createElement("div");
+  hero.className = "hub-hero";
+  hero.innerHTML =
+    `<div class="hub-title">🎭 AI Roleplayer</div>` +
+    `<div class="hub-sub">Your local roleplay hub — pick up a story or start something new.</div>` +
+    `<div class="hub-stats">` +
+      `<div class="stat"><b>${stories.length}</b><span>stories</span></div>` +
+      `<div class="stat"><b>${chars.length}</b><span>characters</span></div>` +
+      `<div class="stat"><b>${totalTurns}</b><span>messages</span></div>` +
+      `<div class="stat"><b>${(state.lorebooks || []).length}</b><span>lorebooks</span></div>` +
+    `</div>`;
+  const cta = document.createElement("div");
+  cta.className = "hub-cta";
+  const mk = (label, cls, fn) => { const b = document.createElement("button"); b.className = cls; b.textContent = label; b.onclick = fn; return b; };
+  cta.append(
+    mk("✨ New character", "primary", () => openCharModal(null)),
+    mk("⬇ Import card", "ghost", () => $("#import-file").click()),
+    mk("👥 Group scene", "ghost", openGroupModal),
+  );
+  hero.appendChild(cta);
+  hub.appendChild(hero);
+
+  if (stories.length) {
+    hub.appendChild(hubSection("Continue your story", hubStoryGrid(stories.slice(0, 9))));
+  }
+  hub.appendChild(hubSection("Your characters", hubCharGrid(chars)));
 }
 
 // ---------- sidebar lists ----------
@@ -1374,10 +1471,10 @@ function handleImportFile(file) {
 
 // ---------- refreshers ----------
 async function refreshModelsAll() { await refreshModels(); }
-async function refreshCharacters() { state.characters = await api.characters(); renderCharacters(); updateHeader(); }
-async function refreshStories() { state.stories = await api.stories(); renderStories(); }
+async function refreshCharacters() { state.characters = await api.characters(); renderCharacters(); renderHub(); updateHeader(); }
+async function refreshStories() { state.stories = await api.stories(); renderStories(); renderHub(); }
 async function refreshPersonas() { state.personas = await api.personas(); renderPersonas(); }
-async function refreshLorebooks() { state.lorebooks = await api.lorebooks(); renderLorebooks(); }
+async function refreshLorebooks() { state.lorebooks = await api.lorebooks(); renderLorebooks(); renderHub(); }
 
 // ---------- wiring ----------
 function bindModal(id, closeIds) {
@@ -1388,6 +1485,7 @@ function bindModal(id, closeIds) {
 function init() {
   $("#model-select").addEventListener("change", (e) => { state.model = e.target.value; prefs.model = e.target.value; });
   $("#retry-ollama").addEventListener("click", (e) => { e.preventDefault(); refreshModels(); });
+  $("#home-btn").addEventListener("click", goHome);
 
   // text-to-speech toggle
   try { state.tts = localStorage.getItem("rp_tts") === "1"; } catch { state.tts = false; }
