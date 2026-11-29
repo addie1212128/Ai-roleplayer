@@ -44,22 +44,28 @@ cheap web host has **no GPU** — it physically cannot run your 12B model.
 So "a website I pay for" splits into two bills: **host the app** (cheap) and
 **run the model** (the real question). Three realistic ways to run the model:
 
-| Path | How it works | Rough monthly cost | Your exact tuned model? | Runs with your PC off? | Effort to build |
-|---|---|---|---|---|---|
-| **A. Cloud model API** (recommended to start) | The site calls a hosted model over an API (e.g. **OpenRouter**, which carries uncensored / RP-tuned models). I add a cloud backend next to Ollama. | **pay-per-message.** Cheap model ≈ **$5–40/mo** for a handful of active testers; premium models more. Scales with use. | No — but there are comparable RP models | ✅ Yes | **Low** (self-contained code change) |
-| **B. Hybrid** (cheapest) | Paid site hosts the UI + all worlds; it **forwards generation to your home PC's Ollama** over a secure tunnel (Tailscale / Cloudflare Tunnel). | Just the host: **~$5–20/mo** | ✅ Yes, exactly | ❌ No — your PC must be on when people play; one machine serves everyone | **Low–medium** (tunnel + a forwarding backend) |
-| **C. Rent an always-on GPU** | Your exact model, in the cloud, 24/7. | **~$150–600+/mo** always-on (serverless GPU is cheaper but has cold-start lag) | ✅ Yes | ✅ Yes | **Medium** (provision + manage a GPU box) |
+**Decided: the model is YOUR OWN model** (`my-roleplayer`), not a cloud API. So the
+real choice is just *where your model runs and how the hosted site reaches it*:
 
-> 💡 **My recommendation:** start on **A (Cloud model API)** for a public test —
-> it's the only option that's both cheap *and* always-on, and it's how hosted AI
-> apps normally ship. Keep **B (Hybrid)** in your back pocket if you specifically
-> want *your* tuned model and don't mind leaving your PC on. Move to **C** only
-> once real traffic justifies it. The good news: **the rest of the system below
-> is identical no matter which you pick** — only the "model backend" box changes.
+| Path | How it works | Rough monthly cost | Your exact tuned model? | Runs with your PC off? |
+|---|---|---|---|---|
+| **B. Hybrid** (your PC) | Paid site hosts the UI + all worlds; it **forwards generation to your Ollama** over a **secured tunnel** (Tailscale / Cloudflare Tunnel). | just the host: **~$5–20/mo** | ✅ Yes, exactly | ❌ No — your PC must be on when people play; one machine serves everyone |
+| **C. Your model on a rented GPU** | Your GGUF runs on a GPU box *you* control (Ollama/vLLM); the site points at it. | **~$150–600+/mo** always-on (serverless GPU is cheaper but cold-starts) | ✅ Yes | ✅ Yes |
+| ~~A. Cloud model API~~ | (A third-party hosted model — **not what you want**, left here only as the fallback if you ever change your mind.) | pay-per-message | No | ✅ Yes |
 
-Costs above are ballpark and move a lot with the model and how chatty testers are.
-Before you commit, I can wire the cloud backend to a **hard monthly spend cap** so
-there are no surprise bills.
+> 💡 **Recommendation given your own model:** start with **B (Hybrid)** — cheapest,
+> it's literally your `my-roleplayer`, and the app already supports it (`OLLAMA_URL`
+> + the `RP_OLLAMA_API_KEY` auth header, both shipped). Your PC has to be on while
+> testers play, and one machine serves everyone, so when that bottlenecks, move the
+> *same* model onto a GPU box you control (**C**) — the site config barely changes.
+> **The rest of the system below is identical either way** — only where your Ollama
+> lives changes.
+
+The one open sub-decision is the **tunnel**: Tailscale (private mesh — testers never
+touch your PC, you point `OLLAMA_URL` at a tailnet IP) vs a Cloudflare Tunnel (a
+public HTTPS URL for your Ollama, locked behind `RP_OLLAMA_API_KEY` / Access). Both
+work with what's shipped; pick when you set up hosting. **Never expose Ollama to the
+internet without that auth header.**
 
 ---
 
@@ -243,21 +249,24 @@ admin "pull idea into main world" helper.
 
 ## 9. Decisions still open (for when you're ready)
 
-1. **Model backend** — A (cloud API) / B (hybrid, your PC) / C (cloud GPU). _Deferred._
-2. **Host** — Render / Fly / VPS. (Easy to change; not urgent.)
-3. **Sign-in** — invite codes (recommended) vs email accounts.
-4. **Intimate content for testers** — on, off, or per-world admin switch.
-5. **Vault sync** — Syncthing / git / rclone from host → your PC.
-6. **Budget ceiling** — a number I wire in as a hard monthly cap.
+1. **Where your model runs** — ✅ decided: **your own model** (B hybrid, your PC,
+   to start; move to C — your model on a GPU box — when it bottlenecks).
+2. **Tunnel** — Tailscale (private) vs Cloudflare Tunnel (public URL + auth). Both
+   work with what's shipped; pick at hosting time.
+3. **Host** (for the UI + worlds) — Render / Fly / VPS. (Easy to change; not urgent.)
+4. **Sign-in** — invite codes (recommended) vs email accounts.
+5. **Intimate content for testers** — on, off, or per-world admin switch.
+6. **Vault sync** — Syncthing / git / rclone from host → your PC.
 
 ---
 
 ## 10. TL;DR
 
-- The website is cheap (~$5–20/mo). **The model is the real cost decision.**
-- Recommended start: **cloud model API** (always-on, cheap-ish, pay-per-use) with a
-  spend cap — but the whole design is identical for the hybrid/GPU paths.
+- The website is cheap (~$5–20/mo). You run **your own model** (`my-roleplayer`),
+  not a cloud API.
+- Start **hybrid**: the hosted site forwards to your Ollama over a **secured tunnel**
+  (already supported — `OLLAMA_URL` + `RP_OLLAMA_API_KEY`). Move the same model to a
+  GPU box you control when your PC bottlenecks. Design is identical either way.
 - **Fully isolated worlds** per tester; **you** see all of them; each exports to a
   **Galaxy-ready folder** in your vault to curate into your game.
-- I can start **Phase 0 (free, local, tested)** immediately while you decide on
-  hosting and money.
+- **Phase 0 is done.** Phase 1 (accounts + deploy) is next, when you pick a tunnel + host.

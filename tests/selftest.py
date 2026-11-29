@@ -644,6 +644,20 @@ def test_llm_backend():
     os.environ["RP_MONTHLY_TOKEN_CAP"] = "100"
     check("llm: under cap ok", llm.over_cap() is False)
     os.environ.pop("RP_MONTHLY_TOKEN_CAP", None)
+    # Ollama auth headers — reach YOUR OWN model over a secured tunnel
+    for k in ("RP_OLLAMA_API_KEY", "RP_OLLAMA_HEADERS"):
+        os.environ.pop(k, None)
+    check("llm: no ollama headers by default", llm._ollama_headers() is None)
+    os.environ["RP_OLLAMA_API_KEY"] = "secret"
+    check("llm: ollama bearer header",
+          (llm._ollama_headers() or {}).get("Authorization") == "Bearer secret")
+    os.environ["RP_OLLAMA_HEADERS"] = "CF-Access-Client-Id: id1, CF-Access-Client-Secret: sec1"
+    h = llm._ollama_headers() or {}
+    check("llm: ollama custom headers parsed (+ bearer)",
+          h.get("CF-Access-Client-Id") == "id1" and h.get("CF-Access-Client-Secret") == "sec1"
+          and h.get("Authorization") == "Bearer secret", str(h))
+    os.environ.pop("RP_OLLAMA_API_KEY", None)
+    os.environ.pop("RP_OLLAMA_HEADERS", None)
     try:
         (storage.DATA / "usage.json").unlink()   # don't skew the integration cap test
     except OSError:

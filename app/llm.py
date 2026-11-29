@@ -185,11 +185,36 @@ _STREAM_TIMEOUT = httpx.Timeout(connect=10.0, read=180.0, write=30.0, pool=None)
 
 # ---- Ollama backend ----------------------------------------------------------
 
+def _ollama_headers():
+    """Optional auth for reaching YOUR OWN model when it isn't on localhost —
+    e.g. your Ollama exposed through a secured tunnel for a hosted site. Empty by
+    default (a local Ollama needs nothing), so the plain-local path is unchanged.
+
+        RP_OLLAMA_API_KEY   -> sent as `Authorization: Bearer <key>`
+        RP_OLLAMA_HEADERS   -> extra `Name: Value` pairs (newline- or comma-
+                               separated), e.g. Cloudflare Access service tokens
+    """
+    h = {}
+    key = os.environ.get("RP_OLLAMA_API_KEY", "").strip()
+    if key:
+        h["Authorization"] = f"Bearer {key}"
+    raw = os.environ.get("RP_OLLAMA_HEADERS", "").strip()
+    if raw:
+        for part in raw.replace("\n", ",").split(","):
+            if ":" in part:
+                name, _, val = part.partition(":")
+                name, val = name.strip(), val.strip()
+                if name and val:
+                    h[name] = val
+    return h or None
+
+
 async def _ollama_stream(messages, options, model, base_url, keep_alive) -> AsyncIterator[dict]:
     payload = {"model": model, "messages": messages, "stream": True,
                "keep_alive": keep_alive, "options": options}
     async with httpx.AsyncClient(timeout=_STREAM_TIMEOUT) as client:
-        async with client.stream("POST", f"{base_url}/api/chat", json=payload) as r:
+        async with client.stream("POST", f"{base_url}/api/chat", json=payload,
+                                 headers=_ollama_headers()) as r:
             if r.status_code != 200:
                 body = await r.aread()
                 raise LLMError(f"Ollama returned {r.status_code}: {body.decode('utf-8', 'ignore')[:300]}")
@@ -213,7 +238,7 @@ async def _ollama_complete(messages, options, model, base_url, keep_alive) -> st
     payload = {"model": model, "messages": messages, "stream": False,
                "keep_alive": keep_alive, "options": options}
     async with httpx.AsyncClient(timeout=120.0) as client:
-        r = await client.post(f"{base_url}/api/chat", json=payload)
+        r = await client.post(f"{base_url}/api/chat", json=payload, headers=_ollama_headers())
         r.raise_for_status()
         j = r.json()
     _record(j.get("prompt_eval_count"), j.get("eval_count"))
@@ -222,7 +247,8 @@ async def _ollama_complete(messages, options, model, base_url, keep_alive) -> st
 
 async def _ollama_embed(texts, model, base_url):
     async with httpx.AsyncClient(timeout=60.0) as client:
-        r = await client.post(f"{base_url}/api/embed", json={"model": model, "input": texts})
+        r = await client.post(f"{base_url}/api/embed", json={"model": model, "input": texts},
+                              headers=_ollama_headers())
         r.raise_for_status()
         embs = r.json().get("embeddings") or []
     out = [_normalize(e) for e in embs]
@@ -328,7 +354,7 @@ async def list_models(base_url) -> dict:
                 data = r.json().get("data") or []
             return {"ok": True, "models": [m.get("id") for m in data if m.get("id")], "backend": "openai"}
         async with httpx.AsyncClient(timeout=5.0) as client:
-            r = await client.get(f"{base_url}/api/tags")
+            r = await client.get(f"{base_url}/api/tags", headers=_ollama_headers())
             r.raise_for_status()
             data = r.json()
         return {"ok": True, "models": [m["name"] for m in data.get("models", [])], "backend": "ollama"}

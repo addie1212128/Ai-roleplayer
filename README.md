@@ -139,30 +139,38 @@ Your browser opens at **<http://localhost:8000>**. Pick a character and play.
 > launch `uvicorn` directly instead of `run.py`, set `RP_TOKEN=<something>`
 > yourself before binding beyond loopback.)
 
-### Model backend — local Ollama (default) or a cloud API
-By default LANTERN talks to the **Ollama on your PC** — nothing to configure. For
-a **hosted** setup (a web host has no GPU to run a big model), point it at any
-**OpenAI-compatible** API instead (the plan targets [OpenRouter](https://openrouter.ai),
-which carries uncensored/RP models; vanilla OpenAI or a self-hosted vLLM work too):
+### Model backend — your own model (default), local or hosted
+LANTERN runs **your own model via Ollama** — that's the default, nothing to
+configure. `OLLAMA_URL` (default `http://localhost:11434`) is the one lever: point
+it at wherever your model lives.
+
+**Hosting with your own model (the hybrid).** A cheap web host has no GPU, so the
+hosted site forwards generation to *your* Ollama — reached over a **secured tunnel**
+(Tailscale or a Cloudflare Tunnel), never exposed open to the internet. Point
+`OLLAMA_URL` at the tunnel and add an auth header so only your site can call it:
 
 | Variable | Default | What it does |
 |---|---|---|
-| `RP_MODEL_BACKEND` | `ollama` | `openai` routes chat through an OpenAI-compatible API. |
-| `RP_OPENAI_BASE_URL` | `https://openrouter.ai/api/v1` | The API base URL. |
-| `RP_OPENAI_API_KEY` | — | Your API key (sent as a Bearer token). |
-| `RP_EMBED_BACKEND` | follows chat | Set `ollama` to keep embeddings local while chat is in the cloud (the **hybrid**). |
-| `RP_MONTHLY_TOKEN_CAP` | `0` (off) | A hard monthly token ceiling — once hit, generations are refused, so a hosted test round can't run up a surprise bill. |
-| `RP_OPENAI_SEND_EXTRA_SAMPLERS` | `1` | Sends `top_k` / `min_p` / `repetition_penalty` (OpenRouter accepts them; set `0` for strict OpenAI). |
+| `OLLAMA_URL` | `http://localhost:11434` | Where your Ollama (your model) lives — local, a Tailscale IP, or a tunnel URL. |
+| `RP_OLLAMA_API_KEY` | — | Sent as `Authorization: Bearer <key>` — for a tunnel that checks a token. |
+| `RP_OLLAMA_HEADERS` | — | Extra `Name: Value` headers (comma/newline-separated), e.g. Cloudflare Access service tokens. |
 
 ```powershell
-$env:RP_MODEL_BACKEND = "openai"
-$env:RP_OPENAI_API_KEY = "sk-or-..."      # an OpenRouter key
-$env:RP_MONTHLY_TOKEN_CAP = "2000000"     # optional safety ceiling
+# hosted site -> your own model over a secured tunnel
+$env:OLLAMA_URL = "https://my-ollama.example.com"
+$env:RP_OLLAMA_API_KEY = "a-long-random-token"   # your tunnel checks this
 python run.py
 ```
 
-`GET /api/llm_status` shows the live backend and this month's token usage against
-the cap. Your name, email and project never go to the provider — only the prompt.
+**Alternative — a cloud API** (only if you'd rather *not* run your own model):
+set `RP_MODEL_BACKEND=openai` and point `RP_OPENAI_BASE_URL` / `RP_OPENAI_API_KEY`
+at any OpenAI-compatible endpoint ([OpenRouter](https://openrouter.ai), vanilla
+OpenAI, or your own vLLM). `RP_EMBED_BACKEND=ollama` keeps embeddings on your model
+while chat is elsewhere; `RP_MONTHLY_TOKEN_CAP` sets a hard spend ceiling;
+`RP_OPENAI_SEND_EXTRA_SAMPLERS=0` drops `top_k`/`min_p` for strict OpenAI.
+
+`GET /api/llm_status` shows the live backend and this month's token usage. Nothing
+but the prompt ever leaves — no name, email, or project identity.
 
 ---
 
