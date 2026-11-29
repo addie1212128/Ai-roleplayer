@@ -452,3 +452,27 @@ body {
 .hub-hero.has-img .hub-stats .stat b, .hub-hero.has-img .hub-stats .stat span:last-child { color: #fff; }
 .hero-edit { position: absolute; top: 12px; right: 14px; background: rgba(0,0,0,.4); border: 1px solid var(--border); color: #fff; border-radius: 10px; padding: 4px 9px; font-size: 14px; opacity: .5; cursor: pointer; }
 .hero-edit:hover { opacity: 1; border-color: var(--accent); }
+
+/* Accounts (Phase 1 M1): login/signup overlay + sidebar account bar */
+.auth-overlay { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center;
+  background: radial-gradient(900px 520px at 50% -10%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 70%), var(--bg); padding: 20px; }
+.auth-overlay.hidden { display: none; }
+.auth-card { width: 100%; max-width: 360px; display: flex; flex-direction: column; gap: 12px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 18px; padding: 28px 24px; box-shadow: 0 24px 60px rgba(0,0,0,.5); }
+.auth-brand { font-family: var(--brand-font, Georgia); letter-spacing: .18em; font-size: 20px; text-align: center; color: var(--gold); }
+.auth-card h2 { margin: 0 0 4px; font-family: var(--title-font, Georgia); font-weight: 600; font-size: 20px; text-align: center; }
+.auth-card input[type=text], .auth-card input[type=password] { width: 100%; padding: 11px 13px; border-radius: 12px;
+  border: 1px solid var(--border); background: var(--panel-2); color: var(--text); font-size: 15px; box-sizing: border-box; }
+.auth-age { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); margin-top: 8px; }
+.auth-age input { width: auto; }
+#auth-signup-only { display: flex; flex-direction: column; gap: 12px; }
+.auth-error { color: #ff8a8a; font-size: 13px; min-height: 16px; text-align: center; }
+.auth-submit { padding: 11px; border-radius: 12px; border: none; background: var(--accent); color: #fff; font-size: 15px; font-weight: 600; cursor: pointer; }
+.auth-submit:hover { filter: brightness(1.08); }
+.auth-toggle { text-align: center; font-size: 13px; color: var(--muted); text-decoration: none; }
+.auth-toggle:hover { color: var(--accent); }
+.account-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 12px; padding: 6px 10px;
+  background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; font-size: 12px; }
+.account-bar.hidden { display: none; }
+.account-who { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-actions { display: flex; gap: 4px; flex: 0 0 auto; }

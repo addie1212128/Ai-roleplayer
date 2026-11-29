@@ -28,7 +28,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 
-from . import cards, chapters, context, llm, memory, objectives, rag, relationship, storage, vault, worldvault
+from . import auth, cards, chapters, context, llm, memory, objectives, rag, relationship, storage, vault, worldvault
 from .samplers import DEFAULTS, build_options, pick_sampler_fields, preset_for
 
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
@@ -69,13 +69,41 @@ app = FastAPI(title="AI Roleplayer")
 storage.seed_presets()
 
 
+# Endpoints reachable without a session (they establish or report one). Everything
+# else under /api/ requires a logged-in user when accounts mode is on.
+_OPEN_API = {"/api/me", "/api/signup", "/api/login", "/api/logout"}
+
+
 @app.middleware("http")
-async def _require_token(request: Request, call_next):
-    if API_TOKEN and request.url.path.startswith("/api/"):
+async def _gate(request: Request, call_next):
+    path = request.url.path
+    if not path.startswith("/api/"):
+        return await call_next(request)
+
+    if auth.accounts_enabled():
+        # Multi-tenant: resolve the session, isolate the request to that user.
+        if path in _OPEN_API:
+            return await call_next(request)
+        user = auth.user_for_request(request)
+        if not user:
+            return JSONResponse({"detail": "Login required."}, status_code=401)
+        token = storage.set_scope(user["id"])   # Phase 0c seam: isolate every store
+        try:
+            return await call_next(request)
+        finally:
+            storage.reset_scope(token)
+
+    # Single-user: the original optional shared-token gate, unchanged.
+    if API_TOKEN:
         tok = request.headers.get("x-rp-token") or request.query_params.get("token")
         if tok != API_TOKEN:
             return JSONResponse({"detail": "Unauthorized — access token required."}, status_code=401)
     return await call_next(request)
+
+
+def _set_session_cookie(response: Response, sid: str) -> None:
+    response.set_cookie(auth.COOKIE, sid, max_age=auth.SESSION_TTL, httponly=True,
+                        samesite="lax", secure=auth.secure_cookies(), path="/")
 
 # One lock per story serializes read-modify-write (incl. the whole generation),
 # so two turns on the same story can't interleave. Different stories run free.
@@ -160,6 +188,18 @@ class WorldExportReq(BaseModel):
     world: str = ""                       # world/solar-system name (defaults below)
     story_id: Optional[str] = None        # export just this story as a world
     # story_id omitted -> export every story into one world
+
+
+class SignupReq(BaseModel):
+    username: str = ""
+    password: str = ""
+    invite: str = ""
+    age_confirm: bool = False
+
+
+class LoginReq(BaseModel):
+    username: str = ""
+    password: str = ""
 
 
 class ChatReq(BaseModel):
@@ -455,6 +495,67 @@ async def list_models():
 async def llm_status():
     """Which model backend is live + this month's token usage against the cap."""
     return llm.status()
+
+
+# --- accounts (multi-tenant; dormant unless LANTERN_ACCOUNTS is set) -----------
+
+@app.get("/api/me")
+async def api_me(request: Request):
+    """Whether accounts are on, and who (if anyone) is logged in. Always open."""
+    return {"accounts": auth.accounts_enabled(),
+            "needs_admin": bool(os.environ.get("LANTERN_ADMIN", "").strip()),
+            "user": auth.public_user(auth.user_for_request(request))}
+
+
+@app.post("/api/signup")
+async def api_signup(req: SignupReq, response: Response):
+    if not auth.accounts_enabled():
+        raise HTTPException(404, "Accounts are not enabled.")
+    user, err = auth.signup(req.username, req.password, req.invite, req.age_confirm)
+    if err:
+        raise HTTPException(400, err)
+    _set_session_cookie(response, auth.create_session(user["id"]))
+    return {"ok": True, "user": auth.public_user(user)}
+
+
+@app.post("/api/login")
+async def api_login(req: LoginReq, response: Response):
+    if not auth.accounts_enabled():
+        raise HTTPException(404, "Accounts are not enabled.")
+    user = auth.authenticate(req.username, req.password)
+    if not user:
+        raise HTTPException(401, "Wrong username or password.")
+    if user.get("suspended"):
+        raise HTTPException(403, "This account is suspended.")
+    _set_session_cookie(response, auth.create_session(user["id"]))
+    return {"ok": True, "user": auth.public_user(user)}
+
+
+@app.post("/api/logout")
+async def api_logout(request: Request, response: Response):
+    auth.destroy_session(request.cookies.get(auth.COOKIE))
+    response.delete_cookie(auth.COOKIE, path="/")
+    return {"ok": True}
+
+
+def _require_admin(request: Request) -> dict:
+    user = auth.user_for_request(request)
+    if not user or user.get("role") != "admin":
+        raise HTTPException(403, "Admins only.")
+    return user
+
+
+@app.post("/api/invites")
+async def api_create_invite(request: Request):
+    """Admin mints a single-use invite code for a new tester."""
+    user = _require_admin(request)
+    return {"ok": True, "invite": auth.create_invite(user["id"])}
+
+
+@app.get("/api/invites")
+async def api_list_invites(request: Request):
+    _require_admin(request)
+    return {"invites": auth.list_invites()}
 
 
 @app.get("/api/presets")

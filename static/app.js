@@ -41,6 +41,12 @@ async function jsend(u, method, body) {
 const api = {
   models: () => jget("/api/models"),
   presets: (m) => jget("/api/presets?model=" + encodeURIComponent(m || "")),
+  me: () => jget("/api/me"),
+  signup: (b) => jsend("/api/signup", "POST", b),
+  login: (b) => jsend("/api/login", "POST", b),
+  logout: () => jsend("/api/logout", "POST"),
+  createInvite: () => jsend("/api/invites", "POST"),
+  listInvites: () => jget("/api/invites"),
   characters: () => jget("/api/characters"),
   saveCharacter: (c) => jsend(c.id ? `/api/characters/${c.id}` : "/api/characters", c.id ? "PUT" : "POST", c),
   deleteCharacter: (id) => fetch(`/api/characters/${id}`, { method: "DELETE", headers: authH() }),
@@ -1828,12 +1834,88 @@ function init() {
 
   bindShortcuts();
 
-  // initial load
+  // auth form wiring (no-op visually unless accounts mode is on)
+  $("#auth-form").addEventListener("submit", (e) => { e.preventDefault(); submitAuth(); });
+  $("#auth-toggle").onclick = (e) => { e.preventDefault(); setAuthMode(state.authMode === "login" ? "signup" : "login"); };
+  const lo = $("#logout-btn"); if (lo) lo.onclick = async () => { try { await api.logout(); } catch {} location.reload(); };
+  const ib = $("#invite-btn"); if (ib) ib.onclick = createInviteFlow;
+
+  // initial load — gated by auth when accounts mode is on
   (async () => {
-    await refreshModels();
-    await Promise.all([refreshCharacters(), refreshStories(), refreshPersonas(), refreshLorebooks()]);
-    try { state.hero = (await api.hero()).hero_image; renderHub(); } catch {}
+    if (!(await ensureAuth())) return;   // shows the login overlay; stops until signed in
+    await loadInitialData();
   })();
+}
+
+async function loadInitialData() {
+  await refreshModels();
+  await Promise.all([refreshCharacters(), refreshStories(), refreshPersonas(), refreshLorebooks()]);
+  try { state.hero = (await api.hero()).hero_image; renderHub(); } catch {}
+}
+
+// ---------- accounts (dormant unless the server has LANTERN_ACCOUNTS on) ----------
+async function ensureAuth() {
+  let me;
+  try { me = await api.me(); } catch { me = { accounts: false, user: null }; }
+  state.accounts = !!me.accounts;
+  state.me = me.user || null;
+  updateAccountBar();
+  if (me.accounts && !me.user) { showAuthOverlay(); return false; }
+  hideAuthOverlay();
+  return true;
+}
+
+function setAuthMode(mode) {
+  state.authMode = mode;
+  const signup = mode === "signup";
+  $("#auth-title").textContent = signup ? "Create your account" : "Welcome back";
+  $("#auth-submit").textContent = signup ? "Sign up" : "Log in";
+  $("#auth-signup-only").style.display = signup ? "" : "none";
+  $("#auth-toggle").textContent = signup ? "Have an account? Log in" : "Have an invite? Create an account";
+  $("#auth-error").textContent = "";
+}
+
+function showAuthOverlay() {
+  if (!state.authMode) setAuthMode("login");
+  $("#auth-overlay").classList.remove("hidden");
+  const u = $("#auth-user"); if (u) u.focus();
+}
+function hideAuthOverlay() { $("#auth-overlay").classList.add("hidden"); }
+
+async function submitAuth() {
+  const err = $("#auth-error"); err.textContent = "";
+  const username = $("#auth-user").value.trim();
+  const password = $("#auth-pass").value;
+  try {
+    if (state.authMode === "signup") {
+      await api.signup({ username, password, invite: $("#auth-invite").value.trim(), age_confirm: $("#auth-age").checked });
+    } else {
+      await api.login({ username, password });
+    }
+    hideAuthOverlay();
+    await ensureAuth();
+    await loadInitialData();
+  } catch (e) { err.textContent = e.message || "Something went wrong."; }
+}
+
+function updateAccountBar() {
+  const bar = $("#account-bar"); if (!bar) return;
+  if (state.accounts && state.me) {
+    bar.classList.remove("hidden");
+    $("#account-who").textContent = state.me.username + (state.me.role === "admin" ? " · admin" : "");
+    const ib = $("#invite-btn"); if (ib) ib.style.display = state.me.role === "admin" ? "" : "none";
+  } else {
+    bar.classList.add("hidden");
+  }
+}
+
+async function createInviteFlow() {
+  try {
+    const r = await api.createInvite();
+    const code = r.invite.code;
+    try { await navigator.clipboard.writeText(code); } catch {}
+    showToast("🎟️ Invite code (copied): " + code);
+  } catch (e) { showToast("⚠️ " + e.message); }
 }
 
 init();

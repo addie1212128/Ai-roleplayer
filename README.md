@@ -172,6 +172,29 @@ while chat is elsewhere; `RP_MONTHLY_TOKEN_CAP` sets a hard spend ceiling;
 `GET /api/llm_status` shows the live backend and this month's token usage. Nothing
 but the prompt ever leaves — no name, email, or project identity.
 
+### Accounts & isolation (multi-user, for hosting)
+By default LANTERN is single-user (optionally gated by one shared `RP_TOKEN`). Set
+**`LANTERN_ACCOUNTS=1`** to turn it into a **multi-tenant** app: everyone signs in,
+and each person's characters, stories, memories and worlds are **fully isolated**
+under `data/users/<id>/`.
+
+| Variable | Default | What it does |
+|---|---|---|
+| `LANTERN_ACCOUNTS` | off | `1` enables accounts (login required for the API). |
+| `LANTERN_ADMIN` | — | If set, the first signup **must** use this username to become admin; otherwise the first account is admin automatically. |
+| `LANTERN_SECURE_COOKIES` | off | Set `1` in production (behind HTTPS) so the session cookie is `Secure`. |
+
+- **Bootstrap:** the first account is the **admin**; everyone after needs a
+  single-use **invite code** (admin mints them with the 🎟️ button / `POST /api/invites`).
+- **Sign-up** asks for a username, password (8+ chars), invite code, and an 18+
+  confirmation. Passwords are pbkdf2-hashed; sessions are server-side, httpOnly cookies.
+- The admin can **suspend** an account (kills its sessions). Intimate content is **off
+  per account** by default.
+
+This is the foundation for the hosted platform — see
+[`docs/PHASE_1_PLAN.md`](docs/PHASE_1_PLAN.md) for the full multi-tenant rollout
+(VPS + Tailscale to your own model, admin dashboard, deploy).
+
 ---
 
 ## How to play

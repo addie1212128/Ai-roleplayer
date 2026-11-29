@@ -1445,6 +1445,84 @@ def test_integration():
             os.environ.pop(k, None)
 
 
+def test_accounts():
+    """Phase 1 M1: accounts + per-user isolation (dormant unless LANTERN_ACCOUNTS)."""
+    import app.main as main
+    from fastapi.testclient import TestClient
+    os.environ["LANTERN_ACCOUNTS"] = "1"
+    os.environ.pop("LANTERN_ADMIN", None)   # no forced admin name -> first signup is admin
+    try:
+        admin = TestClient(main.app)        # each client = its own cookie jar = its own session
+        me = admin.get("/api/me").json()
+        check("accounts: /api/me open + anon", me["accounts"] is True and me["user"] is None)
+        check("accounts: gated endpoint 401 when anon", admin.get("/api/characters").status_code == 401)
+
+        # first signup bootstraps the admin (no invite needed)
+        r = admin.post("/api/signup", json={"username": "boss", "password": "hunter2pw", "age_confirm": True})
+        check("accounts: first signup becomes admin",
+              r.status_code == 200 and r.json()["user"]["role"] == "admin", r.text[:160])
+        check("accounts: session now authed", admin.get("/api/characters").status_code == 200)
+
+        # age gate + weak password guards
+        check("accounts: age gate required",
+              TestClient(main.app).post("/api/signup",
+                  json={"username": "noage", "password": "longenough", "age_confirm": False}).status_code == 400)
+
+        # admin mints a single-use invite; a second user needs it
+        inv = admin.post("/api/invites").json()["invite"]["code"]
+        alice = TestClient(main.app)
+        check("accounts: signup without invite rejected",
+              alice.post("/api/signup", json={"username": "alice", "password": "wonderland", "age_confirm": True}).status_code == 400)
+        ok = alice.post("/api/signup", json={"username": "alice", "password": "wonderland", "invite": inv, "age_confirm": True})
+        check("accounts: invited signup ok + role user",
+              ok.status_code == 200 and ok.json()["user"]["role"] == "user", ok.text[:160])
+        check("accounts: invite is single-use",
+              TestClient(main.app).post("/api/signup",
+                  json={"username": "bob", "password": "builderbob", "invite": inv, "age_confirm": True}).status_code == 400)
+        check("accounts: duplicate username rejected",
+              TestClient(main.app).post("/api/signup",
+                  json={"username": "BOSS", "password": "whatever1", "invite": admin.post("/api/invites").json()["invite"]["code"],
+                        "age_confirm": True}).status_code == 400)
+
+        # ISOLATION: the scope seam seals each user's stores from the others
+        admin.post("/api/characters", json={"name": "AdminOnly", "description": "x"})
+        alice.post("/api/characters", json={"name": "AliceOnly", "description": "y"})
+        anames = [c["name"] for c in admin.get("/api/characters").json()]
+        lnames = [c["name"] for c in alice.get("/api/characters").json()]
+        check("accounts: admin sees only own data", "AdminOnly" in anames and "AliceOnly" not in anames, str(anames))
+        check("accounts: alice sees only own data", "AliceOnly" in lnames and "AdminOnly" not in lnames, str(lnames))
+
+        # non-admin can't mint invites
+        check("accounts: non-admin can't create invites", alice.post("/api/invites").status_code == 403)
+
+        # login flow: wrong then right password, then logout drops access
+        sess = TestClient(main.app)
+        check("accounts: wrong password 401",
+              sess.post("/api/login", json={"username": "alice", "password": "nope"}).status_code == 401)
+        check("accounts: login ok",
+              sess.post("/api/login", json={"username": "alice", "password": "wonderland"}).status_code == 200)
+        check("accounts: fresh login sees that user's data",
+              "AliceOnly" in [c["name"] for c in sess.get("/api/characters").json()])
+        sess.post("/api/logout")
+        check("accounts: logout drops access", sess.get("/api/characters").status_code == 401)
+
+        # suspend kills the account's sessions + blocks login
+        boss = auth_find_uid("boss")
+        from app import auth as _auth
+        _auth.set_suspended(boss, True)
+        check("accounts: suspended login blocked",
+              TestClient(main.app).post("/api/login", json={"username": "boss", "password": "hunter2pw"}).status_code == 403)
+        check("accounts: suspended session invalidated", admin.get("/api/characters").status_code == 401)
+    finally:
+        os.environ.pop("LANTERN_ACCOUNTS", None)
+
+
+def auth_find_uid(username):
+    from app import auth as _auth
+    u = _auth.find_user_by_username(username)
+    return u["id"] if u else None
+
+
 def main():
     print("Running AI Roleplayer backend self-test...\n")
     for fn in [test_samplers, test_strip_think, test_substitute, test_examples,
@@ -1455,7 +1533,7 @@ def main():
                test_relationship_logic, test_objectives_logic, test_writing_quality,
                test_card_sections, test_gm_preset, test_chapters, test_vault_logic,
                test_worldvault_logic, test_llm_backend, test_storage_scope,
-               test_integration]:
+               test_integration, test_accounts]:
         try:
             fn()
         except Exception as e:

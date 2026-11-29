@@ -94,7 +94,13 @@ Syncthing, Caddy, and your model are free.
 
 ## Part B — Code (⚙ I build these, each tested, each a milestone)
 
-### M1 — Accounts + isolation (the core)
+### M1 — Accounts + isolation (the core) ✅ DONE
+_Shipped: `app/auth.py` (invite codes, pbkdf2 passwords, server-side sessions), a
+global accounts store, the auth middleware that per-request `set_scope(uid)` + gates
+`/api/*`, signup/login/logout/me + admin invite endpoints, and a login/signup overlay.
+Dormant unless `LANTERN_ACCOUNTS=1`. 20 API checks (isolation, invites, login/suspend)
++ a real-browser signup flow, all green._
+
 - **`app/auth.py`** (new): invite codes; user records (username, bcrypt/pbkdf2 password
   hash, role, flags: age-confirmed, content-allowed, suspended); signed-cookie sessions.
 - **`app/storage.py`**: a small **global** accounts store (`data/_accounts/…`) that is

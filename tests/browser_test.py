@@ -129,6 +129,10 @@ def main():
         n = page.locator("#character-list .list-item").count()
         check("UI: characters listed", n >= 1, f"count={n}")
         check("UI: empty-state quick-start button", page.locator("#empty-new-char").count() == 1)
+        # single-user mode (accounts off): no login gate, no account bar
+        check("UI: no auth overlay in single-user mode",
+              page.locator("#auth-overlay").count() == 1 and page.locator("#auth-overlay.hidden").count() == 1)
+        check("UI: no account bar in single-user mode", page.locator("#account-bar.hidden").count() == 1)
 
         # the home hub shows on first load
         page.wait_for_selector("#hub .char-card", timeout=5000)

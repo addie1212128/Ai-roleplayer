@@ -303,3 +303,43 @@ def save_sampler_preset(preset: dict) -> dict:
 
 def delete_sampler_preset(pid: str) -> bool:
     return _doc_delete(SAMPLER_DIR, pid)
+
+
+# ----- accounts (GLOBAL — users / invites / sessions; NEVER per-user scoped) ---
+# Multi-tenant auth data lives outside every user's sandbox, so it is stored
+# directly under data/_accounts/<kind>/ and bypasses the _dir() scope entirely.
+
+def is_safe_id(oid) -> bool:
+    return _safe_id(oid)
+
+
+def _accounts_root() -> Path:
+    return DATA / "_accounts"
+
+
+def account_get(kind: str, key: str) -> Optional[dict]:
+    if not _safe_id(key):
+        return None
+    return _read(_accounts_root() / kind / f"{key}.json")
+
+
+def account_save(kind: str, key: str, doc: dict) -> None:
+    if _safe_id(key):
+        _write(_accounts_root() / kind / f"{key}.json", doc)
+
+
+def account_list(kind: str) -> list[dict]:
+    d = _accounts_root() / kind
+    if not d.exists():
+        return []
+    return [o for f in sorted(d.glob("*.json")) if (o := _read(f))]
+
+
+def account_delete(kind: str, key: str) -> bool:
+    if not _safe_id(key):
+        return False
+    f = _accounts_root() / kind / f"{key}.json"
+    if f.exists():
+        f.unlink()
+        return True
+    return False

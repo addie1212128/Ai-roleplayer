@@ -23,6 +23,23 @@
 <body>
   <div id="toast" class="toast hidden"></div>
 
+  <!-- login / signup gate (only shown when the server runs in accounts mode) -->
+  <div id="auth-overlay" class="auth-overlay hidden">
+    <form id="auth-form" class="auth-card">
+      <div class="auth-brand">🏮 LANTERN</div>
+      <h2 id="auth-title">Welcome back</h2>
+      <input id="auth-user" type="text" placeholder="Username" autocomplete="username" />
+      <input id="auth-pass" type="password" placeholder="Password" autocomplete="current-password" />
+      <div id="auth-signup-only" style="display:none">
+        <input id="auth-invite" type="text" placeholder="Invite code" autocomplete="off" />
+        <label class="auth-age"><input id="auth-age" type="checkbox" /> I confirm I am 18 or older</label>
+      </div>
+      <div id="auth-error" class="auth-error"></div>
+      <button id="auth-submit" type="submit" class="auth-submit">Log in</button>
+      <a href="#" id="auth-toggle" class="auth-toggle">Have an invite? Create an account</a>
+    </form>
+  </div>
+
   <div id="ollama-banner" class="banner hidden">
     ⚠️ Can't reach Ollama. Install it and make sure it's running
     (<code>ollama serve</code>), then <a href="#" id="retry-ollama">retry</a>.
@@ -34,6 +51,14 @@
       <div class="brand">
         <span class="brand-logo"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M13 4h6M16 4v3M9 25h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M10 10c0-1.5 2.7-3 6-3s6 1.5 6 3v12c0 1.5-2.7 3-6 3s-6-1.5-6-3V10z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M16 11c2.2 1.6 2.2 5.4 0 7-2.2-1.6-2.2-5.4 0-7z" fill="var(--gold)"/></svg></span>
         <span class="brand-name">LANTERN</span>
+      </div>
+
+      <div id="account-bar" class="account-bar hidden">
+        <span id="account-who" class="account-who"></span>
+        <span class="account-actions">
+          <button id="invite-btn" class="mini" title="Create an invite code for a tester">🎟️</button>
+          <button id="logout-btn" class="mini" title="Log out">⎋</button>
+        </span>
       </div>
 
       <div class="section-label">
