@@ -157,11 +157,17 @@ def _gather(story_ids):
     return stories, characters, lore_entries
 
 
-def export_world(vault_dir, world: str, story_ids: Optional[list] = None) -> dict:
+def export_world(vault_dir, world: str, story_ids: Optional[list] = None,
+                 namespace: Optional[str] = None) -> dict:
     """Write a whole world into <vault>/Worlds/<world>/. Returns a summary dict.
 
     story_ids=None exports every story; pass a list to scope the world to some.
+    namespace (a tester's username in multi-tenant mode) is prefixed to the world
+    name — Worlds/<namespace> - <world>/ — so many testers never collide in the
+    one shared vault, and each stays its own solar system in the galaxy.
     """
+    if namespace:
+        world = f"{namespace} - {world}"
     root = Path(vault_dir)
     wdir = root / WORLDS_DIR / safe_name(world)
     for sub in ("Characters", "Lore", "Chapters"):

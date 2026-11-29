@@ -151,7 +151,12 @@ strips the character's intimate section from the prompt, admin-toggled
   (simple per-user request/token budget). Admin **suspend** already from M2.
 - **Tests**: content-off strips intimate sections; rate limit returns 429; age gate required.
 
-### M5 — Per-user world export
+### M5 — Per-user world export ✅ DONE
+_Shipped: in accounts mode the export namespaces the vault output as
+`Worlds/<username> - <world>/`, so testers never collide in the one shared vault and
+each stays its own solar system; an admin can export any tester's world via `uid`.
+Single-user export unchanged. Tests green._
+
 - Scoped `export-world` already writes under the user's data; namespace the vault output
   as `Worlds/<username>/<world>/` so your vault stays organized per tester. Admin can
   export any user's world (via `using_scope`).

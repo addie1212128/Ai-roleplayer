@@ -187,6 +187,7 @@ class ChapterReq(BaseModel):
 class WorldExportReq(BaseModel):
     world: str = ""                       # world/solar-system name (defaults below)
     story_id: Optional[str] = None        # export just this story as a world
+    uid: Optional[str] = None             # admin only: export this user's world
     # story_id omitted -> export every story into one world
 
 
@@ -1140,27 +1141,45 @@ async def save_chapter(sid: str, req: ChapterReq):
 
 
 @app.post("/api/vault/export-world")
-async def export_world(req: WorldExportReq):
+async def export_world(req: WorldExportReq, request: Request):
     """Export a *world* into the vault as a Galaxy-ready solar system:
     Worlds/<name>/ with a _World hub, Characters/, Lore/ and Chapters/, plus a
     refreshed _Galaxy index. Writes into RP_VAULT_DIR (falls back to
-    RP_CHAPTERS_DIR, then data/chapters)."""
+    RP_CHAPTERS_DIR, then data/chapters). In accounts mode the world is namespaced
+    by the tester's username so many testers never collide in the one vault; an
+    admin may export another tester's world with `uid`."""
     dest = _vault_dir() or _chapters_dir()
-    if req.story_id:
-        story = storage.get_story(req.story_id)
-        if not story:
-            raise HTTPException(404, "Story not found")
-        if not [m for m in story.get("messages", []) if m.get("role") in ("user", "assistant")]:
-            raise HTTPException(400, "Nothing to export yet — play a turn first.")
-        world = (req.world or story.get("title") or "My World").strip()[:60]
-        story_ids = [req.story_id]
-    else:
-        world = (req.world or "My World").strip()[:60]
-        story_ids = None
+    namespace, tok = None, None
+    if auth.accounts_enabled():
+        if req.uid:                              # admin exporting someone else's world
+            _require_admin(request)
+            target = auth.get_user(req.uid)
+            if not target:
+                raise HTTPException(404, "User not found.")
+            namespace = target.get("username")
+            tok = storage.set_scope(req.uid)     # read that user's stories
+        else:
+            me = auth.get_user(storage.get_scope())
+            namespace = me.get("username") if me else None
     try:
-        summary = worldvault.export_world(dest, world, story_ids=story_ids)
-    except OSError as e:
-        raise HTTPException(500, f"Couldn't write the world files ({e}).")
+        if req.story_id:
+            story = storage.get_story(req.story_id)
+            if not story:
+                raise HTTPException(404, "Story not found")
+            if not [m for m in story.get("messages", []) if m.get("role") in ("user", "assistant")]:
+                raise HTTPException(400, "Nothing to export yet — play a turn first.")
+            world = (req.world or story.get("title") or "My World").strip()[:60]
+            story_ids = [req.story_id]
+        else:
+            world = (req.world or "My World").strip()[:60]
+            story_ids = None
+        try:
+            summary = worldvault.export_world(dest, world, story_ids=story_ids, namespace=namespace)
+        except OSError as e:
+            raise HTTPException(500, f"Couldn't write the world files ({e}).")
+    finally:
+        if tok is not None:
+            storage.reset_scope(tok)
     return {"ok": True, **summary}
 
 

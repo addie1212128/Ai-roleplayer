@@ -1407,7 +1407,7 @@ def test_integration():
         wdir = _P(wvdir) / "Worlds" / "Aria's World"
         check("api: world hub + chapter + galaxy on disk",
               (wdir / "_World.md").exists() and any((wdir / "Chapters").glob("*.md"))
-              and (_P(wvdir) / "_Galaxy.md").exists())
+              and (Path(wvdir) / "_Galaxy.md").exists())
         emptyw = client.post("/api/stories", json={"title": "Empty W"}).json()
         check("api: empty-story world export -> 400",
               client.post("/api/vault/export-world", json={"story_id": emptyw["id"]}).status_code == 400)
@@ -1565,6 +1565,24 @@ def test_accounts():
         finally:
             os.environ.pop("RP_RATE_LIMIT", None)
             main._rate_hits.clear()
+
+        # --- M5: per-user world export namespace -----------------------------
+        wvdir = tempfile.mkdtemp(prefix="rp_wexp_")
+        os.environ["RP_VAULT_DIR"] = wvdir
+        try:
+            we = alice.post("/api/vault/export-world", json={"world": "Reach"}).json()
+            check("export: alice's world is namespaced",
+                  we.get("ok") and we.get("world") == "alice - Reach" and str(we.get("dir", "")).endswith("alice - Reach"), str(we))
+            check("export: alice's world folder on disk",
+                  (Path(wvdir) / "Worlds" / "alice - Reach" / "_World.md").exists())
+            aw = admin.post("/api/vault/export-world", json={"world": "Pulled", "uid": aliceid}).json()
+            check("export: admin can export a user's world", aw.get("ok") and aw.get("world") == "alice - Pulled", str(aw))
+            check("export: non-admin can't target another uid",
+                  alice.post("/api/vault/export-world", json={"world": "x", "uid": bossid}).status_code == 403)
+            gx = (Path(wvdir) / "_Galaxy.md").read_text(encoding="utf-8")
+            check("export: galaxy lists the namespaced world", "alice - Reach/_World|alice - Reach]]" in gx, gx)
+        finally:
+            os.environ.pop("RP_VAULT_DIR", None)
 
         # login flow: wrong then right password, then logout drops access
         sess = TestClient(main.app)
