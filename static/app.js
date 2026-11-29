@@ -275,6 +275,9 @@ function updateHeader() {
   $("#active-avatar").innerHTML = group ? "👥" : (char ? avatarHtml(char) : "🎭");
   $("#active-name").textContent = group ? (state.story.title || "Group scene")
     : (char ? char.name : (state.story ? state.story.title : "Pick a character to begin"));
+  const sub = $("#active-sub");
+  if (sub) sub.textContent = group ? "Group scene"
+    : (char ? String(char.traits || char.personality || char.description || "").replace(/\s+/g, " ").trim().slice(0, 90) : "");
   const open = !!state.story;
   $("#home-btn").classList.toggle("hidden", !open);
   $("#hub").classList.toggle("hidden", open);
@@ -728,11 +731,21 @@ function hubStoryGrid(list) {
   for (const s of list) {
     const c = document.createElement("div");
     c.className = "hub-card story-card" + (s.pinned ? " pinned" : "");
-    const tags = (s.tags || []).slice(0, 3).map((t) => `<span class="chip">#${escapeHtml(t)}</span>`).join("");
-    c.innerHTML =
-      `<div class="hc-title">${s.pinned ? "📌 " : "📖 "}${escapeHtml(s.title || "Untitled")}</div>` +
-      `<div class="hc-sub">${escapeHtml(s.character_name || "")}${s.character_name ? " · " : ""}${s.turns || 0} msgs</div>` +
-      (tags ? `<div class="hc-tags">${tags}</div>` : "");
+    const art = document.createElement("div");
+    art.className = "sc-art";
+    if (s.background_image) art.style.backgroundImage = `url("${encodeURI(s.background_image)}")`;
+    else art.style.background = "linear-gradient(150deg, var(--accent), var(--ai))";
+    const body = document.createElement("div");
+    body.className = "sc-body";
+    body.innerHTML =
+      `<div class="hc-title">${s.pinned ? "📌 " : ""}${escapeHtml(s.title || "Untitled")}</div>` +
+      `<div class="sc-meta"><span>👤 ${escapeHtml(s.character_name || "—")}</span>` +
+      `<span>💬 ${(s.turns || 0).toLocaleString()}</span></div>`;
+    const cont = document.createElement("button");
+    cont.className = "primary sc-continue"; cont.textContent = "▶ Continue";
+    cont.onclick = (e) => { e.stopPropagation(); openStory(s.id); };
+    body.appendChild(cont);
+    c.append(art, body);
     c.onclick = () => openStory(s.id);
     grid.appendChild(c);
   }
@@ -744,7 +757,8 @@ function hubCharGrid(list) {
   grid.className = "hub-grid";
   const add = document.createElement("div");
   add.className = "hub-card add-card";
-  add.innerHTML = `<div class="hc-add">＋</div><div class="hc-title">New character</div>`;
+  add.innerHTML = `<div class="hc-add">＋</div><div class="hc-title">Add New Character</div>` +
+    `<div class="hc-sub">Create a new companion for your stories.</div>`;
   add.onclick = () => openCharModal(null);
   grid.appendChild(add);
   for (const ch of list) {
@@ -768,32 +782,27 @@ function renderHub() {
   const chars = state.characters || [];
   const totalTurns = stories.reduce((a, s) => a + (s.turns || 0), 0);
 
+  const fmt = (n) => (n || 0).toLocaleString();
   const hero = document.createElement("div");
   hero.className = "hub-hero";
   hero.innerHTML =
-    `<div class="hub-title">🎭 AI Roleplayer</div>` +
-    `<div class="hub-sub">Your local roleplay hub — pick up a story or start something new.</div>` +
+    `<div class="hub-title">LANTERN</div>` +
+    `<div class="hub-sub">Stories that remember you</div>` +
     `<div class="hub-stats">` +
-      `<div class="stat"><b>${stories.length}</b><span>stories</span></div>` +
-      `<div class="stat"><b>${chars.length}</b><span>characters</span></div>` +
-      `<div class="stat"><b>${totalTurns}</b><span>messages</span></div>` +
-      `<div class="stat"><b>${(state.lorebooks || []).length}</b><span>lorebooks</span></div>` +
+      `<div class="stat"><span class="si">📖</span><b>${fmt(stories.length)}</b><span>Stories</span></div>` +
+      `<div class="stat"><span class="si">👥</span><b>${fmt(chars.length)}</b><span>Characters</span></div>` +
+      `<div class="stat"><span class="si">🏰</span><b>${fmt((state.lorebooks || []).length)}</b><span>Worlds</span></div>` +
+      `<div class="stat"><span class="si">💬</span><b>${fmt(totalTurns)}</b><span>Messages</span></div>` +
     `</div>`;
-  const cta = document.createElement("div");
-  cta.className = "hub-cta";
-  const mk = (label, cls, fn) => { const b = document.createElement("button"); b.className = cls; b.textContent = label; b.onclick = fn; return b; };
-  cta.append(
-    mk("✨ New character", "primary", () => openCharModal(null)),
-    mk("⬇ Import card", "ghost", () => $("#import-file").click()),
-    mk("👥 Group scene", "ghost", openGroupModal),
-  );
-  hero.appendChild(cta);
   hub.appendChild(hero);
 
   if (stories.length) {
-    hub.appendChild(hubSection("Continue your story", hubStoryGrid(stories.slice(0, 9))));
+    hub.appendChild(hubSection("Continue your story", hubStoryGrid(stories.slice(0, 8))));
   }
-  hub.appendChild(hubSection("Your characters", hubCharGrid(chars)));
+  const manage = document.createElement("button");
+  manage.className = "hub-link"; manage.textContent = "Manage characters →";
+  manage.onclick = () => openCharModal(null);
+  hub.appendChild(hubSection("Your characters", hubCharGrid(chars), manage));
 }
 
 // ---------- sidebar lists ----------
@@ -1438,6 +1447,12 @@ async function saveSettings() {
 }
 
 // ---------- models ----------
+function setAiStatus(ok, sub) {
+  const el = $("#ai-status");
+  if (el) { el.classList.toggle("online", !!ok); el.classList.toggle("offline", !ok); }
+  const s = $("#ai-status-sub"); if (s) s.textContent = sub;
+}
+
 async function refreshModels() {
   const res = await api.models();
   $("#ollama-banner").classList.toggle("hidden", res.ok);
@@ -1447,12 +1462,14 @@ async function refreshModels() {
     sel.innerHTML = `<option value="">— no models —</option>`;
     state.model = null;
     $("#model-hint").textContent = res.ok ? "No models yet. Run: ollama pull mistral-nemo" : "Ollama offline.";
+    setAiStatus(res.ok, res.ok ? "Running — no models" : "Offline");
     return;
   }
   for (const m of res.models) { const o = document.createElement("option"); o.value = m; o.textContent = m; sel.appendChild(o); }
   const want = prefs.model && res.models.includes(prefs.model) ? prefs.model : res.models[0];
   sel.value = want; state.model = want;
   $("#model-hint").textContent = `${res.models.length} model(s) available.`;
+  setAiStatus(true, "Running (Ollama)");
 }
 
 // ---------- import ----------

@@ -880,6 +880,9 @@ def test_integration():
     check("api: background set", bgset.get("background_image") == f"/backgrounds/{tstory['id']}.png",
           str(bgset.get("background_image")))
     check("api: background served", client.get(bgset["background_image"]).status_code == 200)
+    check("api: background surfaces in story list (for hub cards)",
+          next((s for s in client.get("/api/stories").json() if s["id"] == tstory["id"]), {}).get("background_image")
+          == bgset["background_image"])
     over = client.post(f"/api/stories/{tstory['id']}/background",
                        json={"data_b64": base64.b64encode(b"x" * (main.MAX_BG_BYTES + 1)).decode(), "ext": "png"})
     check("api: oversized background rejected", over.status_code == 400, str(over.status_code))

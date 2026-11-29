@@ -160,6 +160,7 @@ def list_stories() -> list[dict]:
             "turns": len(s.get("messages", [])),
             "tags": s.get("tags") or [],
             "pinned": bool(s.get("pinned")),
+            "background_image": s.get("background_image"),
         })
     # Pinned first, then most-recently-updated.
     out.sort(key=lambda s: (not s["pinned"], -s.get("updated", 0)))

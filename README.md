@@ -1,10 +1,13 @@
-# 🎭 AI Roleplayer
+# 🏮 LANTERN — AI Roleplay Companion
+
+*Stories that remember you.*
 
 A roleplay / story bot that runs **entirely on your own computer**. The AI
 "brain" is a local model served by [Ollama](https://ollama.com) — nothing you
-type ever leaves your machine. You play through characters in a web page, with a
-real prompt engine behind it: lorebooks, long-term memory, personas, swipes, and
-Tavern character-card import.
+type ever leaves your machine. You play through characters in a candlelit,
+purple-dark web app (a home **hub**, then an immersive chat), with a real prompt
+engine behind it: lorebooks, long-term memory, personas, swipes, and Tavern
+character-card import.
 
 ![local](https://img.shields.io/badge/runs-100%25%20locally-8b6cff) ![no api key](https://img.shields.io/badge/no%20API%20key-needed-6c8bff)
 

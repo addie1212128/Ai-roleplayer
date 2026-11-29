@@ -4,8 +4,11 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="color-scheme" content="dark light" />
-  <title>AI Roleplayer</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎭</text></svg>" />
+  <title>LANTERN — AI Roleplay Companion</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' fill='none'><path d='M13 4h6M16 4v3M9 25h14' stroke='%239a6cf5' stroke-width='2' stroke-linecap='round'/><path d='M10 10c0-1.5 2.7-3 6-3s6 1.5 6 3v12c0 1.5-2.7 3-6 3s-6-1.5-6-3V10z' stroke='%239a6cf5' stroke-width='2'/><path d='M16 11c2.2 1.6 2.2 5.4 0 7-2.2-1.6-2.2-5.4 0-7z' fill='%23e8b06a'/></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/static/style.css" />
   <script>
     // Apply the saved theme before first paint (no flash of the wrong theme).
@@ -28,7 +31,10 @@
   <div id="app">
     <!-- Sidebar -->
     <aside id="sidebar">
-      <div class="brand">🎭 <span>AI Roleplayer</span></div>
+      <div class="brand">
+        <span class="brand-logo"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M13 4h6M16 4v3M9 25h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M10 10c0-1.5 2.7-3 6-3s6 1.5 6 3v12c0 1.5-2.7 3-6 3s-6-1.5-6-3V10z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M16 11c2.2 1.6 2.2 5.4 0 7-2.2-1.6-2.2-5.4 0-7z" fill="var(--gold)"/></svg></span>
+        <span class="brand-name">LANTERN</span>
+      </div>
 
       <div class="section-label">
         Your Stories
@@ -62,8 +68,12 @@
       <div id="lore-list" class="list"></div>
 
       <div class="sidebar-footer">
+        <div id="ai-status" class="ai-status">
+          <span class="dot"></span>
+          <div class="ai-status-text"><b>Local AI</b><span id="ai-status-sub">Connecting…</span></div>
+        </div>
         <label class="field">
-          <span>Default model</span>
+          <span>Model</span>
           <select id="model-select"></select>
         </label>
         <div class="hint" id="model-hint"></div>
@@ -79,7 +89,10 @@
       <header id="chat-header">
         <div id="chat-title">
           <span id="active-avatar">🎭</span>
-          <span id="active-name">Pick a character to begin</span>
+          <div class="chat-title-text">
+            <span id="active-name">Pick a character to begin</span>
+            <span id="active-sub" class="active-sub"></span>
+          </div>
         </div>
         <div class="header-actions">
           <button id="home-btn" class="ghost hidden" title="Home — back to the hub">🏠</button>
