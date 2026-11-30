@@ -1177,6 +1177,13 @@ async def export_world(req: WorldExportReq, request: Request):
             summary = worldvault.export_world(dest, world, story_ids=story_ids, namespace=namespace)
         except OSError as e:
             raise HTTPException(500, f"Couldn't write the world files ({e}).")
+        # Multi-tenant: refresh this player's world memory so their next story
+        # draws from what they just exported (best-effort; never fails the export).
+        if namespace and _vault_dir():
+            try:
+                await vault.reindex(_vault_dir(), _embed_model(), OLLAMA_URL, world_prefix=f"{namespace} - ")
+            except Exception:
+                pass
     finally:
         if tok is not None:
             storage.reset_scope(tok)
@@ -1446,11 +1453,21 @@ def _embed_model() -> str:
     return os.environ.get("RP_EMBED_MODEL", "").strip() or rag.DEFAULT_EMBED_MODEL
 
 
+def _vault_namespace() -> Optional[str]:
+    """In accounts mode, the signed-in player's world-folder prefix ("<username> - ")
+    so their world memory is built only from their own worlds. None = whole vault."""
+    if not auth.accounts_enabled():
+        return None
+    u = auth.get_user(storage.get_scope() or "")
+    return f"{u['username']} - " if u else None
+
+
 @app.get("/api/vault")
 async def vault_status():
     d = _vault_dir()
     return {"enabled": d is not None, "dir": str(d) if d else None,
-            "indexed": vault.indexed_count(), "embed_model": _embed_model()}
+            "indexed": vault.indexed_count(), "embed_model": _embed_model(),
+            "per_player": _vault_namespace() is not None}
 
 
 @app.post("/api/vault/reindex")
@@ -1459,7 +1476,7 @@ async def vault_reindex():
     if not d:
         raise HTTPException(400, "No vault configured — set RP_VAULT_DIR and restart the app.")
     try:
-        n = await vault.reindex(d, _embed_model(), OLLAMA_URL)
+        n = await vault.reindex(d, _embed_model(), OLLAMA_URL, world_prefix=_vault_namespace())
     except Exception as e:
         raise HTTPException(502, f"Couldn't index the vault ({e}).")
     return {"ok": True, "indexed": n, "dir": str(d)}
@@ -1841,9 +1858,11 @@ async def _start_auto_chapters():
 
 @app.on_event("startup")
 async def _start_vault_index():
-    """Index the Obsidian vault once at startup so world memory is ready."""
+    """Index the Obsidian vault once at startup so world memory is ready. In
+    accounts mode this is skipped — each player's world memory is per-player and
+    builds on demand (their Reindex button / automatically after they export)."""
     d = _vault_dir()
-    if d:
+    if d and not auth.accounts_enabled():
         async def _bg():
             try:
                 await vault.reindex(d, _embed_model(), OLLAMA_URL)

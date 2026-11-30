@@ -1584,6 +1584,37 @@ def test_accounts():
         finally:
             os.environ.pop("RP_VAULT_DIR", None)
 
+        # --- Phase 2: per-player world memory (each index = that player's worlds) --
+        pmem_vdir = tempfile.mkdtemp(prefix="rp_pmem_")
+        os.environ["RP_VAULT_DIR"] = pmem_vdir
+        try:
+            adc = alice.post("/api/characters", json={"name": "DragonKeeper", "description": "guards the dragon hoard"}).json()
+            alice.post("/api/stories", json={"title": "DW", "character_id": adc["id"], "character_name": "DragonKeeper",
+                       "model": "mistral-nemo:12b",
+                       "messages": [{"role": "assistant", "content": "the dragon stirs"},
+                                    {"role": "user", "content": "I approach"}]})
+            alice.post("/api/vault/export-world", json={"world": "DragonWorld"})   # auto-reindexes alice
+            mwc = admin.post("/api/characters", json={"name": "MarketWarden", "description": "runs the market"}).json()
+            admin.post("/api/stories", json={"title": "MW", "character_id": mwc["id"], "character_name": "MarketWarden",
+                       "model": "mistral-nemo:12b",
+                       "messages": [{"role": "assistant", "content": "the market bustles"},
+                                    {"role": "user", "content": "I browse"}]})
+            admin.post("/api/vault/export-world", json={"world": "MarketWorld"})   # auto-reindexes admin
+            av = alice.post("/api/vault/reindex").json()
+            admin.post("/api/vault/reindex")
+            check("pmem: reindex is per-player + non-empty", av.get("ok") and av.get("indexed", 0) >= 1, str(av))
+            check("pmem: vault status flags per_player", alice.get("/api/vault").json().get("per_player") is True)
+            with storage.using_scope(aliceid):
+                achunks = " ".join(c["text"] for c in (storage.get_vec("_vault") or {}).get("chunks", []))
+            with storage.using_scope(bossid):
+                bchunks = " ".join(c["text"] for c in (storage.get_vec("_vault") or {}).get("chunks", []))
+            check("pmem: alice's memory has her world, not the admin's",
+                  "DragonKeeper" in achunks and "MarketWarden" not in achunks, achunks[:160])
+            check("pmem: admin's memory has his world, not alice's",
+                  "MarketWarden" in bchunks and "DragonKeeper" not in bchunks, bchunks[:160])
+        finally:
+            os.environ.pop("RP_VAULT_DIR", None)
+
         # login flow: wrong then right password, then logout drops access
         sess = TestClient(main.app)
         check("accounts: wrong password 401",

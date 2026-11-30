@@ -302,6 +302,11 @@ The vault indexes once at startup; press **Re-index** under **Settings → World
 after you edit notes, and toggle **Use world memory** per story. Reading is read-only —
 LANTERN never changes notes it didn't create.
 
+**Multi-tenant (accounts mode):** world memory is **per player** — each person's story
+only draws from *their own* worlds (`Worlds/<username> - …/`), never another tester's.
+A player's memory rebuilds automatically when they export a world (or hit Re-index), and
+as admin you can seed a player's knowledge just by editing notes in their world folder.
+
 ### Export a world → your vault (Galaxy layout)
 **Settings → World memory → 🌌 Export world** (or `POST /api/vault/export-world`)
 writes your characters, lore and chapters into the vault as a self-contained

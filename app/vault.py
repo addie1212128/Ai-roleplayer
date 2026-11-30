@@ -25,6 +25,7 @@ MAX_FILE_BYTES = 400_000
 MAX_CHUNKS = 4000
 CHUNK_WORDS = 350
 VAULT_KEY = "_vault"        # vector sidecar id (safe charset; never a story id)
+WORLDS_SUBDIR = "Worlds"    # export layout: Worlds/<world>/… (worldvault.WORLDS_DIR)
 _FRONTMATTER = re.compile(r"^﻿?---\n.*?\n---\n", re.DOTALL)
 
 
@@ -34,13 +35,25 @@ def _clean(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
-def scan(vault_dir) -> list[tuple[str, str]]:
-    """Return (note-name, text) for every readable .md file under the vault."""
+def scan(vault_dir, world_prefix: Optional[str] = None) -> list[tuple[str, str]]:
+    """Return (note-name, text) for readable .md files under the vault.
+
+    With world_prefix set (multi-tenant: a player's "username - " prefix), only
+    notes inside Worlds/<prefix>…/ are read — so each player's world memory is
+    built from their own worlds and never another tester's.
+    """
     d = Path(vault_dir) if vault_dir else None
     if not d or not d.exists():
         return []
     out: list[tuple[str, str]] = []
-    for p in sorted(d.rglob("*.md"))[:MAX_FILES]:
+    for p in sorted(d.rglob("*.md")):
+        if world_prefix is not None:
+            try:
+                parts = p.relative_to(d).parts
+            except ValueError:
+                continue
+            if not (len(parts) >= 2 and parts[0] == WORLDS_SUBDIR and parts[1].startswith(world_prefix)):
+                continue
         try:
             if p.stat().st_size > MAX_FILE_BYTES:
                 continue
@@ -49,6 +62,8 @@ def scan(vault_dir) -> list[tuple[str, str]]:
             continue
         if body:
             out.append((p.stem, body))
+        if len(out) >= MAX_FILES:
+            break
     return out
 
 
@@ -64,10 +79,11 @@ def chunk_note(name: str, text: str) -> list[str]:
     return chunks
 
 
-async def reindex(vault_dir, model: str, ollama_url: str) -> int:
-    """Embed every vault note into the shared store. Returns chunks indexed."""
+async def reindex(vault_dir, model: str, ollama_url: str, world_prefix: Optional[str] = None) -> int:
+    """Embed the vault notes into the (scope-aware) store. Returns chunks indexed.
+    world_prefix limits the index to one player's worlds (multi-tenant)."""
     texts: list[str] = []
-    for name, body in scan(vault_dir):
+    for name, body in scan(vault_dir, world_prefix):
         texts.extend(chunk_note(name, body))
         if len(texts) >= MAX_CHUNKS:
             break
