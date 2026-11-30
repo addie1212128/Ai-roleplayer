@@ -11,6 +11,7 @@ const state = {
   streaming: false, abort: null,
   editingCharId: null, editingPersonaId: null, editingLoreId: null,
   editingCharImage: null, loreDraft: null, tts: false,
+  storyQuery: "", storyTag: "",
 };
 
 const prefs = {
@@ -40,6 +41,17 @@ async function jsend(u, method, body) {
 const api = {
   models: () => jget("/api/models"),
   presets: (m) => jget("/api/presets?model=" + encodeURIComponent(m || "")),
+  me: () => jget("/api/me"),
+  signup: (b) => jsend("/api/signup", "POST", b),
+  login: (b) => jsend("/api/login", "POST", b),
+  logout: () => jsend("/api/logout", "POST"),
+  createInvite: () => jsend("/api/invites", "POST"),
+  listInvites: () => jget("/api/invites"),
+  revokeInvite: (code) => jsend(`/api/invites/${encodeURIComponent(code)}/revoke`, "POST"),
+  adminUsers: () => jget("/api/admin/users"),
+  suspendUser: (id, suspended) => jsend(`/api/admin/users/${id}/suspend`, "POST", { suspended }),
+  setContent: (id, allowed) => jsend(`/api/admin/users/${id}/content`, "POST", { allowed }),
+  peekWorld: (id) => jget(`/api/admin/users/${id}/world`),
   characters: () => jget("/api/characters"),
   saveCharacter: (c) => jsend(c.id ? `/api/characters/${c.id}` : "/api/characters", c.id ? "PUT" : "POST", c),
   deleteCharacter: (id) => fetch(`/api/characters/${id}`, { method: "DELETE", headers: authH() }),
@@ -52,6 +64,28 @@ const api = {
   importStory: (filename, data_b64) => jsend("/api/stories/import", "POST", { filename, data_b64 }),
   deleteStory: (id) => fetch(`/api/stories/${id}`, { method: "DELETE", headers: authH() }),
   storyMeta: (id, patch) => jsend(`/api/stories/${id}/meta`, "PUT", patch),
+  setBackground: (id, data_b64, ext) => jsend(`/api/stories/${id}/background`, "POST", { data_b64, ext }),
+  clearBackground: (id) => fetch(`/api/stories/${id}/background`, { method: "DELETE", headers: authH() }),
+  memories: (id) => jget(`/api/stories/${id}/memories`),
+  addStoryMemory: (id, text) => jsend(`/api/stories/${id}/memories`, "POST", { text }),
+  updateStoryMemory: (id, mid, patch) => jsend(`/api/stories/${id}/memories/${mid}`, "PUT", patch),
+  deleteStoryMemory: (id, mid) => fetch(`/api/stories/${id}/memories/${mid}`, { method: "DELETE", headers: authH() }),
+  addCharMemory: (cid, text) => jsend(`/api/characters/${cid}/memories`, "POST", { text }),
+  updateCharMemory: (cid, mid, patch) => jsend(`/api/characters/${cid}/memories/${mid}`, "PUT", patch),
+  deleteCharMemory: (cid, mid) => fetch(`/api/characters/${cid}/memories/${mid}`, { method: "DELETE", headers: authH() }),
+  relationship: (id) => jget(`/api/stories/${id}/relationship`),
+  setRelationship: (id, patch) => jsend(`/api/stories/${id}/relationship`, "PUT", patch),
+  saveChapter: (id, label) => jsend(`/api/stories/${id}/chapter`, "POST", { label: label || "" }),
+  hero: () => jget("/api/hero"),
+  setHero: (data_b64, ext) => jsend("/api/hero", "POST", { data_b64, ext }),
+  clearHero: () => fetch("/api/hero", { method: "DELETE", headers: authH() }),
+  vault: () => jget("/api/vault"),
+  reindexVault: () => jsend("/api/vault/reindex", "POST"),
+  exportWorld: (body) => jsend("/api/vault/export-world", "POST", body || {}),
+  objectives: (id) => jget(`/api/stories/${id}/objectives`),
+  addObjective: (id, text) => jsend(`/api/stories/${id}/objectives`, "POST", { text }),
+  updateObjective: (id, oid, patch) => jsend(`/api/stories/${id}/objectives/${oid}`, "PUT", patch),
+  deleteObjective: (id, oid) => fetch(`/api/stories/${id}/objectives/${oid}`, { method: "DELETE", headers: authH() }),
   listBranches: (id) => jget(`/api/stories/${id}/branches`),
   saveBranch: (id, name) => jsend(`/api/stories/${id}/branches`, "POST", { name }),
   restoreBranch: (id, bid) => jsend(`/api/stories/${id}/branches/${bid}/restore`, "POST"),
@@ -218,14 +252,57 @@ function startGuide(i, bubble) {
 
 function scrollToBottom() { const m = $("#messages"); m.scrollTop = m.scrollHeight; }
 
+// A versioned image URL (?v=updated) so a re-upload to the same story id busts
+// the browser cache instead of showing the stale picture.
+function bgUrl(story) {
+  const url = story && story.background_image;
+  if (!url) return "";
+  const bust = story.updated ? ("?v=" + Math.floor(story.updated * 1000)) : "";
+  return encodeURI(url) + bust;
+}
+
+// Paint the current story's scene background behind the chat, with a themed
+// scrim layered on top so message text stays readable. Cleared when there's
+// no image (or no open story).
+function applyBackground() {
+  const box = $("#messages");
+  if (!box) return;
+  const url = bgUrl(state.story);
+  if (url) {
+    box.style.backgroundImage = `linear-gradient(var(--bg-scrim), var(--bg-scrim)), url("${url}")`;
+    box.classList.add("has-bg");
+  } else {
+    box.style.backgroundImage = "";
+    box.classList.remove("has-bg");
+  }
+}
+
+// Thumbnail of the current background in the settings drawer.
+function renderBgPreview() {
+  const p = $("#s-bg-preview");
+  if (!p) return;
+  const url = bgUrl(state.story);
+  if (url) { p.innerHTML = `<img src="${escapeHtml(url)}" alt="" />`; p.classList.add("has-img"); }
+  else { p.textContent = "No image"; p.classList.remove("has-img"); }
+}
+
 function updateHeader() {
   const char = currentCharacter();
   const group = isGroupStory();
   $("#active-avatar").innerHTML = group ? "👥" : (char ? avatarHtml(char) : "🎭");
   $("#active-name").textContent = group ? (state.story.title || "Group scene")
     : (char ? char.name : (state.story ? state.story.title : "Pick a character to begin"));
+  const sub = $("#active-sub");
+  if (sub) sub.textContent = group ? "Group scene"
+    : (char ? String(char.traits || char.personality || char.description || "").replace(/\s+/g, " ").trim().slice(0, 90) : "");
   const open = !!state.story;
+  $("#home-btn").classList.toggle("hidden", !open);
+  $("#hub").classList.toggle("hidden", open);
+  $("#messages").classList.toggle("hidden", !open);
   $("#edit-active-char").classList.toggle("hidden", !char);
+  $("#memory-btn").classList.toggle("hidden", !open);
+  $("#objectives-btn").classList.toggle("hidden", !open);
+  $("#chapter-btn").classList.toggle("hidden", !open);
   $("#branch-btn").classList.toggle("hidden", !open);
   $("#settings-btn").classList.toggle("hidden", !open);
   $("#composer").classList.toggle("hidden", !open);
@@ -234,6 +311,8 @@ function updateHeader() {
     $("#an-input").value = (state.story.authors_note || {}).text || "";
     $("#mood-select").value = state.story.mood || "";
   }
+  applyBackground();
+  renderRelBadge();
   renderGroupBar();
 }
 
@@ -317,6 +396,13 @@ async function chatAction(action, userText, charId, note) {
       body: JSON.stringify({ story_id: state.story.id, action, user_message: userText || null, char_id: charId || null, note: note || null, settings: {} }),
       signal: state.abort.signal,
     });
+    if (!resp.ok) {
+      // Non-SSE error (e.g. 429 rate-limited, 404): read the JSON detail and
+      // surface it — the finally block re-syncs and restores the typed draft.
+      let detail = "";
+      try { detail = (await resp.json()).detail || ""; } catch {}
+      throw new Error(detail || `Request failed (${resp.status})`);
+    }
     const reader = resp.body.getReader();
     const dec = new TextDecoder();
     let buf = "";
@@ -331,7 +417,20 @@ async function chatAction(action, userText, charId, note) {
         let obj; try { obj = JSON.parse(line); } catch { continue; }
         if (obj.token) { full += obj.token; tmpBubble.innerHTML = formatContent(stripThink(full)); scrollToBottom(); }
         else if (obj.error) { errorMsg = obj.error; tmpBubble.classList.remove("cursor"); tmpBubble.innerHTML = formatContent("⚠️ " + obj.error); }
-        else if (obj.done) { updateCtxMeter(obj.prompt_tokens, obj.num_ctx); }
+        else if (obj.done) {
+          updateCtxMeter(obj.prompt_tokens, obj.num_ctx);
+          if (obj.memorized) showToast("🧠 Remembered something new");
+          if (obj.relationship) {
+            state.story.relationship = obj.relationship;
+            const d = obj.relationship.last_delta || 0;
+            if (d) showToast((d > 0 ? "💗 " : "💔 ") + ((currentCharacter() || {}).name || "They") +
+                             (d > 0 ? " warmed toward you" : " cooled toward you"));
+          }
+          if (obj.objective_updates && obj.objective_updates.length) {
+            const u = obj.objective_updates[0];
+            showToast((u.status === "done" ? "🎯 Objective complete: " : "🎯 Objective failed: ") + u.text);
+          }
+        }
       }
     }
   } catch (e) {
@@ -463,6 +562,10 @@ const SHORTCUTS = [
   ["R", "Regenerate last reply"],
   ["G", "Guided regenerate (give a note)"],
   ["C", "Focus the composer"],
+  ["M", "Memories"],
+  ["O", "Objectives"],
+  ["B", "Branches"],
+  [",", "Story settings"],
   ["Esc", "Close dialog / cancel"],
   ["?", "Show this list"],
 ];
@@ -485,6 +588,10 @@ function bindShortcuts() {
     if (!state.story || state.streaming) return;
     const i = _lastIdx();
     if (e.key === "c") { e.preventDefault(); const inp = $("#input"); if (inp) inp.focus(); return; }
+    if (e.key === "m") { e.preventDefault(); openMemoryModal(); return; }
+    if (e.key === "o") { e.preventDefault(); openObjectivesModal(); return; }
+    if (e.key === "b") { e.preventDefault(); openBranchModal(); return; }
+    if (e.key === ",") { e.preventDefault(); openSettings(); return; }
     if (e.key === "r") { if (_lastIsAssistant()) { e.preventDefault(); chatAction("regenerate"); } return; }
     if (e.key === "g") { if (_lastIsAssistant()) { e.preventDefault(); const b = $("#messages .msg.ai:last-child .bubble"); if (b) startGuide(i, b); } return; }
     if (e.key === "ArrowLeft") { if (_lastIsAssistant()) { e.preventDefault(); swipe(i, -1); } return; }
@@ -622,6 +729,112 @@ async function openStory(id) {
   $("#ctx-meter").classList.add("hidden");
 }
 
+// ---------- home hub (dashboard landing) ----------
+function goHome() {
+  state.story = null;
+  $("#ctx-meter").classList.add("hidden");
+  renderStories();
+  renderHub();
+  updateHeader();
+}
+
+function hubSection(title, gridEl, actionEl) {
+  const sec = document.createElement("div");
+  sec.className = "hub-section";
+  const head = document.createElement("div");
+  head.className = "hub-h";
+  head.textContent = title;
+  if (actionEl) head.appendChild(actionEl);
+  sec.append(head, gridEl);
+  return sec;
+}
+
+function hubStoryGrid(list) {
+  const grid = document.createElement("div");
+  grid.className = "hub-grid";
+  for (const s of list) {
+    const c = document.createElement("div");
+    c.className = "hub-card story-card" + (s.pinned ? " pinned" : "");
+    const art = document.createElement("div");
+    art.className = "sc-art";
+    if (s.background_image) art.style.backgroundImage = `url("${encodeURI(s.background_image)}")`;
+    else art.style.background = "linear-gradient(150deg, var(--accent), var(--ai))";
+    const body = document.createElement("div");
+    body.className = "sc-body";
+    body.innerHTML =
+      `<div class="hc-title">${s.pinned ? "📌 " : ""}${escapeHtml(s.title || "Untitled")}</div>` +
+      `<div class="sc-meta"><span>👤 ${escapeHtml(s.character_name || "—")}</span>` +
+      `<span>💬 ${(s.turns || 0).toLocaleString()}</span></div>`;
+    const cont = document.createElement("button");
+    cont.className = "primary sc-continue"; cont.textContent = "▶ Continue";
+    cont.onclick = (e) => { e.stopPropagation(); openStory(s.id); };
+    body.appendChild(cont);
+    c.append(art, body);
+    c.onclick = () => openStory(s.id);
+    grid.appendChild(c);
+  }
+  return grid;
+}
+
+function hubCharGrid(list) {
+  const grid = document.createElement("div");
+  grid.className = "hub-grid";
+  const add = document.createElement("div");
+  add.className = "hub-card add-card";
+  add.innerHTML = `<div class="hc-add">＋</div><div class="hc-title">Add New Character</div>` +
+    `<div class="hc-sub">Create a new companion for your stories.</div>`;
+  add.onclick = () => openCharModal(null);
+  grid.appendChild(add);
+  for (const ch of list) {
+    const c = document.createElement("div");
+    c.className = "hub-card char-card";
+    c.innerHTML =
+      `<div class="hc-av">${avatarHtml(ch)}</div>` +
+      `<div class="hc-title">${escapeHtml(ch.name)}</div>` +
+      `<div class="hc-sub">${escapeHtml(ch.description || "")}</div>`;
+    c.onclick = () => startStoryWith(ch);
+    grid.appendChild(c);
+  }
+  return grid;
+}
+
+function renderHub() {
+  const hub = $("#hub");
+  if (!hub) return;
+  hub.innerHTML = "";
+  const stories = state.stories || [];
+  const chars = state.characters || [];
+  const totalTurns = stories.reduce((a, s) => a + (s.turns || 0), 0);
+
+  const fmt = (n) => (n || 0).toLocaleString();
+  const hero = document.createElement("div");
+  hero.className = "hub-hero" + (state.hero ? " has-img" : "");
+  if (state.hero) hero.style.backgroundImage =
+    `linear-gradient(rgba(14,10,23,.5), rgba(14,10,23,.86)), url("${encodeURI(state.hero)}")`;
+  hero.innerHTML =
+    `<div class="hub-title">LANTERN</div>` +
+    `<div class="hub-sub">Stories that remember you</div>` +
+    `<div class="hub-stats">` +
+      `<div class="stat"><span class="si">📖</span><b>${fmt(stories.length)}</b><span>Stories</span></div>` +
+      `<div class="stat"><span class="si">👥</span><b>${fmt(chars.length)}</b><span>Characters</span></div>` +
+      `<div class="stat"><span class="si">🏰</span><b>${fmt((state.lorebooks || []).length)}</b><span>Worlds</span></div>` +
+      `<div class="stat"><span class="si">💬</span><b>${fmt(totalTurns)}</b><span>Messages</span></div>` +
+    `</div>`;
+  const edit = document.createElement("button");
+  edit.className = "hero-edit"; edit.title = "Set a banner image"; edit.textContent = "🖼";
+  edit.onclick = (e) => { e.stopPropagation(); $("#hero-file").click(); };
+  hero.appendChild(edit);
+  hub.appendChild(hero);
+
+  if (stories.length) {
+    hub.appendChild(hubSection("Continue your story", hubStoryGrid(stories.slice(0, 8))));
+  }
+  const manage = document.createElement("button");
+  manage.className = "hub-link"; manage.textContent = "Manage characters →";
+  manage.onclick = () => openCharModal(null);
+  hub.appendChild(hubSection("Your characters", hubCharGrid(chars), manage));
+}
+
 // ---------- sidebar lists ----------
 function listItem({ emoji, emojiHtml, title, sub, onClick, actions }) {
   const el = document.createElement("div");
@@ -638,18 +851,49 @@ function listItem({ emoji, emojiHtml, title, sub, onClick, actions }) {
   return el;
 }
 
+// A filter bar of every tag in use across saved stories; click one to narrow
+// the list, click it (or "All") again to clear. Hidden when nothing is tagged.
+function renderTagBar() {
+  const bar = $("#story-tags");
+  if (!bar) return;
+  const tags = [...new Set(state.stories.flatMap((s) => s.tags || []))].sort((a, b) => a.localeCompare(b));
+  bar.innerHTML = "";
+  if (!tags.length) { bar.classList.add("hidden"); state.storyTag = ""; return; }
+  bar.classList.remove("hidden");
+  const mk = (label, value, active) => {
+    const chip = document.createElement("button");
+    chip.className = "tag-chip" + (active ? " active" : "");
+    chip.textContent = label;
+    chip.onclick = () => { state.storyTag = active ? "" : value; renderStories(); };
+    return chip;
+  };
+  bar.appendChild(mk("All", "", !state.storyTag));
+  for (const t of tags) bar.appendChild(mk(t, t, state.storyTag === t));
+}
+
 function renderStories() {
+  renderTagBar();
   const box = $("#story-list"); box.innerHTML = "";
   if (!state.stories.length) { box.innerHTML = `<div class="hint">No saved stories yet.</div>`; return; }
   const q = (state.storyQuery || "").trim().toLowerCase();
-  const list = q ? state.stories.filter((s) =>
-    (s.title || "").toLowerCase().includes(q) || (s.character_name || "").toLowerCase().includes(q)) : state.stories;
-  if (!list.length) { box.innerHTML = `<div class="hint">No stories match “${escapeHtml(q)}”.</div>`; return; }
+  const tag = state.storyTag || "";
+  let list = state.stories;
+  if (q) list = list.filter((s) =>
+    (s.title || "").toLowerCase().includes(q) || (s.character_name || "").toLowerCase().includes(q));
+  if (tag) list = list.filter((s) => (s.tags || []).includes(tag));
+  if (!list.length) {
+    const why = tag ? `tagged “${escapeHtml(tag)}”` : `match “${escapeHtml(q)}”`;
+    box.innerHTML = `<div class="hint">No stories ${why}.</div>`; return;
+  }
   for (const s of list) {
+    const tagsSub = (s.tags && s.tags.length) ? " · " + s.tags.map((t) => "#" + t).join(" ") : "";
     box.appendChild(listItem({
-      emoji: "📖", title: s.title, sub: `${s.character_name || ""} · ${s.turns} msgs`,
+      emoji: s.pinned ? "📌" : "📖", title: s.title,
+      sub: `${s.character_name || ""} · ${s.turns} msgs${tagsSub}`,
       onClick: () => openStory(s.id),
       actions: [
+        { label: s.pinned ? "★" : "☆", title: s.pinned ? "Unpin" : "Pin to top", cls: s.pinned ? "pin on" : "pin",
+          fn: async () => { await api.storyMeta(s.id, { pinned: !s.pinned }); await refreshStories(); } },
         { label: "⤓", title: "Export JSON", fn: () => window.open(`/api/stories/${s.id}/export${tokenQ()}`, "_blank") },
         { label: "📝", title: "Export transcript (.md)", fn: () => window.open(`/api/stories/${s.id}/transcript${tokenQ()}`, "_blank") },
         { label: "🗑", title: "Delete", cls: "del", fn: async () => {
@@ -671,7 +915,11 @@ function renderCharacters() {
     box.appendChild(listItem({
       emojiHtml: avatarHtml(c), title: c.name, sub: c.description || "",
       onClick: () => startStoryWith(c),
-      actions: [{ label: "✎", title: "Edit", fn: () => openCharModal(c) }],
+      actions: [
+        { label: c.pinned ? "★" : "☆", title: c.pinned ? "Unpin" : "Pin to top", cls: c.pinned ? "pin on" : "pin",
+          fn: async () => { await api.saveCharacter({ ...c, pinned: !c.pinned }); await refreshCharacters(); } },
+        { label: "✎", title: "Edit", fn: () => openCharModal(c) },
+      ],
     }));
   }
 }
@@ -713,7 +961,8 @@ function openCharModal(char) {
   const lbSel = $("#c-lorebook");
   lbSel.innerHTML = `<option value="">None</option>` + state.lorebooks.map((b) => `<option value="${b.id}">${escapeHtml(b.name)}</option>`).join("");
   lbSel.value = g("lorebook_id");
-  const pf = { "c-age": "age", "c-gender": "gender", "c-career": "career", "c-aspiration": "aspiration", "c-traits": "traits", "c-skills": "skills", "c-speech": "speech_style", "c-relationships": "relationships", "c-living": "living" };
+  const pf = { "c-age": "age", "c-gender": "gender", "c-career": "career", "c-aspiration": "aspiration", "c-traits": "traits", "c-skills": "skills", "c-speech": "speech_style", "c-relationships": "relationships", "c-living": "living",
+    "c-setting": "setting", "c-about-user": "about_user", "c-rules": "rules", "c-intimate": "intimate", "c-npcs": "npcs", "c-extra-notes": "extra_notes" };
   for (const [id, key] of Object.entries(pf)) $("#" + id).value = g(key);
   const ds = (char && char.default_settings) || {};
   $("#c-def-temp").value = ds.temperature != null ? ds.temperature : "";
@@ -762,6 +1011,9 @@ async function saveCharFromModal() {
     traits: $("#c-traits").value.trim(), skills: $("#c-skills").value.trim(),
     speech_style: $("#c-speech").value.trim(), relationships: $("#c-relationships").value.trim(),
     living: $("#c-living").value.trim(),
+    setting: $("#c-setting").value.trim(), about_user: $("#c-about-user").value.trim(),
+    rules: $("#c-rules").value.trim(), intimate: $("#c-intimate").value.trim(),
+    npcs: $("#c-npcs").value.trim(), extra_notes: $("#c-extra-notes").value.trim(),
     default_settings: Object.keys(ds).length ? ds : null,
   };
   await api.saveCharacter(char);
@@ -891,15 +1143,271 @@ async function restoreBranch(b) {
   } catch (e) { showToast("⚠️ " + e.message); }
 }
 
+// ---------- memories (per-story + per-character) ----------
+async function openMemoryModal() {
+  if (!state.story) return;
+  await renderMemories();
+  $("#memory-modal").classList.remove("hidden");
+  $("#mem-add-input").focus();
+}
+
+async function renderMemories() {
+  let data;
+  try { data = await api.memories(state.story.id); }
+  catch (e) { showToast("⚠️ " + e.message); return; }
+  state.memCharId = data.character_id || null;
+  $("#mem-char-name").textContent = data.character_name || "This character";
+  $("#mem-char-section").classList.toggle("hidden", !data.character_id);
+  renderMemList($("#mem-story-list"), data.story || [], "story");
+  renderMemList($("#mem-char-list"), data.character || [], "char");
+}
+
+function renderMemList(box, mems, scope) {
+  box.innerHTML = "";
+  if (!mems.length) { box.innerHTML = `<div class="hint">None yet.</div>`; return; }
+  const ordered = mems.slice().sort((a, b) =>
+    (Number(!!b.pinned) - Number(!!a.pinned)) || ((b.created || 0) - (a.created || 0)));
+  for (const m of ordered) {
+    const row = document.createElement("div");
+    row.className = "mem-row" + (m.pinned ? " pinned" : "");
+    const text = document.createElement("div");
+    text.className = "mem-text"; text.textContent = m.text;
+    row.appendChild(text);
+    if (m.source === "auto") {
+      const tag = document.createElement("span");
+      tag.className = "mem-auto"; tag.textContent = "auto"; tag.title = "Captured automatically";
+      row.appendChild(tag);
+    }
+    const acts = document.createElement("div"); acts.className = "mem-acts";
+    const mk = (label, title, fn, cls) => {
+      const b = document.createElement("button");
+      b.className = "act " + (cls || ""); b.textContent = label; b.title = title; b.onclick = fn; return b;
+    };
+    acts.appendChild(mk(m.pinned ? "📌" : "📍", m.pinned ? "Unpin" : "Pin (always remember)",
+      () => toggleMemPin(scope, m), m.pinned ? "pin on" : "pin"));
+    if (scope === "story" && state.memCharId)
+      acts.appendChild(mk("⭐", "Make this character always remember it", () => promoteMem(m)));
+    acts.appendChild(mk("✎", "Edit", () => editMem(scope, m, row)));
+    acts.appendChild(mk("🗑", "Delete", () => deleteMem(scope, m), "del"));
+    row.appendChild(acts);
+    box.appendChild(row);
+  }
+}
+
+async function toggleMemPin(scope, m) {
+  try {
+    if (scope === "story") await api.updateStoryMemory(state.story.id, m.id, { pinned: !m.pinned });
+    else await api.updateCharMemory(state.memCharId, m.id, { pinned: !m.pinned });
+    await renderMemories();
+  } catch (e) { showToast("⚠️ " + e.message); }
+}
+
+async function promoteMem(m) {
+  if (!state.memCharId) return;
+  try {
+    await api.addCharMemory(state.memCharId, m.text);
+    const r = await api.deleteStoryMemory(state.story.id, m.id);
+    if (!r.ok) throw new Error("server " + r.status);
+    await renderMemories();
+    showToast("⭐ Now permanent for this character");
+  } catch (e) { showToast("⚠️ " + e.message); }
+}
+
+function editMem(scope, m, row) {
+  if (row.querySelector(".mem-edit")) return;
+  const textEl = row.querySelector(".mem-text");
+  const acts = row.querySelector(".mem-acts");
+  const input = document.createElement("input");
+  input.className = "mem-edit"; input.type = "text"; input.value = m.text;
+  textEl.replaceWith(input);
+  if (acts) acts.classList.add("hidden");
+  input.focus();
+  const commit = async () => {
+    const t = input.value.trim();
+    if (!t) { renderMemories(); return; }
+    try {
+      if (scope === "story") await api.updateStoryMemory(state.story.id, m.id, { text: t });
+      else await api.updateCharMemory(state.memCharId, m.id, { text: t });
+    } catch (e) { showToast("⚠️ " + e.message); }
+    renderMemories();
+  };
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); commit(); }
+    else if (e.key === "Escape") { e.preventDefault(); renderMemories(); }
+  });
+}
+
+async function deleteMem(scope, m) {
+  if (!confirm("Delete this memory?")) return;
+  try {
+    const r = scope === "story"
+      ? await api.deleteStoryMemory(state.story.id, m.id)
+      : await api.deleteCharMemory(state.memCharId, m.id);
+    if (!r.ok) throw new Error("server " + r.status);
+    await renderMemories();
+  } catch (e) { showToast("⚠️ " + e.message); }
+}
+
+// ---------- relationship (character ↔ you) ----------
+function affinityBand(a) {
+  a = +a || 0;
+  if (a <= -60) return "hostile and distrustful";
+  if (a <= -20) return "wary and guarded";
+  if (a < 20) return "neutral — still getting acquainted";
+  if (a < 60) return "warm and friendly";
+  return "deeply attached and trusting";
+}
+
+function renderRelBadge() {
+  const badge = $("#rel-badge");
+  if (!badge) return;
+  const show = !!state.story && !isGroupStory() && !!currentCharacter();
+  badge.classList.toggle("hidden", !show);
+  if (!show) return;
+  const rel = state.story.relationship || { affinity: 0, status: "" };
+  const aff = +rel.affinity || 0;
+  const label = (rel.status && rel.status.trim()) || affinityBand(aff);
+  const pct = Math.round((aff + 100) / 2);                    // -100..100 -> 0..100
+  const tone = aff <= -20 ? "cold" : (aff >= 20 ? "warm" : "neutral");
+  badge.innerHTML = `<span class="rel-emoji">💗</span><span class="rel-label">${escapeHtml(label)}</span>` +
+    `<span class="rel-bar ${tone}"><span class="rel-fill" style="width:${pct}%"></span></span>`;
+  badge.title = `${(currentCharacter() || {}).name || "They"}: ${affinityBand(aff)} (affinity ${aff}). Click to adjust.`;
+}
+
+async function openRelModal() {
+  if (!state.story) return;
+  let rel;
+  try { rel = await api.relationship(state.story.id); }
+  catch (e) { showToast("⚠️ " + e.message); return; }
+  state.story.relationship = { affinity: rel.affinity, status: rel.status, updated: rel.updated,
+                               history: rel.history, last_delta: rel.last_delta };
+  $("#rel-char-name").textContent = (currentCharacter() || {}).name || state.story.character_name || "the character";
+  $("#rel-aff").value = rel.affinity || 0;
+  $("#rel-aff-val").textContent = rel.affinity || 0;
+  $("#rel-band").textContent = rel.band || affinityBand(rel.affinity);
+  $("#rel-status").value = rel.status || "";
+  const last = (rel.history || [])[(rel.history || []).length - 1];
+  $("#rel-reason").textContent = (last && last.reason) ? `Last shift: ${last.reason}` : "";
+  $("#rel-modal").classList.remove("hidden");
+}
+
+async function saveRelFromModal() {
+  if (!state.story) return;
+  const affinity = parseInt($("#rel-aff").value, 10);
+  const status = $("#rel-status").value.trim();
+  try {
+    const rel = await api.setRelationship(state.story.id, { affinity, status });
+    state.story.relationship = { affinity: rel.affinity, status: rel.status,
+                                 updated: rel.updated, history: rel.history };
+    $("#rel-modal").classList.add("hidden");
+    renderRelBadge();
+    showToast("💗 Relationship updated");
+  } catch (e) { showToast("⚠️ " + e.message); }
+}
+
+// ---------- objectives (story goals / quests) ----------
+const OBJ_ICON = { active: "⬜", done: "✅", failed: "❌" };
+const OBJ_NEXT = { active: "done", done: "failed", failed: "active" };
+
+async function openObjectivesModal() {
+  if (!state.story) return;
+  await renderObjectives();
+  $("#objectives-modal").classList.remove("hidden");
+  $("#obj-add-input").focus();
+}
+
+async function renderObjectives() {
+  let data;
+  try { data = await api.objectives(state.story.id); }
+  catch (e) { showToast("⚠️ " + e.message); return; }
+  state.story.objectives = data.objectives || [];
+  const box = $("#obj-list"); box.innerHTML = "";
+  if (!state.story.objectives.length) {
+    box.innerHTML = `<div class="hint">No goals yet. Add one above to give the story direction.</div>`;
+    return;
+  }
+  const rank = { active: 0, done: 1, failed: 2 };
+  const ordered = state.story.objectives.slice().sort((a, b) =>
+    ((rank[a.status] || 0) - (rank[b.status] || 0)) || ((a.created || 0) - (b.created || 0)));
+  for (const o of ordered) {
+    const row = document.createElement("div");
+    row.className = "mem-row obj-" + (o.status || "active");
+    const toggle = document.createElement("button");
+    toggle.className = "obj-status"; toggle.textContent = OBJ_ICON[o.status] || "⬜";
+    toggle.title = `Status: ${o.status || "active"} — click to cycle`;
+    toggle.onclick = () => cycleObjective(o);
+    row.appendChild(toggle);
+    const text = document.createElement("div");
+    text.className = "mem-text obj-text"; text.textContent = o.text;
+    row.appendChild(text);
+    const acts = document.createElement("div"); acts.className = "mem-acts";
+    const mk = (label, title, fn, cls) => {
+      const b = document.createElement("button");
+      b.className = "act " + (cls || ""); b.textContent = label; b.title = title; b.onclick = fn; return b;
+    };
+    acts.appendChild(mk("✎", "Edit", () => editObjective(o, row)));
+    acts.appendChild(mk("🗑", "Delete", () => deleteObjectiveItem(o), "del"));
+    row.appendChild(acts);
+    box.appendChild(row);
+  }
+}
+
+async function cycleObjective(o) {
+  const next = OBJ_NEXT[o.status || "active"] || "active";
+  try { await api.updateObjective(state.story.id, o.id, { status: next }); await renderObjectives(); }
+  catch (e) { showToast("⚠️ " + e.message); }
+}
+
+function editObjective(o, row) {
+  if (row.querySelector(".mem-edit")) return;
+  const textEl = row.querySelector(".obj-text");
+  const acts = row.querySelector(".mem-acts");
+  const input = document.createElement("input");
+  input.className = "mem-edit"; input.type = "text"; input.value = o.text;
+  textEl.replaceWith(input);
+  if (acts) acts.classList.add("hidden");
+  input.focus();
+  const commit = async () => {
+    const t = input.value.trim();
+    if (!t) { renderObjectives(); return; }
+    try { await api.updateObjective(state.story.id, o.id, { text: t }); } catch (e) { showToast("⚠️ " + e.message); }
+    renderObjectives();
+  };
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); commit(); }
+    else if (e.key === "Escape") { e.preventDefault(); renderObjectives(); }
+  });
+}
+
+async function deleteObjectiveItem(o) {
+  if (!confirm("Delete this objective?")) return;
+  try {
+    const r = await api.deleteObjective(state.story.id, o.id);
+    if (!r.ok) throw new Error("server " + r.status);
+    await renderObjectives();
+  } catch (e) { showToast("⚠️ " + e.message); }
+}
+
+async function refreshVaultStatus() {
+  const el = $("#s-vault-status"); if (!el) return;
+  try {
+    const v = await api.vault();
+    el.textContent = v.enabled
+      ? `Vault: ${v.dir} · ${v.indexed} passage(s) indexed (embed: ${v.embed_model}).`
+      : "No vault configured — set RP_VAULT_DIR to your Obsidian vault and restart the app.";
+  } catch { /* leave the default hint */ }
+}
+
 // ---------- settings drawer ----------
 async function openSettings() {
   if (!state.story) return;
-  const model = state.story.model || state.model || "";
+  const model = state.modelLocked ? state.model : (state.story.model || state.model || "");
   const preset = (await api.presets(model)).settings;
   const s = { ...preset, ...(state.story.settings || {}) };
   const modelSel = $("#s-model");
   modelSel.innerHTML = $("#model-select").innerHTML;
   modelSel.value = model;
+  modelSel.disabled = !!state.modelLocked;   // pinned by the host — no switching
   const perSel = $("#s-persona");
   perSel.innerHTML = `<option value="">None</option>` + state.personas.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join("");
   perSel.value = state.story.persona_id || "";
@@ -909,10 +1417,20 @@ async function openSettings() {
   set("#s-pred", s.num_predict); $("#s-pred-val").textContent = s.num_predict;
   set("#s-minp", s.min_p); set("#s-topp", s.top_p); set("#s-topk", s.top_k);
   set("#s-reppen", s.repeat_penalty); set("#s-repn", s.repeat_last_n);
-  $("#s-rag").checked = !!s.rag_enabled;
+  $("#s-rag").checked = s.rag_enabled !== false;   // automatic — on unless explicitly turned off
   $("#s-embed").value = s.embed_model || "nomic-embed-text";
+  $("#s-worldmem").checked = s.world_memory !== false;   // default on
+  refreshVaultStatus();
   $("#s-inner").checked = !!s.inner_monologue;
+  $("#s-automem").checked = s.auto_memory !== false;   // default on
+  $("#s-autorel").checked = s.auto_relationship !== false;  // default on
+  $("#s-autoobj").checked = s.auto_objectives !== false;    // default on
+  $("#s-style").value = s.style || "";
+  $("#s-length").value = s.length || "";
+  $("#s-varyopenings").checked = s.vary_openings !== false; // default on
   $("#s-scene").value = state.story.scene || "";
+  $("#s-tags").value = (state.story.tags || []).join(", ");
+  renderBgPreview();
   $("#s-ban").value = s.ban_phrases || "";
   $("#s-preset-name").value = "";
   await loadSamplerPresets();
@@ -959,14 +1477,26 @@ async function saveSettings() {
   const settings = {
     ...currentSamplerInputs(),
     rag_enabled: $("#s-rag").checked, embed_model: $("#s-embed").value.trim() || "nomic-embed-text",
+    world_memory: $("#s-worldmem").checked,
+    auto_memory: $("#s-automem").checked, auto_relationship: $("#s-autorel").checked,
+    auto_objectives: $("#s-autoobj").checked,
+    style: $("#s-style").value, length: $("#s-length").value, vary_openings: $("#s-varyopenings").checked,
   };
-  const patch = { model: $("#s-model").value, persona_id: $("#s-persona").value || null, settings, scene: $("#s-scene").value };
+  const tags = [...new Set($("#s-tags").value.split(",").map((t) => t.trim()).filter(Boolean))];
+  const patch = { model: $("#s-model").value, persona_id: $("#s-persona").value || null, settings, scene: $("#s-scene").value, tags };
   state.story = await api.storyMeta(state.story.id, patch);
   $("#settings-modal").classList.add("hidden");
   updateHeader();
+  refreshStories();
 }
 
 // ---------- models ----------
+function setAiStatus(ok, sub) {
+  const el = $("#ai-status");
+  if (el) { el.classList.toggle("online", !!ok); el.classList.toggle("offline", !ok); }
+  const s = $("#ai-status-sub"); if (s) s.textContent = sub;
+}
+
 async function refreshModels() {
   const res = await api.models();
   $("#ollama-banner").classList.toggle("hidden", res.ok);
@@ -976,12 +1506,18 @@ async function refreshModels() {
     sel.innerHTML = `<option value="">— no models —</option>`;
     state.model = null;
     $("#model-hint").textContent = res.ok ? "No models yet. Run: ollama pull mistral-nemo" : "Ollama offline.";
+    setAiStatus(res.ok, res.ok ? "Running — no models" : "Offline");
     return;
   }
   for (const m of res.models) { const o = document.createElement("option"); o.value = m; o.textContent = m; sel.appendChild(o); }
-  const want = prefs.model && res.models.includes(prefs.model) ? prefs.model : res.models[0];
+  state.modelLocked = !!res.locked;
+  const want = res.locked || (prefs.model && res.models.includes(prefs.model) ? prefs.model : res.models[0]);
   sel.value = want; state.model = want;
-  $("#model-hint").textContent = `${res.models.length} model(s) available.`;
+  sel.disabled = !!res.locked;   // pinned by the host — no switching
+  $("#model-hint").textContent = res.locked
+    ? `Locked to ${want} (set by the host).`
+    : `${res.models.length} model(s) available.`;
+  setAiStatus(true, "Running (Ollama)");
 }
 
 // ---------- import ----------
@@ -1000,10 +1536,10 @@ function handleImportFile(file) {
 
 // ---------- refreshers ----------
 async function refreshModelsAll() { await refreshModels(); }
-async function refreshCharacters() { state.characters = await api.characters(); renderCharacters(); updateHeader(); }
-async function refreshStories() { state.stories = await api.stories(); renderStories(); }
+async function refreshCharacters() { state.characters = await api.characters(); renderCharacters(); renderHub(); updateHeader(); }
+async function refreshStories() { state.stories = await api.stories(); renderStories(); renderHub(); }
 async function refreshPersonas() { state.personas = await api.personas(); renderPersonas(); }
-async function refreshLorebooks() { state.lorebooks = await api.lorebooks(); renderLorebooks(); }
+async function refreshLorebooks() { state.lorebooks = await api.lorebooks(); renderLorebooks(); renderHub(); }
 
 // ---------- wiring ----------
 function bindModal(id, closeIds) {
@@ -1014,6 +1550,7 @@ function bindModal(id, closeIds) {
 function init() {
   $("#model-select").addEventListener("change", (e) => { state.model = e.target.value; prefs.model = e.target.value; });
   $("#retry-ollama").addEventListener("click", (e) => { e.preventDefault(); refreshModels(); });
+  $("#home-btn").addEventListener("click", goHome);
 
   // text-to-speech toggle
   try { state.tts = localStorage.getItem("rp_tts") === "1"; } catch { state.tts = false; }
@@ -1059,6 +1596,7 @@ function init() {
 
   // character modal
   $("#new-char-btn").onclick = () => openCharModal(null);
+  { const enc = $("#empty-new-char"); if (enc) enc.onclick = () => openCharModal(null); }  // first-run CTA
   $("#edit-active-char").onclick = () => { const c = currentCharacter(); if (c) openCharModal(c); };
   $("#char-cancel").onclick = closeCharModal;
   $("#char-save").onclick = saveCharFromModal;
@@ -1128,10 +1666,111 @@ function init() {
   $("#branch-name").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); saveBranchFromModal(); } });
   bindModal("#branch-modal", []);
 
+  // memories (per-story + per-character)
+  $("#memory-btn").onclick = openMemoryModal;
+  $("#memory-cancel").onclick = () => $("#memory-modal").classList.add("hidden");
+  $("#mem-add-btn").onclick = async () => {
+    const t = $("#mem-add-input").value.trim(); if (!t || !state.story) return;
+    try { await api.addStoryMemory(state.story.id, t); $("#mem-add-input").value = ""; await renderMemories(); }
+    catch (e) { showToast("⚠️ " + e.message); }
+  };
+  $("#mem-add-input").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("#mem-add-btn").click(); } });
+  $("#mem-char-add-btn").onclick = async () => {
+    const t = $("#mem-char-add-input").value.trim(); if (!t || !state.memCharId) return;
+    try { await api.addCharMemory(state.memCharId, t); $("#mem-char-add-input").value = ""; await renderMemories(); }
+    catch (e) { showToast("⚠️ " + e.message); }
+  };
+  $("#mem-char-add-input").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("#mem-char-add-btn").click(); } });
+  bindModal("#memory-modal", []);
+
+  // relationship (character ↔ you)
+  $("#rel-badge").onclick = openRelModal;
+  $("#rel-save").onclick = saveRelFromModal;
+  $("#rel-cancel").onclick = () => $("#rel-modal").classList.add("hidden");
+  $("#rel-aff").addEventListener("input", (e) => {
+    $("#rel-aff-val").textContent = e.target.value;
+    $("#rel-band").textContent = affinityBand(e.target.value);
+  });
+  bindModal("#rel-modal", []);
+
+  // save chapter (export the session as an Obsidian-friendly markdown note)
+  $("#chapter-btn").onclick = async () => {
+    if (!state.story) return;
+    const label = prompt("Save this session as a chapter.\nOptional name (e.g. “Chapter 3 — The Fenwood”):", "");
+    if (label === null) return;  // cancelled
+    try {
+      const r = await api.saveChapter(state.story.id, label.trim());
+      showToast("📓 Saved “" + r.filename + "”");
+    } catch (e) { showToast("⚠️ " + e.message); }
+  };
+
+  // objectives (story goals / quests)
+  $("#objectives-btn").onclick = openObjectivesModal;
+  $("#objectives-cancel").onclick = () => $("#objectives-modal").classList.add("hidden");
+  $("#obj-add-btn").onclick = async () => {
+    const t = $("#obj-add-input").value.trim(); if (!t || !state.story) return;
+    try { await api.addObjective(state.story.id, t); $("#obj-add-input").value = ""; await renderObjectives(); }
+    catch (e) { showToast("⚠️ " + e.message); }
+  };
+  $("#obj-add-input").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("#obj-add-btn").click(); } });
+  bindModal("#objectives-modal", []);
+
   // settings drawer
   $("#settings-btn").onclick = openSettings;
   $("#settings-cancel").onclick = () => $("#settings-modal").classList.add("hidden");
   $("#settings-save").onclick = saveSettings;
+
+  // world memory: reindex the Obsidian vault
+  $("#s-vault-reindex").onclick = async () => {
+    const b = $("#s-vault-reindex"); const orig = b.textContent;
+    b.disabled = true; b.textContent = "Indexing…";
+    try { const r = await api.reindexVault(); showToast(`📚 Indexed ${r.indexed} passage(s)`); await refreshVaultStatus(); }
+    catch (e) { showToast("⚠️ " + e.message); }
+    finally { b.disabled = false; b.textContent = orig; }
+  };
+
+  // world export: write characters/lore/chapters into Worlds/<name>/ (Galaxy layout)
+  $("#s-vault-export").onclick = async () => {
+    const name = (prompt("Name this world (a 'solar system' folder in your vault):",
+                         "My World") || "").trim();
+    if (!name) return;
+    const b = $("#s-vault-export"); const orig = b.textContent;
+    b.disabled = true; b.textContent = "Exporting…";
+    try {
+      const r = await api.exportWorld({ world: name });
+      showToast(`🌌 Exported “${r.world}” — ${r.characters} char · ${r.lore} lore · ${r.chapters} chapter(s)`);
+    } catch (e) { showToast("⚠️ " + e.message); }
+    finally { b.disabled = false; b.textContent = orig; }
+  };
+
+  // scene background (uploads/clears immediately, like avatars)
+  $("#s-bg-upload").onclick = () => { if (state.story) $("#s-bg-file").click(); };
+  $("#s-bg-file").addEventListener("change", (e) => {
+    const f = e.target.files[0]; e.target.value = "";
+    if (!f || !state.story) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const b64 = String(reader.result).split(",").pop();
+      const ext = (f.name.split(".").pop() || "png").toLowerCase();
+      try {
+        state.story = await api.setBackground(state.story.id, b64, ext);
+        renderBgPreview(); applyBackground(); refreshStories();
+        showToast("🖼 Background set");
+      } catch (err) { showToast("⚠️ " + err.message); }
+    };
+    reader.readAsDataURL(f);
+  });
+  $("#s-bg-clear").onclick = async () => {
+    if (!state.story) return;
+    if (!state.story.background_image) { renderBgPreview(); return; }
+    try {
+      const r = await api.clearBackground(state.story.id);
+      if (!r.ok) throw new Error("server " + r.status);
+      state.story = await r.json();
+      renderBgPreview(); applyBackground(); refreshStories();
+      showToast("🖼 Background removed");
+    } catch (e) { showToast("⚠️ " + e.message); }
+  };
   $("#s-temp").addEventListener("input", (e) => $("#s-temp-val").textContent = (+e.target.value).toFixed(2));
   $("#s-ctx").addEventListener("input", (e) => $("#s-ctx-val").textContent = e.target.value);
   $("#s-pred").addEventListener("input", (e) => $("#s-pred-val").textContent = e.target.value);
@@ -1196,13 +1835,198 @@ function init() {
   });
   $("#stop-btn").onclick = () => { if (state.abort) state.abort.abort(); };
 
+  // hub banner image
+  $("#hero-file").addEventListener("change", (e) => {
+    const f = e.target.files[0]; e.target.value = "";
+    if (!f) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const b64 = String(reader.result).split(",").pop();
+      const ext = (f.name.split(".").pop() || "png").toLowerCase();
+      try { const r = await api.setHero(b64, ext); state.hero = r.hero_image; renderHub(); showToast("🖼 Banner set"); }
+      catch (err) { showToast("⚠️ " + err.message); }
+    };
+    reader.readAsDataURL(f);
+  });
+
   bindShortcuts();
 
-  // initial load
+  // auth form wiring (no-op visually unless accounts mode is on)
+  $("#auth-form").addEventListener("submit", (e) => { e.preventDefault(); submitAuth(); });
+  $("#auth-toggle").onclick = (e) => { e.preventDefault(); setAuthMode(state.authMode === "login" ? "signup" : "login"); };
+  const lo = $("#logout-btn"); if (lo) lo.onclick = async () => { try { await api.logout(); } catch {} location.reload(); };
+  const ib = $("#invite-btn"); if (ib) ib.onclick = createInviteFlow;
+  const ab = $("#admin-btn"); if (ab) ab.onclick = openAdmin;
+  const ac = $("#admin-close"); if (ac) ac.onclick = () => $("#admin-modal").classList.add("hidden");
+  const ani = $("#admin-new-invite"); if (ani) ani.onclick = async () => { await createInviteFlow(); await renderAdminInvites(); };
+
+  // initial load — gated by auth when accounts mode is on
   (async () => {
-    await refreshModels();
-    await Promise.all([refreshCharacters(), refreshStories(), refreshPersonas(), refreshLorebooks()]);
+    if (!(await ensureAuth())) return;   // shows the login overlay; stops until signed in
+    await loadInitialData();
   })();
+}
+
+async function loadInitialData() {
+  await refreshModels();
+  await Promise.all([refreshCharacters(), refreshStories(), refreshPersonas(), refreshLorebooks()]);
+  try { state.hero = (await api.hero()).hero_image; renderHub(); } catch {}
+}
+
+// ---------- accounts (dormant unless the server has LANTERN_ACCOUNTS on) ----------
+async function ensureAuth() {
+  let me;
+  try { me = await api.me(); } catch { me = { accounts: false, user: null }; }
+  state.accounts = !!me.accounts;
+  state.me = me.user || null;
+  updateAccountBar();
+  if (me.accounts && !me.user) { showAuthOverlay(); return false; }
+  hideAuthOverlay();
+  return true;
+}
+
+function setAuthMode(mode) {
+  state.authMode = mode;
+  const signup = mode === "signup";
+  $("#auth-title").textContent = signup ? "Create your account" : "Welcome back";
+  $("#auth-submit").textContent = signup ? "Sign up" : "Log in";
+  $("#auth-signup-only").style.display = signup ? "" : "none";
+  $("#auth-toggle").textContent = signup ? "Have an account? Log in" : "Have an invite? Create an account";
+  $("#auth-error").textContent = "";
+}
+
+function showAuthOverlay() {
+  if (!state.authMode) setAuthMode("login");
+  $("#auth-overlay").classList.remove("hidden");
+  const u = $("#auth-user"); if (u) u.focus();
+}
+function hideAuthOverlay() { $("#auth-overlay").classList.add("hidden"); }
+
+async function submitAuth() {
+  const err = $("#auth-error"); err.textContent = "";
+  const username = $("#auth-user").value.trim();
+  const password = $("#auth-pass").value;
+  try {
+    if (state.authMode === "signup") {
+      await api.signup({ username, password, invite: $("#auth-invite").value.trim(), age_confirm: $("#auth-age").checked });
+    } else {
+      await api.login({ username, password });
+    }
+    hideAuthOverlay();
+    await ensureAuth();
+    await loadInitialData();
+  } catch (e) { err.textContent = e.message || "Something went wrong."; }
+}
+
+function updateAccountBar() {
+  const bar = $("#account-bar"); if (!bar) return;
+  if (state.accounts && state.me) {
+    bar.classList.remove("hidden");
+    const isAdmin = state.me.role === "admin";
+    $("#account-who").textContent = state.me.username + (isAdmin ? " · admin" : "");
+    const ib = $("#invite-btn"); if (ib) ib.style.display = isAdmin ? "" : "none";
+    const ab = $("#admin-btn"); if (ab) ab.style.display = isAdmin ? "" : "none";
+  } else {
+    bar.classList.add("hidden");
+  }
+}
+
+async function createInviteFlow() {
+  try {
+    const r = await api.createInvite();
+    const code = r.invite.code;
+    try { await navigator.clipboard.writeText(code); } catch {}
+    showToast("🎟️ Invite code (copied): " + code);
+  } catch (e) { showToast("⚠️ " + e.message); }
+}
+
+// ---------- admin dashboard (M2) ----------
+async function openAdmin() {
+  $("#admin-peek").classList.add("hidden");
+  $("#admin-modal").classList.remove("hidden");
+  await Promise.all([renderAdminUsers(), renderAdminInvites()]);
+}
+
+async function renderAdminUsers() {
+  const box = $("#admin-users"); box.textContent = "Loading…";
+  try {
+    const users = (await api.adminUsers()).users || [];
+    box.innerHTML = users.length ? "" : "No accounts yet.";
+    users.forEach((u) => {
+      const row = document.createElement("div");
+      row.className = "admin-row" + (u.suspended ? " suspended" : "");
+      row.innerHTML =
+        `<div class="admin-row-main"><b>${escapeHtml(u.username)}</b>` +
+        (u.role === "admin" ? ' <span class="tag">admin</span>' : "") +
+        (u.suspended ? ' <span class="tag warn">suspended</span>' : "") +
+        `<div class="admin-row-sub">${u.characters} char · ${u.stories} stories</div></div>`;
+      const acts = document.createElement("div"); acts.className = "admin-row-acts";
+      if (u.role !== "admin") {
+        const cont = document.createElement("button");
+        cont.className = "mini"; cont.textContent = u.content_allowed ? "🔞" : "🚫";
+        cont.title = u.content_allowed ? "Intimate content ON — click to turn off" : "Intimate content OFF — click to turn on";
+        cont.onclick = async () => {
+          try { await api.setContent(u.id, !u.content_allowed); await renderAdminUsers(); }
+          catch (e) { showToast("⚠️ " + e.message); }
+        };
+        const peek = document.createElement("button");
+        peek.className = "mini"; peek.textContent = "👁"; peek.title = "Peek into their world";
+        peek.onclick = () => peekWorld(u);
+        const susp = document.createElement("button");
+        susp.className = "mini"; susp.textContent = u.suspended ? "▶" : "⏸";
+        susp.title = u.suspended ? "Unsuspend" : "Suspend";
+        susp.onclick = async () => {
+          try { await api.suspendUser(u.id, !u.suspended); await renderAdminUsers(); }
+          catch (e) { showToast("⚠️ " + e.message); }
+        };
+        acts.append(cont, peek, susp);
+      }
+      row.appendChild(acts);
+      box.appendChild(row);
+    });
+  } catch (e) { box.textContent = "⚠️ " + e.message; }
+}
+
+async function renderAdminInvites() {
+  const box = $("#admin-invites"); box.textContent = "Loading…";
+  try {
+    const invites = (await api.listInvites()).invites || [];
+    box.innerHTML = invites.length ? "" : "No invite codes yet.";
+    const rank = (i) => (i.revoked ? 2 : i.used_by ? 1 : 0);
+    invites.sort((a, b) => rank(a) - rank(b));
+    invites.forEach((i) => {
+      const status = i.revoked ? "revoked" : i.used_by ? "used" : "unused";
+      const row = document.createElement("div"); row.className = "admin-row";
+      row.innerHTML = `<div class="admin-row-main"><code>${escapeHtml(i.code)}</code> <span class="admin-row-sub">${status}</span></div>`;
+      const acts = document.createElement("div"); acts.className = "admin-row-acts";
+      if (status === "unused") {
+        const copy = document.createElement("button");
+        copy.className = "mini"; copy.textContent = "📋"; copy.title = "Copy";
+        copy.onclick = async () => { try { await navigator.clipboard.writeText(i.code); showToast("Copied " + i.code); } catch {} };
+        const rev = document.createElement("button");
+        rev.className = "mini"; rev.textContent = "🗑"; rev.title = "Revoke";
+        rev.onclick = async () => { try { await api.revokeInvite(i.code); await renderAdminInvites(); } catch (e) { showToast("⚠️ " + e.message); } };
+        acts.append(copy, rev);
+      }
+      row.appendChild(acts);
+      box.appendChild(row);
+    });
+  } catch (e) { box.textContent = "⚠️ " + e.message; }
+}
+
+async function peekWorld(u) {
+  const panel = $("#admin-peek");
+  panel.classList.remove("hidden"); panel.textContent = "Loading…";
+  try {
+    const w = await api.peekWorld(u.id);
+    const chars = (w.characters || []).map((c) => escapeHtml(c.name)).join(", ") || "—";
+    const stories = (w.stories || []).map((s) =>
+      `<li>${escapeHtml(s.title)} <span class="admin-row-sub">(${s.turns} turns)</span></li>`).join("") || "<li>—</li>";
+    panel.innerHTML =
+      `<div class="admin-peek-head">👁 ${escapeHtml(u.username)}'s world <button id="admin-peek-close" class="mini">✕</button></div>` +
+      `<div class="admin-row-sub">Characters: ${chars}</div><ul class="admin-peek-list">${stories}</ul>`;
+    $("#admin-peek-close").onclick = () => panel.classList.add("hidden");
+  } catch (e) { panel.textContent = "⚠️ " + e.message; }
 }
 
 init();

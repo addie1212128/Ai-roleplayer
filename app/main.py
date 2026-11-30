@@ -23,13 +23,12 @@ from pathlib import Path
 from typing import List, Optional
 from urllib.parse import quote
 
-import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 
-from . import cards, context, rag, storage
+from . import auth, cards, chapters, context, llm, memory, objectives, rag, relationship, storage, vault, worldvault
 from .samplers import DEFAULTS, build_options, pick_sampler_fields, preset_for
 
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
@@ -39,17 +38,72 @@ API_TOKEN = os.environ.get("RP_TOKEN", "").strip()
 ROOT = Path(__file__).resolve().parent.parent
 STATIC = ROOT / "static"
 
+# Chapter export (Obsidian-friendly markdown). Output dir defaults to
+# data/chapters/ but RP_CHAPTERS_DIR can point it straight at a vault.
+AUTO_CHAPTERS = os.environ.get("RP_AUTO_CHAPTERS", "").strip().lower() in ("1", "true", "yes", "on")
+try:
+    CHAPTERS_HOUR = int(os.environ.get("RP_CHAPTERS_HOUR", "8"))
+except ValueError:
+    CHAPTERS_HOUR = 8
+
+
+def _chapters_dir() -> Path:
+    env = os.environ.get("RP_CHAPTERS_DIR", "").strip()
+    return Path(env) if env else (storage.DATA / "chapters")
+
+
+# Obsidian vault read as shared "world memory". Dormant until RP_VAULT_DIR is set.
+def _vault_dir() -> Optional[Path]:
+    env = os.environ.get("RP_VAULT_DIR", "").strip()
+    return Path(env) if env else None
+
+
+def _backend_error(e) -> str:
+    """A friendly generation-failure message for whichever backend is live."""
+    if llm.backend() == "openai":
+        return ("The model backend didn't respond — check RP_OPENAI_BASE_URL / "
+                f"RP_OPENAI_API_KEY (or your monthly token cap). ({e})")
+    return f"Could not reach Ollama at {OLLAMA_URL}. Is it running? ({e})"
+
 app = FastAPI(title="AI Roleplayer")
 storage.seed_presets()
 
 
+# Endpoints reachable without a session (they establish or report one). Everything
+# else under /api/ requires a logged-in user when accounts mode is on.
+_OPEN_API = {"/api/me", "/api/signup", "/api/login", "/api/logout"}
+
+
 @app.middleware("http")
-async def _require_token(request: Request, call_next):
-    if API_TOKEN and request.url.path.startswith("/api/"):
+async def _gate(request: Request, call_next):
+    path = request.url.path
+    if not path.startswith("/api/"):
+        return await call_next(request)
+
+    if auth.accounts_enabled():
+        # Multi-tenant: resolve the session, isolate the request to that user.
+        if path in _OPEN_API:
+            return await call_next(request)
+        user = auth.user_for_request(request)
+        if not user:
+            return JSONResponse({"detail": "Login required."}, status_code=401)
+        token = storage.set_scope(user["id"])   # Phase 0c seam: isolate every store
+        try:
+            return await call_next(request)
+        finally:
+            storage.reset_scope(token)
+
+    # Single-user: the original optional shared-token gate, unchanged.
+    if API_TOKEN:
         tok = request.headers.get("x-rp-token") or request.query_params.get("token")
         if tok != API_TOKEN:
             return JSONResponse({"detail": "Unauthorized — access token required."}, status_code=401)
     return await call_next(request)
+
+
+def _set_session_cookie(response: Response, sid: str) -> None:
+    response.set_cookie(auth.COOKIE, sid, max_age=auth.SESSION_TTL, httponly=True,
+                        samesite="lax", secure=auth.secure_cookies(), path="/")
 
 # One lock per story serializes read-modify-write (incl. the whole generation),
 # so two turns on the same story can't interleave. Different stories run free.
@@ -92,6 +146,13 @@ class Character(BaseModel):
     speech_style: str = ""
     relationships: str = ""
     living: str = ""
+    # Longer, free-form card sections (GM / worldbuilding style)
+    setting: str = ""
+    about_user: str = ""
+    rules: str = ""
+    intimate: str = ""
+    npcs: str = ""
+    extra_notes: str = ""
 
 
 class StoryCreate(BaseModel):
@@ -115,6 +176,39 @@ class StoryMeta(BaseModel):
     settings: Optional[dict] = None
     mood: Optional[str] = None
     scene: Optional[str] = None
+    tags: Optional[List[str]] = None
+    pinned: Optional[bool] = None
+
+
+class ChapterReq(BaseModel):
+    label: str = ""
+
+
+class WorldExportReq(BaseModel):
+    world: str = ""                       # world/solar-system name (defaults below)
+    story_id: Optional[str] = None        # export just this story as a world
+    uid: Optional[str] = None             # admin only: export this user's world
+    # story_id omitted -> export every story into one world
+
+
+class SignupReq(BaseModel):
+    username: str = ""
+    password: str = ""
+    invite: str = ""
+    age_confirm: bool = False
+
+
+class LoginReq(BaseModel):
+    username: str = ""
+    password: str = ""
+
+
+class SuspendReq(BaseModel):
+    suspended: bool = True
+
+
+class ContentReq(BaseModel):
+    allowed: bool = False
 
 
 class ChatReq(BaseModel):
@@ -173,6 +267,29 @@ class AvatarReq(BaseModel):
     ext: str = "png"
 
 
+class MemoryCreate(BaseModel):
+    text: str
+
+
+class MemoryEdit(BaseModel):
+    text: Optional[str] = None
+    pinned: Optional[bool] = None
+
+
+class RelationshipEdit(BaseModel):
+    affinity: Optional[int] = None
+    status: Optional[str] = None
+
+
+class ObjectiveCreate(BaseModel):
+    text: str
+
+
+class ObjectiveEdit(BaseModel):
+    text: Optional[str] = None
+    status: Optional[str] = None
+
+
 class GenCharReq(BaseModel):
     concept: str = ""
     model: str = ""
@@ -180,18 +297,34 @@ class GenCharReq(BaseModel):
 
 _IMG_EXTS = {"png", "jpg", "jpeg", "gif", "webp"}
 MAX_AVATAR_BYTES = 8_000_000
+MAX_BG_BYTES = 12_000_000          # scene backgrounds can be a bit larger
 
 
 def _save_avatar(cid: str, raw: bytes, ext: str) -> str:
-    """Write a character's avatar image; returns the servable path."""
-    storage.AVATAR_DIR.mkdir(parents=True, exist_ok=True)
-    for p in storage.AVATAR_DIR.glob(f"{cid}.*"):  # drop any previous ext
+    """Write a character's avatar image; returns the servable path. Scoped per
+    user in accounts mode (the serve route resolves the same scope)."""
+    d = storage.scoped_dir(storage.AVATAR_DIR)
+    d.mkdir(parents=True, exist_ok=True)
+    for p in d.glob(f"{cid}.*"):  # drop any previous ext
         try:
             p.unlink()
         except OSError:
             pass
-    (storage.AVATAR_DIR / f"{cid}.{ext}").write_bytes(raw)
+    (d / f"{cid}.{ext}").write_bytes(raw)
     return f"/avatars/{cid}.{ext}"
+
+
+def _save_background(sid: str, raw: bytes, ext: str) -> str:
+    """Write a story's scene-background image; returns the servable path."""
+    d = storage.scoped_dir(storage.BG_DIR)
+    d.mkdir(parents=True, exist_ok=True)
+    for p in d.glob(f"{sid}.*"):      # drop any previous ext
+        try:
+            p.unlink()
+        except OSError:
+            pass
+    (d / f"{sid}.{ext}").write_bytes(raw)
+    return f"/backgrounds/{sid}.{ext}"
 
 
 # --- helpers ------------------------------------------------------------------
@@ -231,19 +364,61 @@ def _extract_json(text: str) -> Optional[dict]:
         return None
 
 
+def _content_allowed() -> bool:
+    """Whether intimate content is allowed for the current request's user. Always
+    true in single-user mode; per-account in accounts mode (default off)."""
+    if not auth.accounts_enabled():
+        return True
+    uid = storage.get_scope()
+    u = auth.get_user(uid) if uid else None
+    return bool(u and u.get("content_allowed"))
+
+
+_rate_hits: dict = {}
+
+
+def _rate_limited(uid: Optional[str]) -> bool:
+    """Per-user sliding-window limiter for chat (accounts mode). RP_RATE_LIMIT =
+    max messages/minute per user, 0 = off. In-memory (per process)."""
+    try:
+        limit = int(os.environ.get("RP_RATE_LIMIT", "0") or 0)
+    except ValueError:
+        limit = 0
+    if limit <= 0 or not uid:
+        return False
+    now = time.time()
+    hits = [t for t in _rate_hits.get(uid, []) if t > now - 60.0]
+    if len(hits) >= limit:
+        _rate_hits[uid] = hits
+        return True
+    hits.append(now)
+    _rate_hits[uid] = hits
+    return False
+
+
+def locked_model() -> str:
+    """The roleplay model this bot is pinned to. Set by `RP_MODEL` (default
+    `my-roleplayer`, the fine-tune from TRAINING.md). When non-empty it is
+    server-authoritative: every generation uses it and testers can't switch away.
+    Set `RP_MODEL=` (empty) to unlock and let each story pick an installed model."""
+    return os.environ.get("RP_MODEL", "my-roleplayer").strip()
+
+
 def effective_settings(story: dict, override: dict, char_defaults: Optional[dict] = None) -> dict:
     """preset(model)  <-  character defaults  <-  story.settings  <-  per-call override.
 
     A character's `default_settings` sit just above the model preset, so a story
     or an explicit override always wins. They can carry sampler knobs and the RP
-    toggles but never the model (that is fixed from the story/override below)."""
-    model = (override or {}).get("model") or story.get("model") or ""
+    toggles but never the model (that is fixed from the story/override below).
+    When `RP_MODEL` pins a model (the default), it overrides every per-story choice."""
+    model = locked_model() or (override or {}).get("model") or story.get("model") or ""
     s = preset_for(model)
     if char_defaults:
         s.update(pick_sampler_fields(char_defaults))
     s.update(story.get("settings") or {})
     s.update(override or {})
     s["model"] = model
+    s["content_allowed"] = _content_allowed()   # per-account content boundary
     return s
 
 
@@ -295,19 +470,13 @@ def _resolve_actors(story: dict):
 
 
 async def _summarize_block(text: str, model: str) -> Optional[str]:
-    payload = {
-        "model": model, "stream": False, "keep_alive": "30m",
-        "messages": [
-            {"role": "system", "content": context.SUMMARIZE_PROMPT},
-            {"role": "user", "content": text},
-        ],
-        "options": {"temperature": 0.0, "num_predict": 256, "num_ctx": 8192},
-    }
+    messages = [
+        {"role": "system", "content": context.SUMMARIZE_PROMPT},
+        {"role": "user", "content": text},
+    ]
+    options = {"temperature": 0.0, "num_predict": 256, "num_ctx": 8192}
     try:
-        async with httpx.AsyncClient(timeout=120.0) as client:
-            r = await client.post(f"{OLLAMA_URL}/api/chat", json=payload)
-            r.raise_for_status()
-            out = r.json().get("message", {}).get("content", "")
+        out = await llm.complete_chat(messages, options, model, OLLAMA_URL)
         return context.strip_think(out).strip() or None
     except Exception:
         return None
@@ -373,18 +542,147 @@ def _snapshot(story: dict, name: str, auto: bool = False) -> dict:
 
 @app.get("/api/models")
 async def list_models():
-    try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            r = await client.get(f"{OLLAMA_URL}/api/tags")
-            r.raise_for_status()
-            data = r.json()
-        return {"ok": True, "models": [m["name"] for m in data.get("models", [])]}
-    except Exception as e:
-        return {"ok": False, "models": [], "error": str(e)}
+    res = await llm.list_models(OLLAMA_URL)
+    pinned = locked_model()
+    if pinned:
+        # This bot is pinned to one roleplay model: expose only it, so the picker
+        # shows (and can send) nothing else. The reachability/`ok` flag is kept.
+        res["models"] = [pinned]
+        res["locked"] = pinned
+    return res
+
+
+@app.get("/api/llm_status")
+async def llm_status():
+    """Which model backend is live + this month's token usage against the cap."""
+    return llm.status()
+
+
+# --- accounts (multi-tenant; dormant unless LANTERN_ACCOUNTS is set) -----------
+
+@app.get("/api/me")
+async def api_me(request: Request):
+    """Whether accounts are on, and who (if anyone) is logged in. Always open."""
+    return {"accounts": auth.accounts_enabled(),
+            "needs_admin": bool(os.environ.get("LANTERN_ADMIN", "").strip()),
+            "user": auth.public_user(auth.user_for_request(request))}
+
+
+@app.post("/api/signup")
+async def api_signup(req: SignupReq, response: Response):
+    if not auth.accounts_enabled():
+        raise HTTPException(404, "Accounts are not enabled.")
+    user, err = auth.signup(req.username, req.password, req.invite, req.age_confirm)
+    if err:
+        raise HTTPException(400, err)
+    _set_session_cookie(response, auth.create_session(user["id"]))
+    return {"ok": True, "user": auth.public_user(user)}
+
+
+@app.post("/api/login")
+async def api_login(req: LoginReq, response: Response):
+    if not auth.accounts_enabled():
+        raise HTTPException(404, "Accounts are not enabled.")
+    if auth.login_blocked(req.username):
+        raise HTTPException(429, "Too many login attempts — wait a few minutes and try again.")
+    user = auth.authenticate(req.username, req.password)
+    if not user:
+        auth.note_login_failure(req.username)
+        raise HTTPException(401, "Wrong username or password.")
+    if user.get("suspended"):
+        raise HTTPException(403, "This account is suspended.")
+    auth.note_login_success(req.username)
+    _set_session_cookie(response, auth.create_session(user["id"]))
+    return {"ok": True, "user": auth.public_user(user)}
+
+
+@app.post("/api/logout")
+async def api_logout(request: Request, response: Response):
+    auth.destroy_session(request.cookies.get(auth.COOKIE))
+    response.delete_cookie(auth.COOKIE, path="/")
+    return {"ok": True}
+
+
+def _require_admin(request: Request) -> dict:
+    user = auth.user_for_request(request)
+    if not user or user.get("role") != "admin":
+        raise HTTPException(403, "Admins only.")
+    return user
+
+
+@app.post("/api/invites")
+async def api_create_invite(request: Request):
+    """Admin mints a single-use invite code for a new tester."""
+    user = _require_admin(request)
+    return {"ok": True, "invite": auth.create_invite(user["id"])}
+
+
+@app.get("/api/invites")
+async def api_list_invites(request: Request):
+    _require_admin(request)
+    return {"invites": auth.list_invites()}
+
+
+@app.post("/api/invites/{code}/revoke")
+async def api_revoke_invite(code: str, request: Request):
+    _require_admin(request)
+    if not auth.revoke_invite(code):
+        raise HTTPException(404, "Invite not found.")
+    return {"ok": True}
+
+
+# --- admin dashboard (M2) -----------------------------------------------------
+
+@app.get("/api/admin/users")
+async def api_admin_users(request: Request):
+    """Every account, with per-user story/character counts (admin only)."""
+    _require_admin(request)
+    out = []
+    for u in sorted(auth.list_users(), key=lambda x: x.get("created", 0)):
+        with storage.using_scope(u["id"]):
+            stories, chars = len(storage.list_stories()), len(storage.list_characters())
+        pu = auth.public_user(u)
+        pu.update(created=u.get("created"), stories=stories, characters=chars)
+        out.append(pu)
+    return {"users": out}
+
+
+@app.post("/api/admin/users/{uid}/suspend")
+async def api_admin_suspend(uid: str, req: SuspendReq, request: Request):
+    admin = _require_admin(request)
+    if uid == admin["id"]:
+        raise HTTPException(400, "You can't suspend your own admin account.")
+    user = auth.set_suspended(uid, req.suspended)
+    if not user:
+        raise HTTPException(404, "User not found.")
+    return {"ok": True, "user": auth.public_user(user)}
+
+
+@app.post("/api/admin/users/{uid}/content")
+async def api_admin_content(uid: str, req: ContentReq, request: Request):
+    """Turn intimate content on/off for a tester (admin only)."""
+    _require_admin(request)
+    user = auth.set_content_allowed(uid, req.allowed)
+    if not user:
+        raise HTTPException(404, "User not found.")
+    return {"ok": True, "user": auth.public_user(user)}
+
+
+@app.get("/api/admin/users/{uid}/world")
+async def api_admin_peek(uid: str, request: Request):
+    """Read-only peek into a tester's world (admin only)."""
+    _require_admin(request)
+    if not auth.get_user(uid):
+        raise HTTPException(404, "User not found.")
+    with storage.using_scope(uid):
+        stories = storage.list_stories()
+        characters = [{"id": c.get("id"), "name": c.get("name")} for c in storage.list_characters()]
+    return {"uid": uid, "stories": stories, "characters": characters}
 
 
 @app.get("/api/presets")
 async def presets(model: str = ""):
+    model = locked_model() or model
     return {"defaults": DEFAULTS, "model": model, "settings": preset_for(model)}
 
 
@@ -396,7 +694,7 @@ async def generate_character(req: GenCharReq):
         raise HTTPException(400, "Describe the character you want in a sentence or two.")
     if len(concept) > 2000:
         raise HTTPException(400, "Concept is too long.")
-    model = (req.model or "").strip()
+    model = locked_model() or (req.model or "").strip()
     if not model:
         raise HTTPException(400, "No model selected. Pick one first.")
     sys_prompt = (
@@ -407,19 +705,13 @@ async def generate_character(req: GenCharReq):
         "(2-4 sentences, with *actions* in asterisks and \"speech\" in quotes). "
         "Make description and personality vivid but concise. Output valid JSON only."
     )
-    payload = {
-        "model": model, "stream": False, "keep_alive": "30m",
-        "messages": [{"role": "system", "content": sys_prompt},
-                     {"role": "user", "content": f"Concept: {concept}"}],
-        "options": {"temperature": 0.9, "num_predict": 900, "num_ctx": 8192},
-    }
+    messages = [{"role": "system", "content": sys_prompt},
+                {"role": "user", "content": f"Concept: {concept}"}]
+    options = {"temperature": 0.9, "num_predict": 900, "num_ctx": 8192}
     try:
-        async with httpx.AsyncClient(timeout=120.0) as client:
-            r = await client.post(f"{OLLAMA_URL}/api/chat", json=payload)
-            r.raise_for_status()
-            out = r.json().get("message", {}).get("content", "")
+        out = await llm.complete_chat(messages, options, model, OLLAMA_URL)
     except Exception as e:
-        raise HTTPException(502, f"Could not reach Ollama at {OLLAMA_URL} ({e}).")
+        raise HTTPException(502, f"Could not reach the model backend ({e}).")
     data = _extract_json(context.strip_think(out))
     if not data:
         raise HTTPException(502, "The model didn't return usable character JSON — try again.")
@@ -434,6 +726,8 @@ async def generate_character(req: GenCharReq):
 
 @app.post("/api/chat")
 async def chat(req: ChatReq):
+    if _rate_limited(storage.get_scope()):
+        raise HTTPException(429, "You're sending messages too fast — give it a moment.")
     if not storage.get_story(req.story_id):
         raise HTTPException(404, "Story not found")
 
@@ -513,9 +807,11 @@ async def chat(req: ChatReq):
             ctx_story["messages"] = (context.label_group_history(ctx_msgs)
                                      if (active or grp_imp) else ctx_msgs)
 
-            # Optional semantic recall (degrades to "" if the embed model is absent).
+            # Semantic recall of older scenes — ON by default (degrades to "" if the
+            # embed model isn't installed, so it's safe to leave on). Set
+            # rag_enabled=false on a story to opt out.
             rag_block = ""
-            if settings.get("rag_enabled"):
+            if settings.get("rag_enabled", True):
                 embed_model = settings.get("embed_model") or rag.DEFAULT_EMBED_MODEL
                 try:
                     await rag.update_store(ctx_story, embed_model, OLLAMA_URL)
@@ -524,6 +820,19 @@ async def chat(req: ChatReq):
                     rag_block = await rag.retrieve(ctx_story, last_user, embed_model, OLLAMA_URL)
                 except Exception:
                     rag_block = ""
+
+            # Shared "world memory" read from an Obsidian vault (RP_VAULT_DIR).
+            if _vault_dir() and settings.get("world_memory", True):
+                try:
+                    # Query with the SAME model the index was built with (_embed_model),
+                    # not the per-story RAG model, or the vectors won't line up.
+                    last_user = next((m.get("content", "") for m in reversed(ctx_msgs)
+                                      if m.get("role") == "user"), "")
+                    vb = await vault.retrieve(last_user, _embed_model(), OLLAMA_URL)
+                    if vb:
+                        rag_block = "\n\n".join(x for x in (rag_block, vb) if x)
+                except Exception:
+                    pass
 
             if active:
                 assemble_char = context.build_group_character(active, members)
@@ -552,44 +861,23 @@ async def chat(req: ChatReq):
                     f"[Director's note — apply this to the reply you are about to write; "
                     f"do not mention or quote this note: {note}]")})
 
-            payload = {
-                "model": model,
-                "messages": messages,
-                "stream": True,
-                "keep_alive": settings.get("keep_alive", "30m"),
-                "options": build_options(settings),
-            }
-
             full = ""
             prompt_tokens = eval_tokens = None
-            # read timeout = max gap between tokens; a stalled Ollama then raises
-            # (surfacing an error + releasing the per-story lock) instead of hanging forever.
-            chat_timeout = httpx.Timeout(connect=10.0, read=180.0, write=30.0, pool=None)
+            # The backend abstraction (app/llm.py) streams from Ollama or an
+            # OpenAI-compatible API; a stalled read raises (surfacing an error +
+            # releasing the per-story lock) instead of hanging forever.
             try:
-                async with httpx.AsyncClient(timeout=chat_timeout) as client:
-                    async with client.stream("POST", f"{OLLAMA_URL}/api/chat", json=payload) as r:
-                        if r.status_code != 200:
-                            body = await r.aread()
-                            yield _sse({"error": f"Ollama returned {r.status_code}: "
-                                                 f"{body.decode('utf-8', 'ignore')}"})
-                            return
-                        async for line in r.aiter_lines():
-                            if not line.strip():
-                                continue
-                            try:
-                                obj = json.loads(line)
-                            except json.JSONDecodeError:
-                                continue
-                            tok = obj.get("message", {}).get("content")
-                            if tok:
-                                full += tok
-                                yield _sse({"token": tok})
-                            if obj.get("done"):
-                                prompt_tokens = obj.get("prompt_eval_count")
-                                eval_tokens = obj.get("eval_count")
+                async for ev in llm.stream_chat(messages, build_options(settings), model,
+                                                 OLLAMA_URL, keep_alive=settings.get("keep_alive", "30m")):
+                    tok = ev.get("token")
+                    if tok:
+                        full += tok
+                        yield _sse({"token": tok})
+                    if ev.get("done"):
+                        prompt_tokens = ev.get("prompt_tokens")
+                        eval_tokens = ev.get("eval_tokens")
             except Exception as e:
-                yield _sse({"error": f"Could not reach Ollama at {OLLAMA_URL}. "
-                                     f"Is it running? ({e})"})
+                yield _sse({"error": _backend_error(e)})
                 return
 
             clean = context.strip_think(full)
@@ -645,8 +933,28 @@ async def chat(req: ChatReq):
 
             storage.save_story(story)
             summarized = False
+            memorized = False
+            rel = None
+            obj_changed = None
             if action in ("send", "regenerate", "group_speak"):
                 summarized = await _maybe_summarize(story, model)
+                if settings.get("auto_memory", True):
+                    try:
+                        memorized = await memory.auto_extract(story, character, model, OLLAMA_URL, user_name)
+                    except Exception:
+                        memorized = False  # memory capture must never break a turn
+                # Relationship + mood drift (single-character scenes only).
+                if settings.get("auto_relationship", True) and not _is_group(story):
+                    try:
+                        rel = await relationship.auto_update(story, character, model, OLLAMA_URL, user_name)
+                    except Exception:
+                        rel = None
+                # Objective tracking: resolve goals the scene just completed/failed.
+                if settings.get("auto_objectives", True):
+                    try:
+                        obj_changed = await objectives.auto_update(story, character, model, OLLAMA_URL, user_name)
+                    except Exception:
+                        obj_changed = None
 
             yield _sse({
                 "done": True,
@@ -656,6 +964,9 @@ async def chat(req: ChatReq):
                 "eval_tokens": eval_tokens,
                 "num_ctx": settings.get("num_ctx"),
                 "summarized": summarized,
+                "memorized": memorized,
+                "relationship": rel,
+                "objective_updates": obj_changed or None,
                 "debug": built["debug"],
             })
 
@@ -697,6 +1008,20 @@ async def create_character(char: Character):
 async def update_character(cid: str, char: Character):
     data = char.model_dump()
     data["id"] = cid
+    # Preserve fields the profile form doesn't manage, so a profile/pin save can't
+    # silently wipe the character's durable memories, pin, or avatar.
+    existing = storage.get_character(cid) or {}
+    # Memories are server-authoritative (owned by the memory endpoints + auto-capture).
+    # The pin toggle re-sends the whole character it has loaded (extra="allow" keeps the
+    # field), so a stale snapshot must never ride back over the stored bank.
+    if existing.get("memories") is not None:
+        data["memories"] = existing["memories"]
+    else:
+        data.pop("memories", None)
+    if "pinned" not in data and "pinned" in existing:
+        data["pinned"] = existing["pinned"]
+    if data.get("avatar_image") is None and existing.get("avatar_image"):
+        data["avatar_image"] = existing["avatar_image"]
     return storage.save_character(data)
 
 
@@ -757,7 +1082,7 @@ async def clear_avatar(cid: str):
     char = storage.get_character(cid)
     if not char:
         raise HTTPException(404, "Character not found")
-    for p in storage.AVATAR_DIR.glob(f"{cid}.*"):
+    for p in storage.scoped_dir(storage.AVATAR_DIR).glob(f"{cid}.*"):
         try:
             p.unlink()
         except OSError:
@@ -837,6 +1162,72 @@ async def export_transcript(sid: str):
             f"attachment; filename=\"{ascii_name}.md\"; filename*=UTF-8''{quote(fname)}.md"})
 
 
+@app.post("/api/stories/{sid}/chapter")
+async def save_chapter(sid: str, req: ChapterReq):
+    """Save the session as an Obsidian-friendly Markdown chapter note on disk
+    (under RP_CHAPTERS_DIR, default data/chapters/)."""
+    story = storage.get_story(sid)
+    if not story:
+        raise HTTPException(404, "Story not found")
+    if not [m for m in story.get("messages", []) if m.get("role") in ("user", "assistant")]:
+        raise HTTPException(400, "Nothing to save yet — play a turn first.")
+    try:
+        path = chapters.write_chapter(story, _chapters_dir(), label=(req.label or "")[:60].strip())
+    except OSError as e:
+        raise HTTPException(500, f"Couldn't write the chapter file ({e}).")
+    return {"ok": True, "filename": path.name, "dir": str(path.parent), "path": str(path)}
+
+
+@app.post("/api/vault/export-world")
+async def export_world(req: WorldExportReq, request: Request):
+    """Export a *world* into the vault as a Galaxy-ready solar system:
+    Worlds/<name>/ with a _World hub, Characters/, Lore/ and Chapters/, plus a
+    refreshed _Galaxy index. Writes into RP_VAULT_DIR (falls back to
+    RP_CHAPTERS_DIR, then data/chapters). In accounts mode the world is namespaced
+    by the tester's username so many testers never collide in the one vault; an
+    admin may export another tester's world with `uid`."""
+    dest = _vault_dir() or _chapters_dir()
+    namespace, tok = None, None
+    if auth.accounts_enabled():
+        if req.uid:                              # admin exporting someone else's world
+            _require_admin(request)
+            target = auth.get_user(req.uid)
+            if not target:
+                raise HTTPException(404, "User not found.")
+            namespace = target.get("username")
+            tok = storage.set_scope(req.uid)     # read that user's stories
+        else:
+            me = auth.get_user(storage.get_scope())
+            namespace = me.get("username") if me else None
+    try:
+        if req.story_id:
+            story = storage.get_story(req.story_id)
+            if not story:
+                raise HTTPException(404, "Story not found")
+            if not [m for m in story.get("messages", []) if m.get("role") in ("user", "assistant")]:
+                raise HTTPException(400, "Nothing to export yet — play a turn first.")
+            world = (req.world or story.get("title") or "My World").strip()[:60]
+            story_ids = [req.story_id]
+        else:
+            world = (req.world or "My World").strip()[:60]
+            story_ids = None
+        try:
+            summary = worldvault.export_world(dest, world, story_ids=story_ids, namespace=namespace)
+        except OSError as e:
+            raise HTTPException(500, f"Couldn't write the world files ({e}).")
+        # Multi-tenant: refresh this player's world memory so their next story
+        # draws from what they just exported (best-effort; never fails the export).
+        if namespace and _vault_dir():
+            try:
+                await vault.reindex(_vault_dir(), _embed_model(), OLLAMA_URL, world_prefix=f"{namespace} - ")
+            except Exception:
+                pass
+    finally:
+        if tok is not None:
+            storage.reset_scope(tok)
+    return {"ok": True, **summary}
+
+
 @app.post("/api/stories/import")
 async def import_story(req: ImportReq):
     try:
@@ -871,13 +1262,15 @@ async def backup():
     personas, avatars) as a single zip, so a lost container never loses saves."""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        for d in (storage.CHAR_DIR, storage.STORY_DIR, storage.LORE_DIR,
-                  storage.PERSONA_DIR, storage.AVATAR_DIR):
+        for base in (storage.CHAR_DIR, storage.STORY_DIR, storage.LORE_DIR,
+                     storage.PERSONA_DIR, storage.AVATAR_DIR, storage.BG_DIR,
+                     storage.VEC_DIR, storage.SAMPLER_DIR):
+            d = storage.scoped_dir(base)   # the signed-in user's data in accounts mode
             if not d.exists():
                 continue
             for f in d.rglob("*"):
                 if f.is_file():
-                    z.write(f, arcname=str(f.relative_to(storage.DATA)))
+                    z.write(f, arcname=f"{base.name}/{f.relative_to(d)}")
     return Response(content=buf.getvalue(), media_type="application/zip",
                     headers={"Content-Disposition": 'attachment; filename="ai-roleplayer-backup.zip"'})
 
@@ -969,8 +1362,386 @@ async def delete_from(sid: str, idx: int):
             raise HTTPException(404, "Message index out of range")
         story["messages"] = msgs[:idx]
         _invalidate_summaries(story, idx)
+        # Rebase the auto-tracking cursors after a delete-back. They count only
+        # user/assistant messages (see memory/relationship/objectives), so clamp each
+        # to the number of those retained — not the raw index — or capture can
+        # silently stall when the history holds any non-dialogue message.
+        retained = sum(1 for m in story["messages"] if m.get("role") in ("user", "assistant"))
+        for ck in ("memory_cursor", "rel_cursor", "obj_cursor"):
+            if isinstance(story.get(ck), int) and story[ck] > retained:
+                story[ck] = retained
         storage.save_story(story)
         return {"ok": True, "length": len(story["messages"])}
+
+
+# --- scene background image ---------------------------------------------------
+
+@app.post("/api/stories/{sid}/background")
+async def set_background(sid: str, req: AvatarReq):
+    async with _lock(sid):
+        story = storage.get_story(sid)       # validates id (safe charset) + existence
+        if not story:
+            raise HTTPException(404, "Story not found")
+        ext = (req.ext or "png").lower().lstrip(".")
+        if ext == "jpeg":
+            ext = "jpg"
+        if ext not in _IMG_EXTS:
+            raise HTTPException(400, "Unsupported image type")
+        try:
+            raw = base64.b64decode(req.data_b64)
+        except Exception:
+            raise HTTPException(400, "Could not decode the image.")
+        if len(raw) > MAX_BG_BYTES:
+            raise HTTPException(400, "Image too large (max 12 MB).")
+        story["background_image"] = _save_background(sid, raw, ext)
+        return _story_response(storage.save_story(story))
+
+
+@app.delete("/api/stories/{sid}/background")
+async def clear_background(sid: str):
+    async with _lock(sid):
+        story = storage.get_story(sid)
+        if not story:
+            raise HTTPException(404, "Story not found")
+        for p in storage.scoped_dir(storage.BG_DIR).glob(f"{sid}.*"):
+            try:
+                p.unlink()
+            except OSError:
+                pass
+        story["background_image"] = None
+        return _story_response(storage.save_story(story))
+
+
+# --- hub hero/banner image (app-global) ---------------------------------------
+
+def _hero_path() -> Optional[str]:
+    for p in storage.scoped_dir(storage.BG_DIR).glob("_hero.*"):
+        return f"/backgrounds/{p.name}"
+    return None
+
+
+@app.get("/api/hero")
+async def get_hero():
+    return {"hero_image": _hero_path()}
+
+
+@app.post("/api/hero")
+async def set_hero(req: AvatarReq):
+    ext = (req.ext or "png").lower().lstrip(".")
+    if ext == "jpeg":
+        ext = "jpg"
+    if ext not in _IMG_EXTS:
+        raise HTTPException(400, "Unsupported image type")
+    try:
+        raw = base64.b64decode(req.data_b64)
+    except Exception:
+        raise HTTPException(400, "Could not decode the image.")
+    if len(raw) > MAX_BG_BYTES:
+        raise HTTPException(400, "Image too large (max 12 MB).")
+    d = storage.scoped_dir(storage.BG_DIR)
+    d.mkdir(parents=True, exist_ok=True)
+    for p in d.glob("_hero.*"):
+        try:
+            p.unlink()
+        except OSError:
+            pass
+    (d / f"_hero.{ext}").write_bytes(raw)
+    return {"ok": True, "hero_image": f"/backgrounds/_hero.{ext}"}
+
+
+@app.delete("/api/hero")
+async def clear_hero():
+    for p in storage.scoped_dir(storage.BG_DIR).glob("_hero.*"):
+        try:
+            p.unlink()
+        except OSError:
+            pass
+    return {"ok": True, "hero_image": None}
+
+
+# --- media serving (scope-aware; replaces the old static mounts) --------------
+
+def _media_file(base_dir, name: str, request: Request):
+    """Resolve an avatar/background file to serve, scoped to the signed-in user
+    in accounts mode so one tester can't fetch another's images. None -> 404."""
+    if not name or "/" in name or "\\" in name or ".." in name:
+        return None
+    if auth.accounts_enabled():
+        user = auth.user_for_request(request)
+        if not user:
+            return None
+        with storage.using_scope(user["id"]):
+            p = storage.scoped_dir(base_dir) / name
+    else:
+        p = base_dir / name
+    return p if p.is_file() else None
+
+
+@app.get("/avatars/{name}")
+async def serve_avatar(name: str, request: Request):
+    p = _media_file(storage.AVATAR_DIR, name, request)
+    if not p:
+        raise HTTPException(404, "Not found")
+    return FileResponse(str(p))
+
+
+@app.get("/backgrounds/{name}")
+async def serve_background(name: str, request: Request):
+    p = _media_file(storage.BG_DIR, name, request)
+    if not p:
+        raise HTTPException(404, "Not found")
+    return FileResponse(str(p))
+
+
+# --- world memory (read an Obsidian vault) ------------------------------------
+
+def _embed_model() -> str:
+    return os.environ.get("RP_EMBED_MODEL", "").strip() or rag.DEFAULT_EMBED_MODEL
+
+
+def _vault_namespace() -> Optional[str]:
+    """In accounts mode, the signed-in player's world-folder prefix ("<username> - ")
+    so their world memory is built only from their own worlds. None = whole vault."""
+    if not auth.accounts_enabled():
+        return None
+    u = auth.get_user(storage.get_scope() or "")
+    return f"{u['username']} - " if u else None
+
+
+@app.get("/api/vault")
+async def vault_status():
+    d = _vault_dir()
+    return {"enabled": d is not None, "dir": str(d) if d else None,
+            "indexed": vault.indexed_count(), "embed_model": _embed_model(),
+            "per_player": _vault_namespace() is not None}
+
+
+@app.post("/api/vault/reindex")
+async def vault_reindex():
+    d = _vault_dir()
+    if not d:
+        raise HTTPException(400, "No vault configured — set RP_VAULT_DIR and restart the app.")
+    try:
+        n = await vault.reindex(d, _embed_model(), OLLAMA_URL, world_prefix=_vault_namespace())
+    except Exception as e:
+        raise HTTPException(502, f"Couldn't index the vault ({e}).")
+    return {"ok": True, "indexed": n, "dir": str(d)}
+
+
+# --- durable memories (per-story + per-character) -----------------------------
+
+@app.get("/api/stories/{sid}/memories")
+async def get_memories(sid: str):
+    story = storage.get_story(sid)
+    if not story:
+        raise HTTPException(404, "Story not found")
+    cid = story.get("character_id")
+    char = storage.get_character(cid) if cid else None
+    return {
+        "story": story.get("memories", []),
+        "character": (char or {}).get("memories", []),
+        "character_id": cid if char else None,
+        "character_name": (char or {}).get("name") or story.get("character_name"),
+        "auto_memory": (story.get("settings") or {}).get("auto_memory", True),
+    }
+
+
+@app.post("/api/stories/{sid}/memories")
+async def add_story_memory(sid: str, req: MemoryCreate):
+    text = (req.text or "").strip()
+    if not text:
+        raise HTTPException(400, "Memory text is empty.")
+    async with _lock(sid):
+        story = storage.get_story(sid)
+        if not story:
+            raise HTTPException(404, "Story not found")
+        mems = story.setdefault("memories", [])
+        mem = memory.new_memory(text, "manual")
+        mems.append(mem)
+        memory.enforce_cap(mems, memory.STORY_CAP)
+        storage.save_story(story)
+        return {"ok": True, "memory": mem}
+
+
+@app.put("/api/stories/{sid}/memories/{mid}")
+async def edit_story_memory(sid: str, mid: str, edit: MemoryEdit):
+    async with _lock(sid):
+        story = storage.get_story(sid)
+        if not story:
+            raise HTTPException(404, "Story not found")
+        mem = memory.find(story.get("memories", []), mid)
+        if not mem:
+            raise HTTPException(404, "Memory not found")
+        if edit.text is not None:
+            t = edit.text.strip()
+            if not t:
+                raise HTTPException(400, "Memory text is empty.")
+            mem["text"] = t[:memory.MAX_MEMORY_LEN]
+        if edit.pinned is not None:
+            mem["pinned"] = bool(edit.pinned)
+        storage.save_story(story)
+        return mem
+
+
+@app.delete("/api/stories/{sid}/memories/{mid}")
+async def delete_story_memory(sid: str, mid: str):
+    async with _lock(sid):
+        story = storage.get_story(sid)
+        if not story:
+            raise HTTPException(404, "Story not found")
+        mems = story.get("memories", [])
+        kept = [m for m in mems if m.get("id") != mid]
+        if len(kept) == len(mems):
+            raise HTTPException(404, "Memory not found")
+        story["memories"] = kept
+        storage.save_story(story)
+        return {"ok": True}
+
+
+@app.post("/api/characters/{cid}/memories")
+async def add_char_memory(cid: str, req: MemoryCreate):
+    text = (req.text or "").strip()
+    if not text:
+        raise HTTPException(400, "Memory text is empty.")
+    char = storage.get_character(cid)
+    if not char:
+        raise HTTPException(404, "Character not found")
+    mems = char.setdefault("memories", [])
+    mem = memory.new_memory(text, "manual")
+    mems.append(mem)
+    memory.enforce_cap(mems, memory.CHARACTER_CAP)
+    storage.save_character(char)
+    return {"ok": True, "memory": mem}
+
+
+@app.put("/api/characters/{cid}/memories/{mid}")
+async def edit_char_memory(cid: str, mid: str, edit: MemoryEdit):
+    char = storage.get_character(cid)
+    if not char:
+        raise HTTPException(404, "Character not found")
+    mem = memory.find(char.get("memories", []), mid)
+    if not mem:
+        raise HTTPException(404, "Memory not found")
+    if edit.text is not None:
+        t = edit.text.strip()
+        if not t:
+            raise HTTPException(400, "Memory text is empty.")
+        mem["text"] = t[:memory.MAX_MEMORY_LEN]
+    if edit.pinned is not None:
+        mem["pinned"] = bool(edit.pinned)
+    storage.save_character(char)
+    return mem
+
+
+@app.delete("/api/characters/{cid}/memories/{mid}")
+async def delete_char_memory(cid: str, mid: str):
+    char = storage.get_character(cid)
+    if not char:
+        raise HTTPException(404, "Character not found")
+    mems = char.get("memories", [])
+    kept = [m for m in mems if m.get("id") != mid]
+    if len(kept) == len(mems):
+        raise HTTPException(404, "Memory not found")
+    char["memories"] = kept
+    storage.save_character(char)
+    return {"ok": True}
+
+
+# --- relationship (per-story character↔user standing) -------------------------
+
+@app.get("/api/stories/{sid}/relationship")
+async def get_relationship(sid: str):
+    story = storage.get_story(sid)
+    if not story:
+        raise HTTPException(404, "Story not found")
+    rel = story.get("relationship") or relationship.default_relationship()
+    return {**rel, "band": relationship.band(rel.get("affinity", 0)),
+            "auto_relationship": (story.get("settings") or {}).get("auto_relationship", True),
+            "is_group": _is_group(story)}
+
+
+@app.put("/api/stories/{sid}/relationship")
+async def set_relationship(sid: str, edit: RelationshipEdit):
+    async with _lock(sid):
+        story = storage.get_story(sid)
+        if not story:
+            raise HTTPException(404, "Story not found")
+        rel = story.get("relationship") or relationship.default_relationship()
+        if edit.affinity is not None:
+            rel["affinity"] = relationship.clamp(int(edit.affinity), -100, 100)
+        if edit.status is not None:
+            rel["status"] = edit.status.strip()[:60]
+        rel["updated"] = time.time()
+        story["relationship"] = rel
+        storage.save_story(story)
+        return {**rel, "band": relationship.band(rel.get("affinity", 0))}
+
+
+# --- story objectives (quests / goals) ----------------------------------------
+
+@app.get("/api/stories/{sid}/objectives")
+async def get_objectives(sid: str):
+    story = storage.get_story(sid)
+    if not story:
+        raise HTTPException(404, "Story not found")
+    return {"objectives": story.get("objectives", []),
+            "auto_objectives": (story.get("settings") or {}).get("auto_objectives", True)}
+
+
+@app.post("/api/stories/{sid}/objectives")
+async def add_objective(sid: str, req: ObjectiveCreate):
+    text = (req.text or "").strip()
+    if not text:
+        raise HTTPException(400, "Objective text is empty.")
+    async with _lock(sid):
+        story = storage.get_story(sid)
+        if not story:
+            raise HTTPException(404, "Story not found")
+        objs = story.setdefault("objectives", [])
+        obj = objectives.default_objective(text)
+        objs.append(obj)
+        if len(objs) > objectives.OBJ_CAP:
+            del objs[:len(objs) - objectives.OBJ_CAP]  # bound growth; drop oldest
+        storage.save_story(story)
+        return {"ok": True, "objective": obj}
+
+
+@app.put("/api/stories/{sid}/objectives/{oid}")
+async def edit_objective(sid: str, oid: str, edit: ObjectiveEdit):
+    async with _lock(sid):
+        story = storage.get_story(sid)
+        if not story:
+            raise HTTPException(404, "Story not found")
+        obj = objectives.find(story.get("objectives", []), oid)
+        if not obj:
+            raise HTTPException(404, "Objective not found")
+        if edit.text is not None:
+            t = edit.text.strip()
+            if not t:
+                raise HTTPException(400, "Objective text is empty.")
+            obj["text"] = t[:objectives.MAX_OBJ_LEN]
+        if edit.status is not None:
+            if edit.status not in objectives.STATUSES:
+                raise HTTPException(400, "Invalid status.")
+            obj["status"] = edit.status
+        obj["updated"] = time.time()
+        storage.save_story(story)
+        return obj
+
+
+@app.delete("/api/stories/{sid}/objectives/{oid}")
+async def delete_objective(sid: str, oid: str):
+    async with _lock(sid):
+        story = storage.get_story(sid)
+        if not story:
+            raise HTTPException(404, "Story not found")
+        objs = story.get("objectives", [])
+        kept = [o for o in objs if o.get("id") != oid]
+        if len(kept) == len(objs):
+            raise HTTPException(404, "Objective not found")
+        story["objectives"] = kept
+        storage.save_story(story)
+        return {"ok": True}
 
 
 # --- branches (saved alternate timelines) -------------------------------------
@@ -1122,10 +1893,51 @@ async def remove_sampler_preset(pid: str):
     return {"ok": True}
 
 
+# --- background task lifecycle -----------------------------------------------
+# Hold strong references to long-lived background tasks: asyncio keeps only a weak
+# reference to a bare create_task(), so without this a loop can be garbage-collected
+# mid-run (ruff RUF006).
+_BG_TASKS: set = set()
+
+
+def _spawn_bg(coro):
+    t = asyncio.create_task(coro)
+    _BG_TASKS.add(t)
+    t.add_done_callback(_BG_TASKS.discard)
+    return t
+
+
+# --- auto chapter export ("morning save") ------------------------------------
+
+@app.on_event("startup")
+async def _start_auto_chapters():
+    """Opt-in daily export of every story to the chapters dir (RP_AUTO_CHAPTERS=1).
+    In accounts mode it iterates every user's scope so hosted stories aren't missed."""
+    if AUTO_CHAPTERS:
+        scopes_fn = (lambda: [u["id"] for u in auth.list_users()]) if auth.accounts_enabled() else None
+        _spawn_bg(chapters.auto_loop(_chapters_dir, CHAPTERS_HOUR, scopes_fn=scopes_fn))
+
+
+@app.on_event("startup")
+async def _start_vault_index():
+    """Index the Obsidian vault once at startup so world memory is ready. In
+    accounts mode this is skipped — each player's world memory is per-player and
+    builds on demand (their Reindex button / automatically after they export)."""
+    d = _vault_dir()
+    if d and not auth.accounts_enabled():
+        async def _bg():
+            try:
+                await vault.reindex(d, _embed_model(), OLLAMA_URL)
+            except Exception:
+                pass
+        _spawn_bg(_bg())
+
+
 # --- static UI ----------------------------------------------------------------
 
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
-app.mount("/avatars", StaticFiles(directory=str(storage.AVATAR_DIR)), name="avatars")
+# /avatars and /backgrounds are served by scope-aware routes above (per-user in
+# accounts mode), not static mounts, so one tester can't read another's media.
 
 
 @app.get("/")

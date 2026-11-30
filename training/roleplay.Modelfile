@@ -1,0 +1,27 @@
+# roleplay.Modelfile — the canonical Ollama recipe for the custom roleplay model.
+#
+# Build it on the PC where Ollama runs, from the folder that holds your quantized
+# GGUF (the export step writes model-Q4_K_M.gguf):
+#
+#   ollama create my-roleplayer -f roleplay.Modelfile
+#
+# Then pick "my-roleplayer" in the app (Settings -> Model). The app auto-applies
+# Nemo-tuned sampler defaults for that name and assembles its own rich per-story
+# system prompt, so the SYSTEM line below only matters for a bare
+# `ollama run my-roleplayer` outside the app.
+#
+# Mistral-Nemo [INST] chat template + the stop tokens Ollama needs to end a turn.
+FROM ./model-Q4_K_M.gguf
+TEMPLATE """{{- range $i, $m := .Messages }}
+{{- if eq $m.Role "user" }}[INST] {{ if and $.System (eq (len (slice $.Messages $i)) 1) }}{{ $.System }}
+
+{{ end }}{{ $m.Content }}[/INST]
+{{- else if eq $m.Role "assistant" }} {{ $m.Content }}</s>
+{{- end }}
+{{- end }}"""
+PARAMETER stop "[INST]"
+PARAMETER stop "[/INST]"
+PARAMETER stop "</s>"
+PARAMETER num_ctx 8192
+PARAMETER temperature 0.8
+SYSTEM """You are a creative, immersive roleplay partner. Stay in character and never break the fourth wall."""

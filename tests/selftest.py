@@ -33,6 +33,10 @@ TMP = Path(tempfile.mkdtemp(prefix="rp_test_"))
 import app.storage as storage  # noqa: E402
 storage.use_data_dir(TMP / "data")
 
+# The suite exercises per-story model selection, so keep the model-pin OFF by
+# default; test_integration flips it on in one block to verify the lock.
+os.environ["RP_MODEL"] = ""
+
 from app import cards, context, rag     # noqa: E402
 from app.samplers import preset_for, build_options, pick_sampler_fields, DEFAULTS  # noqa: E402
 
@@ -42,6 +46,8 @@ def test_samplers():
     s = preset_for("mistral-nemo:12b")
     check("preset: nemo min_p=0.08", s["min_p"] == 0.08)
     check("preset: cydonia repeat_penalty=1.0", preset_for("hf.co/x/Cydonia-24B")["repeat_penalty"] == 1.0)
+    check("preset: custom roleplay model tuned (name lacks 'nemo')",
+          preset_for("my-roleplayer:latest")["min_p"] == 0.08 and preset_for("my-roleplayer")["temperature"] == 0.8)
     check("preset: unknown falls back to defaults", preset_for("something-random")["temperature"] == DEFAULTS["temperature"])
     opts = build_options({"num_ctx": 16384, "temperature": 1.0, "keep_alive": "30m", "model": "x", "bogus": 1})
     check("build_options keeps num_ctx", opts.get("num_ctx") == 16384)
@@ -346,6 +352,395 @@ def test_storage_atomic():
     check("storage: atomic (no .tmp left)", not any(storage.CHAR_DIR.glob("*.tmp")))
 
 
+def test_memory_logic():
+    from app import memory
+    # merge: case-insensitive dedupe
+    mems = []
+    added = memory.merge_memories(mems, ["Sam fears fire.", "sam fears fire", "Aria owns a dagger."], "auto", 80)
+    check("memory: merge dedupes case-insensitively", len(added) == 2 and len(mems) == 2, str([m["text"] for m in mems]))
+    # containment guard: a near-duplicate (subset/superset) isn't re-added
+    added2 = memory.merge_memories(mems, ["Sam fears fire badly."], "auto", 80)
+    check("memory: containment guard blocks near-dupes", added2 == [], str([m["text"] for m in mems]))
+    # cap: drops oldest UNPINNED first, always keeps pinned
+    cap_list = []
+    for i in range(5):
+        memory.merge_memories(cap_list, [f"fact {i}"], "auto", 99)
+    cap_list[0]["pinned"] = True  # pin the oldest
+    memory.enforce_cap(cap_list, 3)
+    texts = [m["text"] for m in cap_list]
+    check("memory: cap keeps pinned + newest", "fact 0" in texts and "fact 4" in texts and len(cap_list) == 3, str(texts))
+    # tolerant JSON-array extraction
+    check("memory: parse array from fenced prose",
+          memory._extract_json_array('Sure!\n```json\n["a", "b"]\n```') == ["a", "b"])
+    check("memory: parse rejects non-array", memory._extract_json_array("no json here") is None)
+    # prompt rendering: pinned first, cross-scope dedupe, empty -> no block
+    story_m = [{"text": "Story fact.", "pinned": False, "created": 2}]
+    char_m = [{"text": "Pinned char fact.", "pinned": True, "created": 1}, {"text": "Story fact.", "created": 3}]
+    block = context.memories_block(story_m, char_m, "Aria", 1000)
+    check("memory: block lists pinned first", block.index("Pinned char fact.") < block.index("Story fact."), block)
+    check("memory: block dedupes across scopes", block.count("Story fact.") == 1, block)
+    check("memory: empty banks -> no block", context.memories_block([], [], "Aria", 1000) == "")
+
+
+def test_relationship_logic():
+    from app import relationship as rel
+    check("rel: band neutral", "neutral" in rel.band(0))
+    check("rel: band hostile", rel.band(-80) == "hostile and distrustful")
+    check("rel: band devoted", "attached" in rel.band(90))
+    check("rel: clamp bounds", rel.clamp(250, -100, 100) == 100 and rel.clamp(-250, -100, 100) == -100)
+    check("rel: parse object from prose",
+          (rel._extract_json_object('ok {"affinity_delta": 5, "status": "x"} tail') or {}).get("affinity_delta") == 5)
+    check("rel: parse rejects non-object", rel._extract_json_object("nope") is None)
+    # injection line: neutral+empty -> none; non-neutral -> band + status + both names
+    check("rel: line empty when neutral", context.relationship_line({"affinity": 0, "status": ""}, "Aria", "Sam") == "")
+    line = context.relationship_line({"affinity": 70, "status": "close friends"}, "Aria", "Sam")
+    check("rel: line carries band + status + names",
+          "Aria" in line and "Sam" in line and "close friends" in line and "attached" in line, line)
+
+
+def test_objectives_logic():
+    from app import objectives as obj
+    o1 = obj.default_objective("escape the city")
+    check("obj: default is active", o1["status"] == "active" and o1["text"] == "escape the city")
+    objs = [o1, {"id": "x", "text": "done one", "status": "done"}]
+    check("obj: active() filters to active", [o["id"] for o in obj.active(objs)] == [o1["id"]])
+    check("obj: parse object", (obj._extract_json_object('x {"completed":[1],"failed":[2]} y') or {}).get("completed") == [1])
+    check("obj: nums coerces ints/digit-strings", obj._nums([1, "2", "x", 3]) == [1, 2, 3])
+    check("obj: line empty when none active", context.objectives_line([{"text": "t", "status": "done"}], "Aria") == "")
+    oline = context.objectives_line([{"text": "find the key", "status": "active"},
+                                     {"text": "nope", "status": "failed"}], "Aria")
+    check("obj: line lists active only", "find the key" in oline and "nope" not in oline and "objective" in oline.lower(), oline)
+
+
+def test_writing_quality():
+    s = context.writing_directives({"style": "noir", "length": "brief", "vary_openings": False}, [])
+    check("writing: style + length injected",
+          "noir" in s.lower() and "paragraph" in s.lower() and "Writing direction" in s, s)
+    check("writing: unknown style ignored", context.writing_directives({"style": "zzz"}, []) == "")
+    hist = [{"role": "assistant", "content": "She smiles warmly at you there."},
+            {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": "She smiles again, softer now friend."}]
+    s2 = context.writing_directives({"vary_openings": True}, hist)
+    check("writing: vary-openings nudge lists recent openings",
+          "Vary your sentence openings" in s2 and "She smiles" in s2, s2)
+    check("writing: nothing to say -> empty",
+          context.writing_directives({"vary_openings": False}, hist) == "")
+    check("writing: recent_openings dedupes + limits",
+          context.recent_openings([{"role": "assistant", "content": "A b c d e"},
+                                    {"role": "assistant", "content": "A b c zz"}], n=3, words=3) == ["A b c"])
+
+
+def test_card_sections():
+    character = {"name": "GM", "description": "A game master.",
+                 "setting": "Kingdom of {{char}}; dark medieval; magic is rare.",
+                 "rules": "No modern tech. {{char}} introduces every NPC.",
+                 "intimate": "straight; experienced",
+                 "npcs": "The Ruler of Valen; the Guildmistress.",
+                 "about_user": "{{user}} just arrived and is a stranger.",
+                 "extra_notes": "Grimdark tone."}
+    built = context.assemble_prompt({"messages": [{"role": "user", "content": "hi"}]},
+                                    character, {"name": "Rook", "description": "a traveler"}, None, {"num_ctx": 8192})
+    sysmsg = built["messages"][0]["content"]
+    check("card: setting section + {{char}} resolved", "[SETTING]" in sysmsg and "Kingdom of GM" in sysmsg, sysmsg[-400:])
+    check("card: rules section injected", "[RULES]" in sysmsg and "No modern tech" in sysmsg)
+    check("card: intimate section injected", "[INTIMATE PROFILE]" in sysmsg and "experienced" in sysmsg)
+    check("card: other-characters section", "[OTHER CHARACTERS]" in sysmsg and "Guildmistress" in sysmsg)
+    check("card: about-{{user}} section resolved",
+          "[ABOUT Rook]" in sysmsg and "Rook just arrived" in sysmsg, sysmsg[-400:])
+    plain = context.assemble_prompt({"messages": []}, {"name": "Q", "description": "d"}, None, None, {"num_ctx": 8192})
+    check("card: no section labels when empty",
+          "[SETTING]" not in plain["messages"][0]["content"] and "[RULES]" not in plain["messages"][0]["content"])
+
+
+def test_gm_preset():
+    p = ROOT / "presets" / "characters" / "gm-valen.json"
+    check("preset: gm-valen bundled", p.exists())
+    gm = json.loads(p.read_text(encoding="utf-8"))
+    for k in ("setting", "about_user", "rules", "intimate", "npcs", "extra_notes", "greeting", "example_dialogue"):
+        check(f"preset: gm-valen has '{k}'", bool(gm.get(k)))
+    check("preset: gm-valen has alt greetings", isinstance(gm.get("alternate_greetings"), list) and len(gm["alternate_greetings"]) >= 1)
+    built = context.assemble_prompt({"messages": [{"role": "assistant", "content": gm["greeting"]}]},
+                                    gm, {"name": "Rook", "description": "a wanderer"}, None, {"num_ctx": 8192})
+    sysmsg = built["messages"][0]["content"]
+    check("preset: gm sections render", "[SETTING]" in sysmsg and "[RULES]" in sysmsg and "Kingdom of Valen" in sysmsg, sysmsg[-200:])
+    check("preset: gm macros fully resolve", "{{user}}" not in sysmsg and "{{char}}" not in sysmsg)
+
+
+def test_chapters():
+    from app import chapters
+    story = {"id": "cx1", "title": "The Fenwood Hunt", "character_name": "Yorsha", "tags": ["grimdark"],
+             "summaries": [{"text": "- Sam took a monster contract."}],
+             "memories": [{"text": "Sam is demon-touched.", "pinned": True}],
+             "objectives": [{"text": "Slay the fen-beast", "status": "done"},
+                            {"text": "Return the head", "status": "active"}],
+             "relationship": {"affinity": 20, "status": "wary allies"},
+             "messages": [{"role": "assistant", "content": "The trees watch."},
+                          {"role": "user", "content": "I draw my blade."}]}
+    md = chapters.chapter_markdown(story, {"name": "Yorsha"}, label="Chapter 1")
+    check("chapters: frontmatter + character", md.startswith("---") and "title:" in md and "Yorsha" in md)
+    check("chapters: tags include story tag", "grimdark" in md and "roleplay" in md)
+    check("chapters: established-facts section", "## Established facts" in md and "demon-touched" in md)
+    check("chapters: objectives as task list",
+          "- [x] Slay the fen-beast" in md and "- [ ] Return the head" in md)
+    check("chapters: relationship line", "wary allies" in md and "affinity 20" in md)
+    check("chapters: transcript turns",
+          "## Transcript" in md and "**You:** I draw my blade." in md and "**Yorsha:** The trees watch." in md)
+    check("chapters: label in heading", "Chapter 1 — The Fenwood Hunt" in md)
+    check("chapters: safe_name strips path chars",
+          "/" not in chapters.safe_name("a/b") and ":" not in chapters.safe_name("a:b") and bool(chapters.safe_name("")))
+    check("chapters: scheduler delay positive", chapters._seconds_until(8) > 0)
+
+
+def test_vault_logic():
+    import asyncio
+    from app import vault
+
+    # _clean: strip YAML frontmatter, collapse blank-line runs, keep the body
+    cleaned = vault._clean("---\ntitle: Lore\ntags: [a]\n---\nThe DRAGON sleeps.\n\n\n\nUnder the CASTLE.")
+    check("vault: _clean strips frontmatter", "title: Lore" not in cleaned and "The DRAGON sleeps." in cleaned, cleaned)
+    check("vault: _clean collapses blank runs", "\n\n\n" not in cleaned)
+
+    # scan: reads .md (incl. subdirs), ignores non-md, skips oversized, drops frontmatter
+    d = Path(tempfile.mkdtemp(prefix="rp_vault_"))
+    (d / "Dragon.md").write_text("---\nx: 1\n---\nThe DRAGON guards the CASTLE hoard.", encoding="utf-8")
+    (d / "notes.txt").write_text("ignored non-markdown", encoding="utf-8")
+    sub = d / "lore"; sub.mkdir()
+    (sub / "Market.md").write_text("The MARKET sells fish by the SHIP docks.", encoding="utf-8")
+    (d / "huge.md").write_text("x" * (vault.MAX_FILE_BYTES + 1), encoding="utf-8")
+    scanned = dict(vault.scan(d))
+    check("vault: scan finds md in subdirs", "Dragon" in scanned and "Market" in scanned, str(list(scanned)))
+    check("vault: scan ignores non-md", "notes" not in scanned)
+    check("vault: scan skips oversized file", "huge" not in scanned)
+    check("vault: scan drops frontmatter from body", "x: 1" not in scanned.get("Dragon", ""))
+    check("vault: scan of missing dir -> []", vault.scan(d / "nope") == [] and vault.scan(None) == [])
+
+    # chunk_note: word-bounded chunks, each tagged with its source note name
+    chunks = vault.chunk_note("Dragon", "word " * (vault.CHUNK_WORDS + 50))
+    check("vault: chunk_note splits long note",
+          len(chunks) == 2 and all(c.startswith("[Dragon] ") for c in chunks), str(len(chunks)))
+    check("vault: empty note -> no chunks", vault.chunk_note("Empty", "   ") == [])
+
+    # reindex + retrieve against a fake embed model (vocab-matched, like test_rag)
+    vocab = ["dragon", "castle", "ship", "forest", "king", "market"]
+
+    def fake_vec(t):
+        tl = t.lower()
+        return rag._normalize([1.0 if w in tl else 0.0 for w in vocab] + [0.05])
+
+    async def fake_embed(texts, model, url):
+        return [fake_vec(t) for t in texts]
+
+    orig = rag.embed_texts
+    rag.embed_texts = fake_embed
+    try:
+        n = asyncio.run(vault.reindex(d, "fake", "http://x"))
+        check("vault: reindex embeds every note", n >= 2, str(n))
+        check("vault: indexed_count reflects store", vault.indexed_count() == n)
+        block = asyncio.run(vault.retrieve("tell me about the dragon and its castle", "fake", "http://x", k=2))
+        check("vault: retrieve returns world-notes block",
+              block.startswith("[From your world notes]") and "DRAGON" in block, block[:80])
+        check("vault: retrieve tags the source note", "[Dragon]" in block, block[:120])
+        # a query that shares no vocabulary falls below the similarity floor -> nothing
+        empty = asyncio.run(vault.retrieve("zebra umbrella pancake", "fake", "http://x", k=2))
+        check("vault: unrelated query retrieves nothing", empty == "", empty[:80])
+        # empty query is a no-op even with a populated store
+        check("vault: blank query -> no block", asyncio.run(vault.retrieve("   ", "fake", "http://x")) == "")
+    finally:
+        rag.embed_texts = orig
+
+
+def test_worldvault_logic():
+    from app import worldvault
+    # a character with GM sections, a lorebook, and a story that uses both
+    ch = storage.save_character({"name": "Rowan Vex", "description": "A fen-witch.",
+                                 "setting": "The Fenwood, where {{char}} keeps the old pacts.",
+                                 "rules": "{{char}} never lies outright.", "npcs": "The Toll-Keeper."})
+    book = storage.save_lorebook({"name": "Fen lore", "entries": [
+        {"keys": ["The Covenant"], "content": "An old pact binds the fen."},
+        {"keys": [], "content": ""}]})   # the empty entry must be skipped
+    st = storage.save_story({"title": "The Fenwood Hunt", "character_id": ch["id"],
+                             "character_name": "Rowan Vex", "lorebook_id": book["id"],
+                             "memories": [{"text": "Rowan is demon-touched.", "pinned": True}],
+                             "objectives": [{"text": "Slay the fen-beast", "status": "done"},
+                                            {"text": "Return the head", "status": "active"}],
+                             "messages": [{"role": "assistant", "content": "The trees watch."},
+                                          {"role": "user", "content": "I draw my blade."}]})
+    d = Path(tempfile.mkdtemp(prefix="rp_world_"))
+    summary = worldvault.export_world(d, "Rowan's Reach", story_ids=[st["id"]])
+    wdir = d / "Worlds" / "Rowan's Reach"
+    check("world: summary counts",
+          summary["characters"] == 1 and summary["chapters"] == 1 and summary["lore"] == 1, str(summary))
+    check("world: folder structure written",
+          (wdir / "_World.md").exists() and (wdir / "Characters" / "Rowan Vex.md").exists()
+          and (wdir / "Lore" / "The Covenant.md").exists())
+    chapter_files = list((wdir / "Chapters").glob("*.md"))
+    check("world: one chapter note written", len(chapter_files) == 1, str(chapter_files))
+
+    hub = (wdir / "_World.md").read_text(encoding="utf-8")
+    check("world: hub links character (path-qualified)",
+          "[[Worlds/Rowan's Reach/Characters/Rowan Vex|Rowan Vex]]" in hub, hub)
+    check("world: hub links lore", "Lore/The Covenant|The Covenant]]" in hub, hub)
+    check("world: hub lists established facts", "demon-touched" in hub)
+    check("world: hub objectives task list",
+          "- [x] Slay the fen-beast" in hub and "- [ ] Return the head" in hub, hub)
+
+    chtxt = (wdir / "Characters" / "Rowan Vex.md").read_text(encoding="utf-8")
+    check("world: character frontmatter world + type",
+          'world: "Rowan\'s Reach"' in chtxt and "type: character" in chtxt, chtxt[:200])
+    check("world: character backlink to hub", "[[Worlds/Rowan's Reach/_World|Rowan's Reach]]" in chtxt)
+    check("world: character GM sections + macro resolved",
+          "## Setting" in chtxt and "The Fenwood, where Rowan Vex keeps" in chtxt and "## Rules" in chtxt, chtxt)
+
+    chap = chapter_files[0].read_text(encoding="utf-8")
+    check("world: chapter carries world + backlinks",
+          'world: "Rowan\'s Reach"' in chap and "Part of [[_World|Rowan's Reach]]" in chap
+          and "[[Rowan Vex]]" in chap, chap[:300])
+    check("world: chapter has transcript", "**You:** I draw my blade." in chap)
+
+    gx = (d / "_Galaxy.md").read_text(encoding="utf-8")
+    check("world: galaxy index links the world", "[[Worlds/Rowan's Reach/_World|Rowan's Reach]]" in gx, gx)
+    # a second world joins the galaxy index alongside the first
+    worldvault.export_world(d, "Second Sphere", story_ids=[st["id"]])
+    gx2 = (d / "_Galaxy.md").read_text(encoding="utf-8")
+    check("world: galaxy lists multiple worlds",
+          "Rowan's Reach/_World|Rowan's Reach]]" in gx2 and "Second Sphere/_World|Second Sphere]]" in gx2, gx2)
+
+    # _dedupe_bases: a real "(2)" title must not collide with a generated disambiguator
+    bases = [b for b, _ in worldvault._dedupe_bases(["Rowan", "Rowan", "Rowan (2)"])]
+    check("world: dedupe bases stay filesystem-unique", len(set(bases)) == 3, str(bases))
+
+    # colliding character names -> distinct note files, and chapter backlinks must
+    # target the allocated base (not the raw name, which would point at the wrong note)
+    ca = storage.save_character({"name": "Echo", "description": "first"})
+    cb = storage.save_character({"name": "Echo", "description": "second"})
+    s_a = storage.save_story({"title": "A tale", "character_id": ca["id"], "character_name": "Echo",
+                              "messages": [{"role": "user", "content": "hi a"}]})
+    s_b = storage.save_story({"title": "B tale", "character_id": cb["id"], "character_name": "Echo",
+                              "messages": [{"role": "user", "content": "hi b"}]})
+    d2 = Path(tempfile.mkdtemp(prefix="rp_collide_"))
+    worldvault.export_world(d2, "Twin Echoes", story_ids=[s_a["id"], s_b["id"]])
+    cdir = d2 / "Worlds" / "Twin Echoes"
+    check("world: colliding char names get distinct notes",
+          (cdir / "Characters" / "Echo.md").exists() and (cdir / "Characters" / "Echo (2).md").exists())
+    # Verify each chapter backlinks to ITS OWN character's note, not merely that both
+    # links exist: map character -> allocated base via its unique description, and
+    # chapter -> text via its unique message, then check the pairing holds.
+    def _link(base):
+        return "[[Echo]]" if base == "Echo" else "[[Echo (2)|Echo]]"
+    ca_base = "Echo" if "first" in (cdir / "Characters" / "Echo.md").read_text(encoding="utf-8") else "Echo (2)"
+    cb_base = "Echo (2)" if ca_base == "Echo" else "Echo"
+    chaps = {}
+    for p in (cdir / "Chapters").glob("*.md"):
+        t = p.read_text(encoding="utf-8")
+        chaps["A" if "hi a" in t else "B"] = t
+    check("world: each chapter backlinks to its own character's note",
+          _link(ca_base) in chaps.get("A", "") and _link(cb_base) in chaps.get("B", ""),
+          f"A->{ca_base} B->{cb_base}; chapters={list(chaps)}")
+
+
+def test_llm_backend():
+    from app import llm
+    for k in ("RP_MODEL_BACKEND", "RP_EMBED_BACKEND", "RP_MONTHLY_TOKEN_CAP",
+              "RP_OPENAI_SEND_EXTRA_SAMPLERS"):
+        os.environ.pop(k, None)
+    # backend selection
+    check("llm: default backend ollama", llm.backend() == "ollama")
+    os.environ["RP_MODEL_BACKEND"] = "openrouter"
+    check("llm: openrouter -> openai backend", llm.backend() == "openai")
+    check("llm: embed backend follows chat", llm.embed_backend() == "openai")
+    os.environ["RP_EMBED_BACKEND"] = "ollama"
+    check("llm: embed backend override (hybrid)", llm.embed_backend() == "ollama")
+    os.environ.pop("RP_EMBED_BACKEND", None)
+    os.environ.pop("RP_MODEL_BACKEND", None)
+    # option translation: Ollama knobs -> OpenAI params (+ OpenRouter extras)
+    opts = llm._openai_options({"temperature": 0.8, "top_p": 0.9, "num_predict": 200,
+                                "min_p": 0.08, "top_k": 40, "repeat_penalty": 1.1,
+                                "num_ctx": 8192, "keep_alive": "30m"})
+    check("llm: translate temp/top_p/max_tokens",
+          opts.get("temperature") == 0.8 and opts.get("top_p") == 0.9 and opts.get("max_tokens") == 200, str(opts))
+    check("llm: translate extras (OpenRouter)",
+          opts.get("min_p") == 0.08 and opts.get("top_k") == 40 and opts.get("repetition_penalty") == 1.1, str(opts))
+    check("llm: drops non-API keys", "num_ctx" not in opts and "keep_alive" not in opts)
+    os.environ["RP_OPENAI_SEND_EXTRA_SAMPLERS"] = "0"
+    strict = llm._openai_options({"temperature": 0.7, "min_p": 0.08, "top_k": 40})
+    check("llm: strict mode omits extras",
+          "min_p" not in strict and "top_k" not in strict and strict.get("temperature") == 0.7, str(strict))
+    os.environ.pop("RP_OPENAI_SEND_EXTRA_SAMPLERS", None)
+    # spend cap: usage accounting + ceiling
+    try:
+        (storage.DATA / "usage.json").unlink()
+    except OSError:
+        pass
+    check("llm: no cap by default", llm.cap() == 0 and llm.over_cap() is False)
+    llm._record(10, 5)
+    p, c = llm.usage_this_month()
+    check("llm: usage recorded", p == 10 and c == 5, f"{p},{c}")
+    os.environ["RP_MONTHLY_TOKEN_CAP"] = "10"
+    check("llm: over_cap trips past ceiling", llm.over_cap() is True)
+    os.environ["RP_MONTHLY_TOKEN_CAP"] = "100"
+    check("llm: under cap ok", llm.over_cap() is False)
+    os.environ.pop("RP_MONTHLY_TOKEN_CAP", None)
+    # Ollama auth headers — reach YOUR OWN model over a secured tunnel
+    for k in ("RP_OLLAMA_API_KEY", "RP_OLLAMA_HEADERS"):
+        os.environ.pop(k, None)
+    check("llm: no ollama headers by default", llm._ollama_headers() is None)
+    os.environ["RP_OLLAMA_API_KEY"] = "secret"
+    check("llm: ollama bearer header",
+          (llm._ollama_headers() or {}).get("Authorization") == "Bearer secret")
+    os.environ["RP_OLLAMA_HEADERS"] = "CF-Access-Client-Id: id1, CF-Access-Client-Secret: sec1"
+    h = llm._ollama_headers() or {}
+    check("llm: ollama custom headers parsed (+ bearer)",
+          h.get("CF-Access-Client-Id") == "id1" and h.get("CF-Access-Client-Secret") == "sec1"
+          and h.get("Authorization") == "Bearer secret", str(h))
+    os.environ.pop("RP_OLLAMA_API_KEY", None)
+    os.environ.pop("RP_OLLAMA_HEADERS", None)
+    try:
+        (storage.DATA / "usage.json").unlink()   # don't skew the integration cap test
+    except OSError:
+        pass
+
+
+def test_storage_scope():
+    # default (unscoped) layout is unchanged — writes stay flat under data/
+    c0 = storage.save_character({"name": "Default Char", "description": "d"})
+    check("scope: default write stays flat",
+          (storage.CHAR_DIR / f"{c0['id']}.json").exists() and storage.get_scope() is None)
+    # scope to a user -> an isolated store under data/users/<uid>/
+    tok = storage.set_scope("alice")
+    try:
+        ca = storage.save_character({"name": "Alice Char", "description": "a"})
+        check("scope: scoped write lands under users/<uid>/",
+              (storage.DATA / "users" / "alice" / "characters" / f"{ca['id']}.json").exists())
+        check("scope: scoped read sees own doc", storage.get_character(ca["id"]) is not None)
+        names = [c["name"] for c in storage.list_characters()]
+        check("scope: scoped list is isolated",
+              "Alice Char" in names and "Default Char" not in names, str(names))
+    finally:
+        storage.reset_scope(tok)
+    names0 = [c["name"] for c in storage.list_characters()]
+    check("scope: default list doesn't see scoped docs",
+          "Default Char" in names0 and "Alice Char" not in names0, str(names0))
+    # two users are isolated from each other, even at the same doc id
+    with storage.using_scope("bob"):
+        storage.save_story({"id": "scopestory", "title": "Bob story", "messages": []})
+        check("scope: bob sees his story", storage.get_story("scopestory") is not None)
+    with storage.using_scope("carol"):
+        check("scope: carol can't see bob's story (same id)", storage.get_story("scopestory") is None)
+    # vectors scope too
+    with storage.using_scope("dave"):
+        storage.save_vec("vx", {"model": "m", "chunks": [{"key": "k", "text": "t", "vec": [1.0]}]})
+        check("scope: scoped vector isolated",
+              storage.get_vec("vx") is not None
+              and (storage.DATA / "users" / "dave" / "vectors" / "vx.json").exists())
+    check("scope: default has no scoped vector", storage.get_vec("vx") is None)
+    # an unsafe uid can't escape the store — it falls back to the flat layout
+    tok2 = storage.set_scope("../evil")
+    try:
+        check("scope: unsafe uid -> no scope (no traversal)", storage.get_scope() is None)
+    finally:
+        storage.reset_scope(tok2)
+
+
 # ============================================================ integration test
 
 _last_payload = {}
@@ -384,6 +779,16 @@ def _start_fake_ollama(port):
                     '{"name":"Ember","description":"A fire mage.","personality":"Bold.",'
                     '"scenario":"A ruined tower.","greeting":"*flames flicker* Hello."}')},
                     "done": True})
+            if "memory archivist" in sysmsg:     # memory-extraction path -> JSON array
+                return JSONResponse({"message": {"content":
+                    '["Sam is a tired traveler.", "Aria runs the tavern on a rainy night."]'},
+                    "done": True})
+            if "track the emotional arc" in sysmsg:   # relationship-assessment path -> JSON object
+                return JSONResponse({"message": {"content":
+                    '{"affinity_delta": 8, "status": "budding trust", "mood": "Happy", "reason": "shared a warm moment"}'},
+                    "done": True})
+            if "objective tracker" in sysmsg:         # objective-assessment path -> JSON object
+                return JSONResponse({"message": {"content": '{"completed": [1], "failed": []}'}, "done": True})
             return JSONResponse({"message": {"content": "- A thing happened."}, "done": True})
         _last_payload.clear()
         _last_payload.update(body)  # record only the streaming RP request
@@ -398,6 +803,55 @@ def _start_fake_ollama(port):
             yield json.dumps({"message": {"content": ""}, "done": True,
                               "prompt_eval_count": 123, "eval_count": 45}) + "\n"
         return StreamingResponse(gen(), media_type="application/x-ndjson")
+
+    # --- OpenAI-compatible surface (so the same server doubles as a cloud API) --
+    def _assistant_content(messages):
+        sysmsg = (messages or [{}])[0].get("content", "")
+        if "design characters" in sysmsg:
+            return ('{"name":"Ember","description":"A fire mage.","personality":"Bold.",'
+                    '"scenario":"A ruined tower.","greeting":"*flames flicker* Hello."}')
+        if "memory archivist" in sysmsg:
+            return '["Sam is a tired traveler.", "Aria runs the tavern on a rainy night."]'
+        if "track the emotional arc" in sysmsg:
+            return '{"affinity_delta": 8, "status": "budding trust", "mood": "Happy", "reason": "x"}'
+        if "objective tracker" in sysmsg:
+            return '{"completed": [1], "failed": []}'
+        return "- A thing happened."
+
+    @fake.get("/v1/models")
+    async def oai_models():
+        return {"data": [{"id": "openrouter/test-model"}, {"id": "mistral-nemo:12b"}]}
+
+    @fake.post("/v1/embeddings")
+    async def oai_embed(request: Request):
+        body = await request.json()
+        inp = body.get("input") or []
+        if isinstance(inp, str):
+            inp = [inp]
+        vocab = ["dragon", "castle", "ship", "forest", "king", "market"]
+
+        def vec(t):
+            tl = t.lower()
+            return [1.0 if w in tl else 0.0 for w in vocab] + [0.05]
+        return {"data": [{"embedding": vec(t)} for t in inp]}
+
+    @fake.post("/v1/chat/completions")
+    async def oai_chat(request: Request):
+        body = await request.json()
+        messages = body.get("messages") or []
+        if not body.get("stream"):
+            return JSONResponse({"choices": [{"message": {"content": _assistant_content(messages)}}],
+                                 "usage": {"prompt_tokens": 7, "completion_tokens": 5}})
+        _last_payload.clear()
+        _last_payload.update(body)
+
+        async def gen():
+            for tok in ["*She ", "smiles.* ", "\"Hello", " there.\""]:
+                yield "data: " + json.dumps({"choices": [{"delta": {"content": tok}}]}) + "\n\n"
+            yield "data: " + json.dumps({"choices": [{"delta": {}}],
+                                         "usage": {"prompt_tokens": 11, "completion_tokens": 4}}) + "\n\n"
+            yield "data: [DONE]\n\n"
+        return StreamingResponse(gen(), media_type="text/event-stream")
 
     config = uvicorn.Config(fake, host="127.0.0.1", port=port, log_level="error")
     server = uvicorn.Server(config)
@@ -456,6 +910,24 @@ def test_integration():
           str(_last_payload.get("options")))
     check("api: min_p sent to ollama", _last_payload.get("options", {}).get("min_p") == 0.08)
     check("api: real token counts returned", done and done[0].get("prompt_tokens") == 123)
+
+    # --- model lock: RP_MODEL pins the roleplay model server-side --------------
+    os.environ["RP_MODEL"] = "my-roleplayer"
+    try:
+        ms = client.get("/api/models").json()
+        check("api: lock exposes only the pinned model",
+              ms.get("models") == ["my-roleplayer"] and ms.get("locked") == "my-roleplayer", str(ms))
+        check("api: presets resolve to the pinned model",
+              client.get("/api/presets?model=something-else").json().get("model") == "my-roleplayer")
+        # a story that stored a DIFFERENT model must still generate with the pinned one
+        lk = client.post("/api/stories", json={"title": "Locked", "character_id": char["id"],
+                                               "character_name": "Aria", "model": "mistral-nemo:12b",
+                                               "messages": [{"role": "assistant", "content": "hi"}]}).json()
+        client.post("/api/chat", json={"story_id": lk["id"], "action": "send", "user_message": "hello"})
+        check("api: pinned model reaches Ollama, not the story's stored model",
+              _last_payload.get("model") == "my-roleplayer", str(_last_payload.get("model")))
+    finally:
+        os.environ["RP_MODEL"] = ""
 
     # server persisted both turns
     story2 = client.get(f"/api/stories/{story['id']}").json()
@@ -543,11 +1015,17 @@ def test_integration():
         big.append({"role": "assistant", "content": f"the day is calm, {i}"})
     rstory = client.post("/api/stories", json={"title": "RAG", "character_id": char["id"],
                                                "character_name": "Aria", "model": "mistral-nemo:12b", "messages": big}).json()
-    client.put(f"/api/stories/{rstory['id']}/meta", json={"settings": {"rag_enabled": True, "embed_model": "fake-embed"}})
+    # rag_enabled is NOT set -> it must be ON by default (embed_model points at the fake embedder).
+    client.put(f"/api/stories/{rstory['id']}/meta", json={"settings": {"embed_model": "fake-embed"}})
     client.post("/api/chat", json={"story_id": rstory["id"], "action": "send", "user_message": "tell me about the dragon"})
     sent = " ".join(m.get("content", "") for m in _last_payload.get("messages", []))
-    check("api: RAG injects a relevant earlier moment",
+    check("api: RAG is ON by default and injects a relevant earlier moment",
           "Relevant earlier moments" in sent and "DRAGON" in sent, sent[:120])
+    # ...but can still be turned off per story
+    client.put(f"/api/stories/{rstory['id']}/meta", json={"settings": {"rag_enabled": False, "embed_model": "fake-embed"}})
+    client.post("/api/chat", json={"story_id": rstory["id"], "action": "send", "user_message": "tell me about the dragon again"})
+    sent_off = " ".join(m.get("content", "") for m in _last_payload.get("messages", []))
+    check("api: RAG can still be turned off per story", "Relevant earlier moments" not in sent_off, sent_off[:120])
 
     # group scene: attribution + roster + routing
     bob = client.post("/api/characters", json={"name": "Bob", "description": "A bard.", "greeting": "Hi, I'm Bob."}).json()
@@ -700,6 +1178,585 @@ def test_integration():
     check("api: export header strips control chars",
           ctr.status_code == 200 and "\n" not in cd and "\r" not in cd and "BadName.md" in cd, repr(cd[:90]))
 
+    # --- tags + pinning + scene backgrounds ---------------------------------
+    # Story tags: set via meta, surfaced in the lightweight list summary.
+    tstory = client.post("/api/stories", json={"title": "Tagged", "character_id": char["id"],
+                                               "character_name": "Aria", "model": "mistral-nemo:12b",
+                                               "messages": [{"role": "assistant", "content": "hi"}]}).json()
+    client.put(f"/api/stories/{tstory['id']}/meta", json={"tags": ["fantasy", "slow-burn"]})
+    summ = next((s for s in client.get("/api/stories").json() if s["id"] == tstory["id"]), {})
+    check("api: story tags saved + listed", summ.get("tags") == ["fantasy", "slow-burn"], str(summ.get("tags")))
+
+    # Pinned stories sort ahead of a more-recently-updated unpinned one.
+    client.put(f"/api/stories/{tstory['id']}/meta", json={"pinned": True})
+    client.put(f"/api/stories/{istory['id']}/meta", json={"mood": "Calm"})  # make istory the newest
+    listed = client.get("/api/stories").json()
+    check("api: pinned story sorts first", listed and listed[0]["id"] == tstory["id"], str([s["id"] for s in listed[:3]]))
+    check("api: story list carries pinned flag",
+          next(s for s in listed if s["id"] == tstory["id"])["pinned"] is True)
+
+    # Pinned characters sort ahead of unpinned ones (not just alphabetical).
+    bobfull = client.get(f"/api/characters/{bob['id']}").json()
+    client.put(f"/api/characters/{bob['id']}", json={**bobfull, "pinned": True})
+    cnames = [c["name"] for c in client.get("/api/characters").json()]
+    check("api: pinned character sorts first", cnames and cnames[0] == "Bob", str(cnames[:4]))
+
+    # Scene background: upload (reusing the valid PNG bytes), serve, cap, clear.
+    bgset = client.post(f"/api/stories/{tstory['id']}/background",
+                        json={"data_b64": base64.b64encode(png).decode(), "ext": "png"}).json()
+    check("api: background set", bgset.get("background_image") == f"/backgrounds/{tstory['id']}.png",
+          str(bgset.get("background_image")))
+    check("api: background served", client.get(bgset["background_image"]).status_code == 200)
+    check("api: background surfaces in story list (for hub cards)",
+          next((s for s in client.get("/api/stories").json() if s["id"] == tstory["id"]), {}).get("background_image")
+          == bgset["background_image"])
+    over = client.post(f"/api/stories/{tstory['id']}/background",
+                       json={"data_b64": base64.b64encode(b"x" * (main.MAX_BG_BYTES + 1)).decode(), "ext": "png"})
+    check("api: oversized background rejected", over.status_code == 400, str(over.status_code))
+    bad_ext = client.post(f"/api/stories/{tstory['id']}/background",
+                          json={"data_b64": base64.b64encode(png).decode(), "ext": "exe"})
+    check("api: background rejects bad ext", bad_ext.status_code == 400, str(bad_ext.status_code))
+    cleared = client.delete(f"/api/stories/{tstory['id']}/background").json()
+    check("api: background cleared", cleared.get("background_image") is None)
+    check("api: background file removed", not list(storage.BG_DIR.glob(f"{tstory['id']}.*")))
+    # a missing story id can't set a background (and can't escape the store)
+    check("api: background on missing story -> 404",
+          client.post("/api/stories/nope/background",
+                      json={"data_b64": base64.b64encode(png).decode(), "ext": "png"}).status_code == 404)
+
+    # --- durable memory: CRUD + injection + auto-capture --------------------
+    mstory = client.post("/api/stories", json={"title": "Mem", "character_id": char["id"],
+                                               "character_name": "Aria", "model": "mistral-nemo:12b",
+                                               "messages": [{"role": "assistant", "content": "Welcome in."}]}).json()
+    m1 = client.post(f"/api/stories/{mstory['id']}/memories", json={"text": "Sam prefers tea over ale."}).json()
+    check("api: add story memory", m1.get("ok") and m1["memory"]["text"] == "Sam prefers tea over ale.")
+    mid = m1["memory"]["id"]
+    client.put(f"/api/stories/{mstory['id']}/memories/{mid}", json={"pinned": True})
+    got = client.get(f"/api/stories/{mstory['id']}/memories").json()
+    check("api: story memory pinned + listed", got["story"] and got["story"][0]["pinned"] is True)
+    check("api: memories endpoint exposes character scope", got["character_id"] == char["id"])
+    # a pinned memory is injected into the assembled prompt
+    dbg = client.get(f"/api/debug/prompt?story_id={mstory['id']}").json()
+    allc = "\n".join(m["content"] for m in dbg["messages"])
+    check("api: memory injected into prompt", "Sam prefers tea over ale." in allc and "remembers" in allc, allc[:200])
+    check("api: debug reports memories_injected", dbg["debug"].get("memories_injected", 0) >= 1)
+    client.put(f"/api/stories/{mstory['id']}/memories/{mid}", json={"text": "Sam loves strong tea."})
+    check("api: story memory edited",
+          client.get(f"/api/stories/{mstory['id']}/memories").json()["story"][0]["text"] == "Sam loves strong tea.")
+    check("api: delete story memory",
+          client.delete(f"/api/stories/{mstory['id']}/memories/{mid}").json().get("ok"))
+    check("api: story memory gone", client.get(f"/api/stories/{mstory['id']}/memories").json()["story"] == [])
+    # character-scope memory CRUD (persists across that character's stories)
+    cm = client.post(f"/api/characters/{char['id']}/memories", json={"text": "Aria keeps a cat named Soot."}).json()
+    check("api: add character memory", cm.get("ok") and cm["memory"]["text"].startswith("Aria keeps a cat"))
+    check("api: character memory shows for its stories",
+          any(x["text"].startswith("Aria keeps a cat")
+              for x in client.get(f"/api/stories/{mstory['id']}/memories").json()["character"]))
+    client.delete(f"/api/characters/{char['id']}/memories/{cm['memory']['id']}")
+    check("api: character memory deleted",
+          not any(x["text"].startswith("Aria keeps a cat")
+                  for x in client.get(f"/api/stories/{mstory['id']}/memories").json()["character"]))
+
+    # auto-capture: once enough new turns accumulate, the model extracts facts
+    # into BOTH the story and the character's lasting bank, and advances a cursor.
+    seed = [{"role": "assistant", "content": "Welcome in."}]
+    for i in range(4):
+        seed.append({"role": "user", "content": f"line {i}"})
+        seed.append({"role": "assistant", "content": f"reply {i}"})
+    astory = client.post("/api/stories", json={"title": "Auto", "character_id": bob["id"],
+                                               "character_name": "Bob", "model": "mistral-nemo:12b",
+                                               "messages": seed}).json()
+    r = client.post("/api/chat", json={"story_id": astory["id"], "action": "send", "user_message": "tell me more"})
+    done = [json.loads(l[6:]) for l in r.text.splitlines() if l.startswith("data: ") and '"done"' in l]
+    check("api: auto-memory flagged on the turn", done and done[-1].get("memorized") is True, r.text[-200:])
+    amem = client.get(f"/api/stories/{astory['id']}/memories").json()
+    check("api: auto-memory stored on the story",
+          any("tired traveler" in m["text"] for m in amem["story"]), str(amem["story"]))
+    check("api: auto-memory persisted to the character bank",
+          any("tired traveler" in m["text"] for m in amem["character"]), str(amem["character"]))
+    check("api: memory cursor advanced",
+          client.get(f"/api/stories/{astory['id']}").json().get("memory_cursor", 0) >= 9)
+    # auto_memory OFF halts extraction (cursor frozen)
+    client.put(f"/api/stories/{astory['id']}/meta", json={"settings": {"auto_memory": False}})
+    cursor_before = client.get(f"/api/stories/{astory['id']}").json().get("memory_cursor", 0)
+    client.post("/api/chat", json={"story_id": astory["id"], "action": "send", "user_message": "and then?"})
+    check("api: auto-memory off halts extraction",
+          client.get(f"/api/stories/{astory['id']}").json().get("memory_cursor", 0) == cursor_before)
+
+    # --- relationship: default, manual set + clamp, injection, auto-evolve --
+    rstory2 = client.post("/api/stories", json={"title": "Rel", "character_id": char["id"],
+                                                "character_name": "Aria", "model": "mistral-nemo:12b",
+                                                "messages": [{"role": "assistant", "content": "Welcome in."}]}).json()
+    rel0 = client.get(f"/api/stories/{rstory2['id']}/relationship").json()
+    check("api: relationship defaults to neutral", rel0["affinity"] == 0 and bool(rel0.get("band")), str(rel0))
+    relset = client.put(f"/api/stories/{rstory2['id']}/relationship",
+                        json={"affinity": 150, "status": "sworn enemies"}).json()
+    check("api: relationship affinity clamped to 100", relset["affinity"] == 100, str(relset["affinity"]))
+    check("api: relationship status set", relset["status"] == "sworn enemies")
+    dbg2 = client.get(f"/api/debug/prompt?story_id={rstory2['id']}").json()
+    allc2 = "\n".join(m["content"] for m in dbg2["messages"])
+    check("api: relationship injected into prompt", "sworn enemies" in allc2 and "feels about" in allc2, allc2[:200])
+
+    # auto-evolution: enough new turns -> affinity delta + status + mood drift
+    seed2 = [{"role": "assistant", "content": "Welcome in."}]
+    for i in range(3):
+        seed2.append({"role": "user", "content": f"kind word {i}"})
+        seed2.append({"role": "assistant", "content": f"reply {i}"})
+    estory = client.post("/api/stories", json={"title": "Evolve", "character_id": char["id"],
+                                               "character_name": "Aria", "model": "mistral-nemo:12b",
+                                               "messages": seed2}).json()
+    er = client.post("/api/chat", json={"story_id": estory["id"], "action": "send", "user_message": "I help you tidy up"})
+    edone = [json.loads(l[6:]) for l in er.text.splitlines() if l.startswith("data: ") and '"done"' in l]
+    check("api: relationship returned on the turn", edone and bool(edone[-1].get("relationship")), er.text[-200:])
+    efetched = client.get(f"/api/stories/{estory['id']}").json()
+    check("api: affinity evolved upward", efetched.get("relationship", {}).get("affinity") == 8, str(efetched.get("relationship")))
+    check("api: status evolved", efetched.get("relationship", {}).get("status") == "budding trust")
+    check("api: mood drifted from assessment", efetched.get("mood") == "Happy", str(efetched.get("mood")))
+    check("api: rel cursor advanced", efetched.get("rel_cursor", 0) >= 7)
+    client.put(f"/api/stories/{estory['id']}/meta", json={"settings": {"auto_relationship": False}})
+    cb = client.get(f"/api/stories/{estory['id']}").json().get("rel_cursor", 0)
+    # Cross the REL_EVERY (6) new-message threshold: 4 exchanges = 8 messages. With the
+    # toggle off the cursor must NOT advance (2 messages alone wouldn't prove the gate).
+    for i in range(4):
+        client.post("/api/chat", json={"story_id": estory["id"], "action": "send", "user_message": f"and more {i}"})
+    check("api: auto-relationship off halts evolution",
+          client.get(f"/api/stories/{estory['id']}").json().get("rel_cursor", 0) == cb)
+    grel = client.get(f"/api/stories/{gstory['id']}/relationship").json()
+    check("api: group story relationship flagged is_group", grel.get("is_group") is True)
+
+    # --- objectives: CRUD + injection + auto-resolve ------------------------
+    ostory = client.post("/api/stories", json={"title": "Obj", "character_id": char["id"],
+                                               "character_name": "Aria", "model": "mistral-nemo:12b",
+                                               "messages": [{"role": "assistant", "content": "Welcome in."}]}).json()
+    o1 = client.post(f"/api/stories/{ostory['id']}/objectives", json={"text": "Find the hidden key."}).json()
+    check("api: add objective (active)", o1.get("ok") and o1["objective"]["status"] == "active")
+    oid = o1["objective"]["id"]
+    listed = client.get(f"/api/stories/{ostory['id']}/objectives").json()
+    check("api: objective listed + auto flag",
+          listed["objectives"][0]["id"] == oid and listed.get("auto_objectives") is True)
+    dbg3 = client.get(f"/api/debug/prompt?story_id={ostory['id']}").json()
+    allc3 = "\n".join(m["content"] for m in dbg3["messages"])
+    check("api: active objective injected into prompt",
+          "Find the hidden key." in allc3 and "objective" in allc3.lower(), allc3[:200])
+    client.put(f"/api/stories/{ostory['id']}/objectives/{oid}", json={"status": "done"})
+    check("api: objective status set",
+          client.get(f"/api/stories/{ostory['id']}/objectives").json()["objectives"][0]["status"] == "done")
+    dbg3b = client.get(f"/api/debug/prompt?story_id={ostory['id']}").json()
+    check("api: a done objective is not injected",
+          not any("Find the hidden key." in m["content"] for m in dbg3b["messages"]))
+    check("api: invalid objective status rejected",
+          client.put(f"/api/stories/{ostory['id']}/objectives/{oid}", json={"status": "bogus"}).status_code == 400)
+    check("api: delete objective", client.delete(f"/api/stories/{ostory['id']}/objectives/{oid}").json().get("ok"))
+    check("api: objective gone", client.get(f"/api/stories/{ostory['id']}/objectives").json()["objectives"] == [])
+
+    # auto-resolve: an active objective + enough turns -> the model marks it done
+    aseed = [{"role": "assistant", "content": "The gate looms."}]
+    for i in range(2):
+        aseed.append({"role": "user", "content": f"I search {i}"})
+        aseed.append({"role": "assistant", "content": f"you look around {i}"})
+    aostory = client.post("/api/stories", json={"title": "AObj", "character_id": char["id"],
+                                                "character_name": "Aria", "model": "mistral-nemo:12b",
+                                                "messages": aseed}).json()
+    client.post(f"/api/stories/{aostory['id']}/objectives", json={"text": "Open the gate."})
+    r = client.post("/api/chat", json={"story_id": aostory["id"], "action": "send", "user_message": "I heave the gate open"})
+    odone = [json.loads(l[6:]) for l in r.text.splitlines() if l.startswith("data: ") and '"done"' in l]
+    check("api: objective_updates returned on the turn",
+          odone and odone[-1].get("objective_updates") and odone[-1]["objective_updates"][0]["status"] == "done",
+          r.text[-200:])
+    check("api: objective auto-marked done",
+          client.get(f"/api/stories/{aostory['id']}/objectives").json()["objectives"][0]["status"] == "done")
+    # auto-objectives OFF halts it
+    aostory2 = client.post("/api/stories", json={"title": "AObj2", "character_id": char["id"],
+                                                 "character_name": "Aria", "model": "mistral-nemo:12b",
+                                                 "messages": aseed, "settings": {"auto_objectives": False}}).json()
+    client.post(f"/api/stories/{aostory2['id']}/objectives", json={"text": "Open the gate."})
+    client.post("/api/chat", json={"story_id": aostory2["id"], "action": "send", "user_message": "I heave the gate open"})
+    check("api: auto-objectives off keeps it active",
+          client.get(f"/api/stories/{aostory2['id']}/objectives").json()["objectives"][0]["status"] == "active")
+
+    # --- writing quality: style / length / anti-repetition flow to the prompt
+    wstory = client.post("/api/stories", json={"title": "Write", "character_id": char["id"],
+                                               "character_name": "Aria", "model": "mistral-nemo:12b",
+                                               "messages": [{"role": "assistant", "content": "Rain taps the window softly."},
+                                                            {"role": "user", "content": "hi"},
+                                                            {"role": "assistant", "content": "Rain taps the glass again now."}]}).json()
+    client.put(f"/api/stories/{wstory['id']}/meta",
+               json={"settings": {"style": "noir", "length": "long", "vary_openings": True}})
+    dbgw = client.get(f"/api/debug/prompt?story_id={wstory['id']}").json()
+    allcw = "\n".join(m["content"] for m in dbgw["messages"])
+    check("api: writing style injected", "noir" in allcw.lower() and "Writing direction" in allcw, allcw[:160])
+    check("api: anti-repetition lists a recent opening",
+          "Vary your sentence openings" in allcw and "Rain taps" in allcw)
+
+    # --- rich character card sections (setting / rules / NPCs / intimate) ---
+    gm = client.post("/api/characters", json={"name": "Warden", "description": "A game master.",
+                                              "greeting": "The gate looms.",
+                                              "setting": "Kingdom of Valen, dark medieval.",
+                                              "rules": "No modern tech. Introduce every NPC.",
+                                              "npcs": "The Ruler of Valen.",
+                                              "intimate": "", "about_user": "You are a newcomer."}).json()
+    check("api: character stores card sections", gm.get("setting") == "Kingdom of Valen, dark medieval.")
+    gmstory = client.post("/api/stories", json={"title": "GM", "character_id": gm["id"], "character_name": "Warden",
+                                                "model": "mistral-nemo:12b",
+                                                "messages": [{"role": "assistant", "content": "The gate looms."}]}).json()
+    gsys = client.get(f"/api/debug/prompt?story_id={gmstory['id']}").json()["messages"][0]["content"]
+    check("api: card sections in assembled prompt",
+          "[SETTING]" in gsys and "Kingdom of Valen" in gsys and "[RULES]" in gsys and "[OTHER CHARACTERS]" in gsys,
+          gsys[-300:])
+    check("api: empty intimate section omitted", "[INTIMATE PROFILE]" not in gsys)
+
+    # --- chapter export (Obsidian markdown) ---------------------------------
+    import app.chapters as _ch
+    from pathlib import Path as _P
+    cxs = client.post("/api/stories", json={"title": "Chapter Export", "character_id": char["id"],
+                                            "character_name": "Aria", "model": "mistral-nemo:12b",
+                                            "messages": [{"role": "assistant", "content": "Welcome."},
+                                                         {"role": "user", "content": "I sit by the fire."}]}).json()
+    ce = client.post(f"/api/stories/{cxs['id']}/chapter", json={"label": "Chapter 1"}).json()
+    check("api: chapter saved", ce.get("ok") and ce.get("filename", "").endswith(".md"))
+    ctext = _P(ce["path"]).read_text(encoding="utf-8")
+    check("api: chapter file has frontmatter + transcript",
+          _P(ce["path"]).exists() and ctext.startswith("---") and "## Transcript" in ctext and "**You:** I sit by the fire." in ctext)
+    empty = client.post("/api/stories", json={"title": "Empty"}).json()
+    check("api: empty-story chapter rejected",
+          client.post(f"/api/stories/{empty['id']}/chapter", json={}).status_code == 400)
+    tmpdir = tempfile.mkdtemp(prefix="rp_chapters_")
+    nwritten = _ch.export_all(tmpdir)
+    check("api: export_all writes a note per non-empty story",
+          nwritten >= 1 and any(str(f).endswith(".md") for f in _P(tmpdir).glob("*.md")))
+    check("api: export_all with explicit empty scopes writes nothing (no flat-store fallback)",
+          _ch.export_all(tempfile.mkdtemp(prefix="rp_chapters_empty_"), scopes=[]) == 0)
+
+    # --- world memory: Obsidian vault read side (status / reindex / injection) --
+    vdir = tempfile.mkdtemp(prefix="rp_vault_int_")
+    _P(vdir, "Dragon.md").write_text(
+        "---\ntags: [lore]\n---\nThe DRAGON guards the CASTLE hoard beneath the keep.", encoding="utf-8")
+    _saved_vault = os.environ.pop("RP_VAULT_DIR", None)  # disabled-mode checks are only valid with no vault configured
+    check("api: vault disabled until RP_VAULT_DIR set", client.get("/api/vault").json().get("enabled") is False)
+    check("api: reindex without a vault -> 400", client.post("/api/vault/reindex").status_code == 400)
+    os.environ["RP_VAULT_DIR"] = vdir
+    try:
+        vs = client.get("/api/vault").json()
+        check("api: vault enabled when RP_VAULT_DIR set", vs.get("enabled") is True and vs.get("dir") == vdir, str(vs))
+        rv = client.post("/api/vault/reindex").json()
+        check("api: vault reindex embeds notes", rv.get("ok") and rv.get("indexed", 0) >= 1, str(rv))
+        check("api: vault status shows indexed count", client.get("/api/vault").json().get("indexed", 0) >= 1)
+        vstory = client.post("/api/stories", json={"title": "World", "character_id": char["id"],
+                                                   "character_name": "Aria", "model": "mistral-nemo:12b",
+                                                   "messages": [{"role": "assistant", "content": "Welcome in."}]}).json()
+        client.post("/api/chat", json={"story_id": vstory["id"], "action": "send",
+                                       "user_message": "tell me about the dragon"})
+        sent = " ".join(m.get("content", "") for m in _last_payload.get("messages", []))
+        check("api: vault world-memory injected into prompt",
+              "From your world notes" in sent and "DRAGON" in sent, sent[:140])
+        # world_memory OFF suppresses the injection
+        client.put(f"/api/stories/{vstory['id']}/meta", json={"settings": {"world_memory": False}})
+        client.post("/api/chat", json={"story_id": vstory["id"], "action": "send",
+                                       "user_message": "tell me about the dragon again"})
+        sent2 = " ".join(m.get("content", "") for m in _last_payload.get("messages", []))
+        check("api: world_memory off suppresses vault injection", "From your world notes" not in sent2, sent2[:140])
+    finally:
+        if _saved_vault is None:
+            os.environ.pop("RP_VAULT_DIR", None)
+        else:
+            os.environ["RP_VAULT_DIR"] = _saved_vault
+
+    # character edit must not silently wipe durable memories or the pin (data loss)
+    kc = client.post("/api/characters", json={"name": "Keeper", "description": "d"}).json()
+    client.post(f"/api/characters/{kc['id']}/memories", json={"text": "Keeper hoards gold."})
+    client.put(f"/api/characters/{kc['id']}", json={"name": "Keeper Renamed", "description": "d2", "pinned": True})
+    keeper = client.get(f"/api/characters/{kc['id']}").json()
+    check("api: character edit preserves durable memories",
+          any("hoards gold" in m.get("text", "") for m in keeper.get("memories", [])), str(keeper.get("memories")))
+    check("api: character edit keeps the rename + pin",
+          keeper["name"] == "Keeper Renamed" and keeper.get("pinned") is True)
+    # a pin/profile PUT that re-sends a STALE memories snapshot (the pin toggle re-sends
+    # the whole character) must not overwrite the server's durable bank
+    client.put(f"/api/characters/{kc['id']}",
+               json={"name": "Keeper Renamed", "description": "d2", "pinned": True, "memories": []})
+    keeper2 = client.get(f"/api/characters/{kc['id']}").json()
+    check("api: stale client memories can't wipe the stored bank",
+          any("hoards gold" in m.get("text", "") for m in keeper2.get("memories", [])), str(keeper2.get("memories")))
+
+    # delete-back must rebase the auto-tracking cursors (or capture silently stops).
+    # The cursors count only user/assistant messages, so with a non-dialogue message in
+    # the history the rebase must use the retained dialogue count, not the raw index.
+    cst = client.post("/api/stories", json={"title": "Cur", "character_id": char["id"],
+                                            "character_name": "Aria"}).json()
+    cfull = storage.get_story(cst["id"])
+    cfull["messages"] = [{"role": "system", "content": "s"}, {"role": "user", "content": "a"},
+                         {"role": "assistant", "content": "b"}, {"role": "user", "content": "c"},
+                         {"role": "assistant", "content": "d"}]
+    cfull.update(memory_cursor=4, rel_cursor=4, obj_cursor=4)
+    storage.save_story(cfull)
+    client.delete(f"/api/stories/{cst['id']}/message/3")   # keep [system, a, b] -> 2 dialogue msgs
+    after_c = storage.get_story(cst["id"])
+    check("api: delete-back rebases cursors to retained dialogue count (not raw index)",
+          after_c.get("memory_cursor") == 2 and after_c.get("rel_cursor") == 2 and after_c.get("obj_cursor") == 2,
+          str({k: after_c.get(k) for k in ("memory_cursor", "rel_cursor", "obj_cursor")}))
+
+    # --- world export: a story -> Worlds/<name>/ in the vault (Galaxy layout) ----
+    wvdir = tempfile.mkdtemp(prefix="rp_worldexp_")
+    os.environ["RP_VAULT_DIR"] = wvdir
+    try:
+        wstory = client.post("/api/stories", json={"title": "Export World", "character_id": char["id"],
+                                                   "character_name": "Aria", "model": "mistral-nemo:12b",
+                                                   "messages": [{"role": "assistant", "content": "Welcome in."},
+                                                                {"role": "user", "content": "I sit."}]}).json()
+        we = client.post("/api/vault/export-world",
+                         json={"world": "Aria's World", "story_id": wstory["id"]}).json()
+        check("api: world export ok",
+              we.get("ok") and we.get("chapters", 0) >= 1 and we.get("characters", 0) >= 1, str(we))
+        wdir = _P(wvdir) / "Worlds" / "Aria's World"
+        check("api: world hub + chapter + galaxy on disk",
+              (wdir / "_World.md").exists() and any((wdir / "Chapters").glob("*.md"))
+              and (Path(wvdir) / "_Galaxy.md").exists())
+        emptyw = client.post("/api/stories", json={"title": "Empty W"}).json()
+        check("api: empty-story world export -> 400",
+              client.post("/api/vault/export-world", json={"story_id": emptyw["id"]}).status_code == 400)
+    finally:
+        os.environ.pop("RP_VAULT_DIR", None)
+
+    # --- cloud model backend (OpenAI-compatible) via the same fake server -------
+    os.environ["RP_MODEL_BACKEND"] = "openai"
+    os.environ["RP_OPENAI_BASE_URL"] = f"http://127.0.0.1:{port}/v1"
+    os.environ["RP_OPENAI_API_KEY"] = "test-key"
+    try:
+        mj = client.get("/api/models").json()
+        check("api: cloud backend lists models from /v1/models",
+              mj.get("ok") and mj.get("backend") == "openai" and "openrouter/test-model" in mj.get("models", []), str(mj))
+        ostory = client.post("/api/stories", json={"title": "Cloud", "character_id": char["id"],
+                                                   "character_name": "Aria", "model": "openrouter/test-model",
+                                                   "messages": [{"role": "assistant", "content": "Welcome in."}]}).json()
+        r = client.post("/api/chat", json={"story_id": ostory["id"], "action": "send", "user_message": "hello cloud"})
+        toks = [json.loads(l[6:]) for l in r.text.splitlines() if l.startswith("data: ")]
+        text = "".join(t.get("token", "") for t in toks)
+        done = [t for t in toks if t.get("done")]
+        check("api: cloud backend streams a reply", "Hello there." in text, text)
+        check("api: cloud request used the OpenAI path",
+              _last_payload.get("model") == "openrouter/test-model" and "max_tokens" in _last_payload, str(list(_last_payload)[:6]))
+        check("api: cloud usage tokens surfaced", done and done[0].get("prompt_tokens") == 11, str(done[:1]))
+        st = client.get("/api/llm_status").json()
+        check("api: llm_status reports cloud backend + usage",
+              st.get("backend") == "openai" and st.get("used_this_month", 0) >= 1, str(st))
+        # spend cap blocks a send once this month's usage is past the ceiling
+        os.environ["RP_MONTHLY_TOKEN_CAP"] = "1"
+        r2 = client.post("/api/chat", json={"story_id": ostory["id"], "action": "send", "user_message": "again"})
+        check("api: spend cap blocks a cloud send", "cap reached" in r2.text.lower(), r2.text[:160])
+    finally:
+        for k in ("RP_MODEL_BACKEND", "RP_OPENAI_BASE_URL", "RP_OPENAI_API_KEY", "RP_MONTHLY_TOKEN_CAP"):
+            os.environ.pop(k, None)
+
+
+def test_accounts():
+    """Phase 1 M1: accounts + per-user isolation (dormant unless LANTERN_ACCOUNTS)."""
+    import app.main as main
+    from fastapi.testclient import TestClient
+    os.environ["LANTERN_ACCOUNTS"] = "1"
+    os.environ.pop("LANTERN_ADMIN", None)   # no forced admin name -> first signup is admin
+    try:
+        admin = TestClient(main.app)        # each client = its own cookie jar = its own session
+        me = admin.get("/api/me").json()
+        check("accounts: /api/me open + anon", me["accounts"] is True and me["user"] is None)
+        check("accounts: gated endpoint 401 when anon", admin.get("/api/characters").status_code == 401)
+
+        # first signup bootstraps the admin (no invite needed)
+        r = admin.post("/api/signup", json={"username": "boss", "password": "hunter2pw", "age_confirm": True})
+        check("accounts: first signup becomes admin",
+              r.status_code == 200 and r.json()["user"]["role"] == "admin", r.text[:160])
+        check("accounts: session now authed", admin.get("/api/characters").status_code == 200)
+
+        # age gate + weak password guards
+        check("accounts: age gate required",
+              TestClient(main.app).post("/api/signup",
+                  json={"username": "noage", "password": "longenough", "age_confirm": False}).status_code == 400)
+
+        # admin mints a single-use invite; a second user needs it
+        inv = admin.post("/api/invites").json()["invite"]["code"]
+        alice = TestClient(main.app)
+        check("accounts: signup without invite rejected",
+              alice.post("/api/signup", json={"username": "alice", "password": "wonderland", "age_confirm": True}).status_code == 400)
+        ok = alice.post("/api/signup", json={"username": "alice", "password": "wonderland", "invite": inv, "age_confirm": True})
+        check("accounts: invited signup ok + role user",
+              ok.status_code == 200 and ok.json()["user"]["role"] == "user", ok.text[:160])
+        check("accounts: invite is single-use",
+              TestClient(main.app).post("/api/signup",
+                  json={"username": "bob", "password": "builderbob", "invite": inv, "age_confirm": True}).status_code == 400)
+        check("accounts: duplicate username rejected",
+              TestClient(main.app).post("/api/signup",
+                  json={"username": "BOSS", "password": "whatever1", "invite": admin.post("/api/invites").json()["invite"]["code"],
+                        "age_confirm": True}).status_code == 400)
+
+        # ISOLATION: the scope seam seals each user's stores from the others
+        admin.post("/api/characters", json={"name": "AdminOnly", "description": "x"})
+        alice.post("/api/characters", json={"name": "AliceOnly", "description": "y"})
+        anames = [c["name"] for c in admin.get("/api/characters").json()]
+        lnames = [c["name"] for c in alice.get("/api/characters").json()]
+        check("accounts: admin sees only own data", "AdminOnly" in anames and "AliceOnly" not in anames, str(anames))
+        check("accounts: alice sees only own data", "AliceOnly" in lnames and "AdminOnly" not in lnames, str(lnames))
+
+        # non-admin can't mint invites
+        check("accounts: non-admin can't create invites", alice.post("/api/invites").status_code == 403)
+
+        # --- M2: admin dashboard ---------------------------------------------
+        aliceid = auth_find_uid("alice")
+        bossid = auth_find_uid("boss")
+        ulist = admin.get("/api/admin/users").json()["users"]
+        unames = {u["username"] for u in ulist}
+        check("admin: lists all users with counts",
+              {"boss", "alice"} <= unames and all("stories" in u and "characters" in u for u in ulist), str(unames))
+        check("admin: non-admin blocked from users list", alice.get("/api/admin/users").status_code == 403)
+        # read-only peek into alice's world shows HER data, not the admin's
+        peek = admin.get(f"/api/admin/users/{aliceid}/world").json()
+        pnames = [c["name"] for c in peek["characters"]]
+        check("admin: peek shows the target's characters",
+              "AliceOnly" in pnames and "AdminOnly" not in pnames, str(pnames))
+        check("admin: admin scope intact after peek",
+              "AdminOnly" in [c["name"] for c in admin.get("/api/characters").json()])
+        check("admin: peek missing user -> 404", admin.get("/api/admin/users/nope/world").status_code == 404)
+        # suspend alice: her live session dies + fresh login blocked, then restore
+        check("admin: suspend ok", admin.post(f"/api/admin/users/{aliceid}/suspend", json={"suspended": True}).status_code == 200)
+        check("admin: suspended user's live session blocked", alice.get("/api/characters").status_code == 401)
+        check("admin: suspended user can't log in",
+              TestClient(main.app).post("/api/login", json={"username": "alice", "password": "wonderland"}).status_code == 403)
+        admin.post(f"/api/admin/users/{aliceid}/suspend", json={"suspended": False})
+        check("admin: unsuspend restores login",
+              TestClient(main.app).post("/api/login", json={"username": "alice", "password": "wonderland"}).status_code == 200)
+        check("admin: can't suspend self",
+              admin.post(f"/api/admin/users/{bossid}/suspend", json={"suspended": True}).status_code == 400)
+        # invite revoke
+        rcode = admin.post("/api/invites").json()["invite"]["code"]
+        check("admin: revoke invite ok", admin.post(f"/api/invites/{rcode}/revoke").status_code == 200)
+        check("admin: revoked invite can't be used",
+              TestClient(main.app).post("/api/signup",
+                  json={"username": "late", "password": "latepass1", "invite": rcode, "age_confirm": True}).status_code == 400)
+
+        # --- M3: per-user media isolation ------------------------------------
+        alice = TestClient(main.app)   # M2 suspend/unsuspend killed her old session
+        alice.post("/api/login", json={"username": "alice", "password": "wonderland"})
+        png1x1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+        acid = next(c["id"] for c in alice.get("/api/characters").json() if c["name"] == "AliceOnly")
+        av = alice.post(f"/api/characters/{acid}/avatar", json={"data_b64": png1x1, "ext": "png"}).json()
+        check("media: alice avatar set", str(av.get("avatar_image", "")).startswith("/avatars/"))
+        check("media: alice can fetch her own avatar", alice.get(av["avatar_image"]).status_code == 200)
+        check("media: admin can't fetch alice's avatar (scoped)", admin.get(av["avatar_image"]).status_code == 404)
+        check("media: anon can't fetch avatar", TestClient(main.app).get(av["avatar_image"]).status_code == 404)
+        check("media: avatar stored under alice's scope",
+              any((storage.DATA / "users" / aliceid / "avatars").glob(f"{acid}.*")))
+
+        # --- M4: per-account content boundary + rate limit -------------------
+        ic = alice.post("/api/characters", json={"name": "Spicy", "description": "d",
+                        "intimate": "VERYINTIMATEMARKER details"}).json()
+        ist = alice.post("/api/stories", json={"title": "S", "character_id": ic["id"], "character_name": "Spicy",
+                         "model": "mistral-nemo:12b", "messages": [{"role": "assistant", "content": "hi"}]}).json()
+        allc = "\n".join(m["content"] for m in alice.get(f"/api/debug/prompt?story_id={ist['id']}").json()["messages"])
+        check("safety: intimate stripped when content off",
+              "VERYINTIMATEMARKER" not in allc and "[INTIMATE PROFILE]" not in allc, allc[:120])
+        admin.post(f"/api/admin/users/{aliceid}/content", json={"allowed": True})
+        allc2 = "\n".join(m["content"] for m in alice.get(f"/api/debug/prompt?story_id={ist['id']}").json()["messages"])
+        check("safety: intimate present once admin enables it",
+              "VERYINTIMATEMARKER" in allc2 and "[INTIMATE PROFILE]" in allc2, allc2[-200:])
+        check("safety: non-admin can't toggle content",
+              alice.post(f"/api/admin/users/{aliceid}/content", json={"allowed": True}).status_code == 403)
+        # rate limit: 1/min -> the second message is refused
+        os.environ["RP_RATE_LIMIT"] = "1"
+        try:
+            main._rate_hits.clear()
+            alice.post("/api/chat", json={"story_id": ist["id"], "action": "send", "user_message": "one"})
+            r2 = alice.post("/api/chat", json={"story_id": ist["id"], "action": "send", "user_message": "two"})
+            check("safety: rate limit refuses the 2nd message", r2.status_code == 429, str(r2.status_code))
+        finally:
+            os.environ.pop("RP_RATE_LIMIT", None)
+            main._rate_hits.clear()
+
+        # --- M5: per-user world export namespace -----------------------------
+        wvdir = tempfile.mkdtemp(prefix="rp_wexp_")
+        os.environ["RP_VAULT_DIR"] = wvdir
+        try:
+            we = alice.post("/api/vault/export-world", json={"world": "Reach"}).json()
+            check("export: alice's world is namespaced",
+                  we.get("ok") and we.get("world") == "alice - Reach" and str(we.get("dir", "")).endswith("alice - Reach"), str(we))
+            check("export: alice's world folder on disk",
+                  (Path(wvdir) / "Worlds" / "alice - Reach" / "_World.md").exists())
+            aw = admin.post("/api/vault/export-world", json={"world": "Pulled", "uid": aliceid}).json()
+            check("export: admin can export a user's world", aw.get("ok") and aw.get("world") == "alice - Pulled", str(aw))
+            check("export: non-admin can't target another uid",
+                  alice.post("/api/vault/export-world", json={"world": "x", "uid": bossid}).status_code == 403)
+            gx = (Path(wvdir) / "_Galaxy.md").read_text(encoding="utf-8")
+            check("export: galaxy lists the namespaced world", "alice - Reach/_World|alice - Reach]]" in gx, gx)
+        finally:
+            os.environ.pop("RP_VAULT_DIR", None)
+
+        # --- Phase 2: per-player world memory (each index = that player's worlds) --
+        pmem_vdir = tempfile.mkdtemp(prefix="rp_pmem_")
+        os.environ["RP_VAULT_DIR"] = pmem_vdir
+        try:
+            adc = alice.post("/api/characters", json={"name": "DragonKeeper", "description": "guards the dragon hoard"}).json()
+            alice.post("/api/stories", json={"title": "DW", "character_id": adc["id"], "character_name": "DragonKeeper",
+                       "model": "mistral-nemo:12b",
+                       "messages": [{"role": "assistant", "content": "the dragon stirs"},
+                                    {"role": "user", "content": "I approach"}]})
+            alice.post("/api/vault/export-world", json={"world": "DragonWorld"})   # auto-reindexes alice
+            mwc = admin.post("/api/characters", json={"name": "MarketWarden", "description": "runs the market"}).json()
+            admin.post("/api/stories", json={"title": "MW", "character_id": mwc["id"], "character_name": "MarketWarden",
+                       "model": "mistral-nemo:12b",
+                       "messages": [{"role": "assistant", "content": "the market bustles"},
+                                    {"role": "user", "content": "I browse"}]})
+            admin.post("/api/vault/export-world", json={"world": "MarketWorld"})   # auto-reindexes admin
+            av = alice.post("/api/vault/reindex").json()
+            admin.post("/api/vault/reindex")
+            check("pmem: reindex is per-player + non-empty", av.get("ok") and av.get("indexed", 0) >= 1, str(av))
+            check("pmem: vault status flags per_player", alice.get("/api/vault").json().get("per_player") is True)
+            with storage.using_scope(aliceid):
+                achunks = " ".join(c["text"] for c in (storage.get_vec("_vault") or {}).get("chunks", []))
+            with storage.using_scope(bossid):
+                bchunks = " ".join(c["text"] for c in (storage.get_vec("_vault") or {}).get("chunks", []))
+            check("pmem: alice's memory has her world, not the admin's",
+                  "DragonKeeper" in achunks and "MarketWarden" not in achunks, achunks[:160])
+            check("pmem: admin's memory has his world, not alice's",
+                  "MarketWarden" in bchunks and "DragonKeeper" not in bchunks, bchunks[:160])
+        finally:
+            os.environ.pop("RP_VAULT_DIR", None)
+
+        # --- review hardening: username collision guard + login throttle ------
+        dotinv = admin.post("/api/invites").json()["invite"]["code"]
+        check("accounts: leading-dot username rejected (no folder collision)",
+              TestClient(main.app).post("/api/signup",
+                  json={"username": ".alice", "password": "password1", "invite": dotinv,
+                        "age_confirm": True}).status_code == 400)
+        thr = TestClient(main.app)
+        for _ in range(8):
+            thr.post("/api/login", json={"username": "ghost", "password": "nope"})
+        check("accounts: login throttled after repeated failures",
+              thr.post("/api/login", json={"username": "ghost", "password": "nope"}).status_code == 429)
+
+        # login flow: wrong then right password, then logout drops access
+        sess = TestClient(main.app)
+        check("accounts: wrong password 401",
+              sess.post("/api/login", json={"username": "alice", "password": "nope"}).status_code == 401)
+        check("accounts: login ok",
+              sess.post("/api/login", json={"username": "alice", "password": "wonderland"}).status_code == 200)
+        check("accounts: fresh login sees that user's data",
+              "AliceOnly" in [c["name"] for c in sess.get("/api/characters").json()])
+        sess.post("/api/logout")
+        check("accounts: logout drops access", sess.get("/api/characters").status_code == 401)
+
+        # suspend kills the account's sessions + blocks login
+        boss = auth_find_uid("boss")
+        from app import auth as _auth
+        _auth.set_suspended(boss, True)
+        check("accounts: suspended login blocked",
+              TestClient(main.app).post("/api/login", json={"username": "boss", "password": "hunter2pw"}).status_code == 403)
+        check("accounts: suspended session invalidated", admin.get("/api/characters").status_code == 401)
+    finally:
+        os.environ.pop("LANTERN_ACCOUNTS", None)
+
+
+def auth_find_uid(username):
+    from app import auth as _auth
+    u = _auth.find_user_by_username(username)
+    return u["id"] if u else None
+
 
 def main():
     print("Running AI Roleplayer backend self-test...\n")
@@ -707,7 +1764,11 @@ def main():
                test_lorebook, test_assemble_order_and_budget, test_splice_depth,
                test_macro_resolution, test_depth_zero_and_est, test_cards_hardening,
                test_cards, test_rag, test_paper_features, test_ban_phrases,
-               test_storage_atomic, test_storage_id_safety, test_integration]:
+               test_storage_atomic, test_storage_id_safety, test_memory_logic,
+               test_relationship_logic, test_objectives_logic, test_writing_quality,
+               test_card_sections, test_gm_preset, test_chapters, test_vault_logic,
+               test_worldvault_logic, test_llm_backend, test_storage_scope,
+               test_integration, test_accounts]:
         try:
             fn()
         except Exception as e:

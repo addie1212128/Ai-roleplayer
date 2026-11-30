@@ -4,8 +4,11 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="color-scheme" content="dark light" />
-  <title>AI Roleplayer</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎭</text></svg>" />
+  <title>LANTERN — AI Roleplay Companion</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' fill='none'><path d='M13 4h6M16 4v3M9 25h14' stroke='%239a6cf5' stroke-width='2' stroke-linecap='round'/><path d='M10 10c0-1.5 2.7-3 6-3s6 1.5 6 3v12c0 1.5-2.7 3-6 3s-6-1.5-6-3V10z' stroke='%239a6cf5' stroke-width='2'/><path d='M16 11c2.2 1.6 2.2 5.4 0 7-2.2-1.6-2.2-5.4 0-7z' fill='%23e8b06a'/></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/static/style.css" />
   <script>
     // Apply the saved theme before first paint (no flash of the wrong theme).
@@ -20,6 +23,23 @@
 <body>
   <div id="toast" class="toast hidden"></div>
 
+  <!-- login / signup gate (only shown when the server runs in accounts mode) -->
+  <div id="auth-overlay" class="auth-overlay hidden">
+    <form id="auth-form" class="auth-card">
+      <div class="auth-brand">🏮 LANTERN</div>
+      <h2 id="auth-title">Welcome back</h2>
+      <input id="auth-user" type="text" placeholder="Username" autocomplete="username" />
+      <input id="auth-pass" type="password" placeholder="Password" autocomplete="current-password" />
+      <div id="auth-signup-only" style="display:none">
+        <input id="auth-invite" type="text" placeholder="Invite code" autocomplete="off" />
+        <label class="auth-age"><input id="auth-age" type="checkbox" /> I confirm I am 18 or older</label>
+      </div>
+      <div id="auth-error" class="auth-error"></div>
+      <button id="auth-submit" type="submit" class="auth-submit">Log in</button>
+      <a href="#" id="auth-toggle" class="auth-toggle">Have an invite? Create an account</a>
+    </form>
+  </div>
+
   <div id="ollama-banner" class="banner hidden">
     ⚠️ Can't reach Ollama. Install it and make sure it's running
     (<code>ollama serve</code>), then <a href="#" id="retry-ollama">retry</a>.
@@ -28,7 +48,19 @@
   <div id="app">
     <!-- Sidebar -->
     <aside id="sidebar">
-      <div class="brand">🎭 <span>AI Roleplayer</span></div>
+      <div class="brand">
+        <span class="brand-logo"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M13 4h6M16 4v3M9 25h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M10 10c0-1.5 2.7-3 6-3s6 1.5 6 3v12c0 1.5-2.7 3-6 3s-6-1.5-6-3V10z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M16 11c2.2 1.6 2.2 5.4 0 7-2.2-1.6-2.2-5.4 0-7z" fill="var(--gold)"/></svg></span>
+        <span class="brand-name">LANTERN</span>
+      </div>
+
+      <div id="account-bar" class="account-bar hidden">
+        <span id="account-who" class="account-who"></span>
+        <span class="account-actions">
+          <button id="admin-btn" class="mini" title="Admin dashboard" style="display:none">🛠️</button>
+          <button id="invite-btn" class="mini" title="Create an invite code for a tester">🎟️</button>
+          <button id="logout-btn" class="mini" title="Log out">⎋</button>
+        </span>
+      </div>
 
       <div class="section-label">
         Your Stories
@@ -38,6 +70,7 @@
         </span>
       </div>
       <input id="story-search" class="story-search" type="search" placeholder="Search stories…" />
+      <div id="story-tags" class="tag-bar hidden"></div>
       <div id="story-list" class="list"></div>
 
       <div class="section-label">
@@ -61,8 +94,12 @@
       <div id="lore-list" class="list"></div>
 
       <div class="sidebar-footer">
+        <div id="ai-status" class="ai-status">
+          <span class="dot"></span>
+          <div class="ai-status-text"><b>Local AI</b><span id="ai-status-sub">Connecting…</span></div>
+        </div>
         <label class="field">
-          <span>Default model</span>
+          <span>Model</span>
           <select id="model-select"></select>
         </label>
         <div class="hint" id="model-hint"></div>
@@ -70,6 +107,8 @@
       <input id="import-file" type="file" accept=".json,.png" class="hidden" />
       <input id="import-story-file" type="file" accept=".json" class="hidden" />
       <input id="avatar-file" type="file" accept="image/*" class="hidden" />
+      <input id="s-bg-file" type="file" accept="image/*" class="hidden" />
+      <input id="hero-file" type="file" accept="image/*" class="hidden" />
     </aside>
 
     <!-- Main chat area -->
@@ -77,31 +116,43 @@
       <header id="chat-header">
         <div id="chat-title">
           <span id="active-avatar">🎭</span>
-          <span id="active-name">Pick a character to begin</span>
+          <div class="chat-title-text">
+            <span id="active-name">Pick a character to begin</span>
+            <span id="active-sub" class="active-sub"></span>
+          </div>
         </div>
         <div class="header-actions">
+          <button id="home-btn" class="ghost hidden" title="Home — back to the hub">🏠</button>
           <span id="ctx-meter" class="ctx-meter hidden" title="Prompt tokens used of context window">ctx —</span>
           <button id="theme-btn" class="ghost" title="Theme: system / dark / light">🌗 Auto</button>
           <button id="shortcuts-btn" class="ghost" title="Keyboard shortcuts">⌨️</button>
           <button id="tts-btn" class="ghost" title="Read replies aloud">🔈 Off</button>
+          <button id="memory-btn" class="ghost hidden" title="Memories — what the bot remembers">🧠</button>
+          <button id="objectives-btn" class="ghost hidden" title="Objectives — goals the story drives toward">🎯</button>
+          <button id="chapter-btn" class="ghost hidden" title="Save chapter — export this session as a Markdown note (for Obsidian)">📓</button>
           <button id="branch-btn" class="ghost hidden" title="Branches — save & restore alternate timelines">🌿</button>
           <button id="settings-btn" class="ghost hidden" title="Story settings">⚙ Settings</button>
           <button id="edit-active-char" class="ghost hidden">Edit character</button>
         </div>
       </header>
 
-      <div id="messages" class="messages">
+      <div id="hub" class="hub"></div>
+
+      <div id="messages" class="messages hidden">
         <div id="empty-state" class="empty-state">
           <div class="big">🎭</div>
           <h2>Start a roleplay</h2>
           <p>Choose a character on the left — or create/import one — to begin an
           adventure. Your stories save automatically as you play.</p>
+          <button id="empty-new-char" class="primary">＋ Create a character</button>
+          <p class="hint">Tip: press <kbd>?</kbd> any time for keyboard shortcuts.</p>
         </div>
       </div>
 
       <div id="group-bar" class="group-bar hidden"></div>
 
       <div id="an-bar" class="an-bar hidden">
+        <button id="rel-badge" type="button" class="rel-badge hidden" title="Relationship — click to adjust"></button>
         <select id="mood-select" title="Current mood of the character">
           <option value="">Mood…</option>
           <option>Happy</option><option>Sad</option><option>Angry</option><option>Afraid</option>
@@ -212,6 +263,16 @@
         <label class="field"><span>Living situation</span><input id="c-living" type="text" /></label>
       </details>
       <details>
+        <summary>Worldbuilding &amp; GM sections (optional) — setting, rules, NPCs, intimate</summary>
+        <p class="hint">Longer free-form sections, added to the prompt as labelled <code>[SECTION]</code> blocks (great for a Game-Master / sandbox-RPG character). You can use <code>{{char}}</code> and <code>{{user}}</code> in any of these.</p>
+        <label class="field"><span>Setting <em>(time period, world type, genre rules)</em></span><textarea id="c-setting" rows="3"></textarea></label>
+        <label class="field"><span>About {{user}} <em>(how the character sees you, shared history, what you pick at the start)</em></span><textarea id="c-about-user" rows="3"></textarea></label>
+        <label class="field"><span>Rules <em>(GM constraints — e.g. “no modern tech”, “introduce every NPC”)</em></span><textarea id="c-rules" rows="3"></textarea></label>
+        <label class="field"><span>Other characters / NPCs <em>(secondary characters the bot can bring in)</em></span><textarea id="c-npcs" rows="2"></textarea></label>
+        <label class="field"><span>Intimate profile <em>(NSFW — orientation, experience, turn-ons/offs, boundaries; leave blank if N/A)</em></span><textarea id="c-intimate" rows="2"></textarea></label>
+        <label class="field"><span>Additional context <em>(anything else — extra worldbuilding or notes)</em></span><textarea id="c-extra-notes" rows="2"></textarea></label>
+      </details>
+      <details>
         <summary>Default generation settings (optional) — this character's own creativity &amp; length</summary>
         <p class="hint">Used as this character's defaults when a story doesn't set its own. Leave blank to use the model's preset.</p>
         <div class="row">
@@ -243,6 +304,10 @@
           <select id="s-persona"><option value="">None</option></select>
         </label>
       </div>
+      <label class="field">
+        <span>Tags <em>(comma-separated — group &amp; filter your stories in the sidebar)</em></span>
+        <input id="s-tags" type="text" placeholder="e.g. fantasy, slow-burn, canon" />
+      </label>
       <div class="row" style="align-items:flex-end">
         <label class="field" style="flex:1">
           <span>Sampler preset <em>(load a saved feel)</em></span>
@@ -265,13 +330,59 @@
         <input id="s-pred" type="range" min="128" max="1024" step="64" />
       </label>
       <div class="row" style="align-items:flex-end">
-        <label class="inline" style="flex:0 0 auto; gap:6px; color:var(--muted); font-size:13px"><input id="s-rag" type="checkbox" style="width:auto" /> Long-term memory (RAG recall)</label>
+        <label class="inline" style="flex:0 0 auto; gap:6px; color:var(--muted); font-size:13px"><input id="s-rag" type="checkbox" style="width:auto" /> Long-term memory (RAG recall) — on by default</label>
         <label class="field" style="flex:1"><span>Embedding model</span><input id="s-embed" type="text" placeholder="nomic-embed-text" /></label>
       </div>
       <p class="hint">RAG surfaces relevant older moments via embeddings. Pull the model first: <code>ollama pull nomic-embed-text</code>. Leave off if unsure.</p>
+      <div class="row" style="align-items:center">
+        <label class="inline" style="flex:0 0 auto; gap:6px; color:var(--muted); font-size:13px"><input id="s-worldmem" type="checkbox" style="width:auto" /> World memory — read your Obsidian vault (<code>RP_VAULT_DIR</code>)</label>
+        <button id="s-vault-reindex" type="button" class="ghost">Reindex vault</button>
+        <button id="s-vault-export" type="button" class="ghost">🌌 Export world</button>
+      </div>
+      <p class="hint" id="s-vault-status">The bot pulls relevant notes from your vault into the scene. Set <code>RP_VAULT_DIR</code> to your vault and reindex.</p>
+      <p class="hint">🌌 <b>Export world</b> writes your characters, lore &amp; chapters into <code>Worlds/&lt;name&gt;/</code> as a Galaxy-ready "solar system" (plus a <code>_Galaxy</code> index) in your vault.</p>
       <label class="inline" style="gap:6px; color:var(--muted); font-size:13px"><input id="s-inner" type="checkbox" style="width:auto" /> Inner monologue — characters show private ((thoughts))</label>
+      <label class="inline" style="gap:6px; color:var(--muted); font-size:13px"><input id="s-automem" type="checkbox" style="width:auto" /> Auto-memory — the bot extracts &amp; remembers key facts as you play (🧠 to view/edit)</label>
+      <label class="inline" style="gap:6px; color:var(--muted); font-size:13px"><input id="s-autorel" type="checkbox" style="width:auto" /> Auto-relationship — the character's feelings &amp; mood drift with how the scene goes (💗 badge to adjust)</label>
+      <label class="inline" style="gap:6px; color:var(--muted); font-size:13px"><input id="s-autoobj" type="checkbox" style="width:auto" /> Auto-objectives — the bot marks your goals done/failed as the story resolves them (🎯 to manage)</label>
       <label class="field"><span>Scene <em>(where / when / who's present — set once for this story)</em></span><textarea id="s-scene" rows="2"></textarea></label>
+      <div class="field">
+        <span>Scene background <em>(a backdrop image shown behind the chat)</em></span>
+        <div class="bg-edit">
+          <div id="s-bg-preview" class="bg-preview">No image</div>
+          <div class="bg-actions">
+            <button id="s-bg-upload" type="button" class="ghost">Upload image</button>
+            <button id="s-bg-clear" type="button" class="ghost">Remove</button>
+          </div>
+        </div>
+      </div>
       <label class="field"><span>Banned words &amp; phrases <em>(one per line — the AI rewrites around these; great for killing clichés)</em></span><textarea id="s-ban" rows="3" placeholder="shiver down the spine&#10;barely above a whisper&#10;eyes sparkling with mischief"></textarea></label>
+      <div class="row">
+        <label class="field" style="flex:1">
+          <span>Writing style</span>
+          <select id="s-style">
+            <option value="">Default (match the greeting)</option>
+            <option value="cinematic">Cinematic</option>
+            <option value="noir">Noir</option>
+            <option value="purple">Purple prose</option>
+            <option value="terse">Terse &amp; punchy</option>
+            <option value="literary">Literary</option>
+            <option value="pulp">Pulp action</option>
+            <option value="comedic">Comedic</option>
+            <option value="poetic">Poetic</option>
+          </select>
+        </label>
+        <label class="field" style="flex:1">
+          <span>Reply length</span>
+          <select id="s-length">
+            <option value="">Default</option>
+            <option value="brief">Brief</option>
+            <option value="medium">Medium</option>
+            <option value="long">Long</option>
+          </select>
+        </label>
+      </div>
+      <label class="inline" style="gap:6px; color:var(--muted); font-size:13px"><input id="s-varyopenings" type="checkbox" style="width:auto" /> Vary openings — nudge the AI away from starting replies the same way (anti-repetition)</label>
       <details>
         <summary>Advanced samplers</summary>
         <div class="row">
@@ -289,6 +400,73 @@
         <span class="spacer"></span>
         <button id="settings-cancel" class="ghost">Close</button>
         <button id="settings-save" class="primary">Save settings</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Memory manager -->
+  <div id="memory-modal" class="modal hidden">
+    <div class="modal-card">
+      <h3>🧠 Memories</h3>
+      <p class="hint">Durable facts the bot keeps and reuses. <b>Story</b> memories stay in this
+        story; <b>character</b> memories follow the character into every story. Pin (📌) the
+        important ones so they're always included. With auto-memory on (Settings), the bot
+        adds facts here itself as you play.</p>
+      <div class="mem-section">
+        <div class="mem-head">This story</div>
+        <div class="gen-row">
+          <input id="mem-add-input" type="text" placeholder="Add a fact to remember in this story…" />
+          <button id="mem-add-btn" type="button" class="primary">Add</button>
+        </div>
+        <div id="mem-story-list" class="mem-list"></div>
+      </div>
+      <div id="mem-char-section" class="mem-section">
+        <div class="mem-head"><span id="mem-char-name">Character</span> always remembers</div>
+        <div class="gen-row">
+          <input id="mem-char-add-input" type="text" placeholder="Add a lasting fact for this character…" />
+          <button id="mem-char-add-btn" type="button" class="primary">Add</button>
+        </div>
+        <div id="mem-char-list" class="mem-list"></div>
+      </div>
+      <div class="modal-actions"><span class="spacer"></span><button id="memory-cancel" class="ghost">Close</button></div>
+    </div>
+  </div>
+
+  <!-- Objectives -->
+  <div id="objectives-modal" class="modal hidden">
+    <div class="modal-card">
+      <h3>🎯 Objectives</h3>
+      <p class="hint">Goals the story drives toward. Active ones are woven into the scene; the
+        bot marks them done or failed as they resolve (toggle in Settings), or you can set the
+        status yourself. Click a goal's circle to cycle active → done → failed.</p>
+      <div class="gen-row">
+        <input id="obj-add-input" type="text" placeholder="Add a goal (e.g. “escape the city before dawn”)…" />
+        <button id="obj-add-btn" type="button" class="primary">Add</button>
+      </div>
+      <div id="obj-list" class="mem-list"></div>
+      <div class="modal-actions"><span class="spacer"></span><button id="objectives-cancel" class="ghost">Close</button></div>
+    </div>
+  </div>
+
+  <!-- Relationship editor -->
+  <div id="rel-modal" class="modal hidden">
+    <div class="modal-card">
+      <h3>💗 Relationship</h3>
+      <p class="hint">How <span id="rel-char-name">the character</span> feels about you. It drifts
+        on its own as you play (toggle in Settings) — or set it by hand here any time.</p>
+      <label class="field">
+        <span>Standing <output id="rel-aff-val"></output> <em id="rel-band"></em></span>
+        <input id="rel-aff" type="range" min="-100" max="100" step="5" />
+      </label>
+      <label class="field">
+        <span>Status label <em>(how they'd describe you — e.g. wary allies, budding trust)</em></span>
+        <input id="rel-status" type="text" placeholder="getting acquainted" />
+      </label>
+      <div id="rel-reason" class="hint"></div>
+      <div class="modal-actions">
+        <span class="spacer"></span>
+        <button id="rel-cancel" class="ghost">Close</button>
+        <button id="rel-save" class="primary">Save</button>
       </div>
     </div>
   </div>
@@ -360,6 +538,26 @@
         <button id="lore-cancel" class="ghost">Cancel</button>
         <button id="lore-save" class="primary">Save</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Admin dashboard (accounts mode, admins only) -->
+  <div id="admin-modal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head"><h3>🛠️ Admin</h3></div>
+      <div class="admin-section">
+        <div class="admin-sec-head">
+          <h4>Testers</h4>
+          <button id="admin-new-invite" class="ghost">🎟️ New invite</button>
+        </div>
+        <div id="admin-users" class="admin-list"></div>
+      </div>
+      <div class="admin-section">
+        <h4>Invite codes</h4>
+        <div id="admin-invites" class="admin-list"></div>
+      </div>
+      <div id="admin-peek" class="admin-peek hidden"></div>
+      <div class="modal-actions"><span class="spacer"></span><button id="admin-close" class="ghost">Close</button></div>
     </div>
   </div>
 

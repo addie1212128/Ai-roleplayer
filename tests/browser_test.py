@@ -4,6 +4,7 @@ Run:  python tests/browser_test.py
 Drives the real page in Chromium: start a story, send a message, see the reply
 stream in, generate a swipe, open settings. Fails on any JS console error.
 """
+import base64
 import glob
 import json
 import os
@@ -62,6 +63,14 @@ def start_fake_ollama(port):
                     '{"name":"Ember","description":"A fire mage.","personality":"Bold.",'
                     '"scenario":"A ruined tower.","greeting":"*flames flicker* Hello."}')},
                     "done": True})
+            if "memory archivist" in sysmsg:
+                return JSONResponse({"message": {"content": '["A fact worth remembering."]'}, "done": True})
+            if "track the emotional arc" in sysmsg:
+                return JSONResponse({"message": {"content":
+                    '{"affinity_delta": 5, "status": "warming up", "mood": "Calm", "reason": "pleasant chat"}'},
+                    "done": True})
+            if "objective tracker" in sysmsg:
+                return JSONResponse({"message": {"content": '{"completed": [], "failed": []}'}, "done": True})
             return JSONResponse({"message": {"content": "- summary."}, "done": True})
 
         async def gen():
@@ -79,6 +88,7 @@ def start_fake_ollama(port):
 
 def start_app(port, ollama_port):
     import uvicorn
+    os.environ["RP_MODEL"] = ""   # this smoke test drives the real model picker, so keep it unlocked
     import app.main as main
     main.OLLAMA_URL = f"http://127.0.0.1:{ollama_port}"
     cfg = uvicorn.Config(main.app, host="127.0.0.1", port=port, log_level="error")
@@ -119,11 +129,24 @@ def main():
         page.wait_for_selector("#character-list .list-item", timeout=5000)
         n = page.locator("#character-list .list-item").count()
         check("UI: characters listed", n >= 1, f"count={n}")
+        check("UI: empty-state quick-start button", page.locator("#empty-new-char").count() == 1)
+        # single-user mode (accounts off): no login gate, no account bar
+        check("UI: no auth overlay in single-user mode",
+              page.locator("#auth-overlay").count() == 1 and page.locator("#auth-overlay.hidden").count() == 1)
+        check("UI: no account bar in single-user mode", page.locator("#account-bar.hidden").count() == 1)
+
+        # the home hub shows on first load
+        page.wait_for_selector("#hub .char-card", timeout=5000)
+        check("UI: hub visible on load", page.locator("#hub:not(.hidden)").count() == 1)
+        check("UI: hub has stats + character cards",
+              page.locator("#hub .hub-stats .stat").count() >= 1 and page.locator("#hub .char-card").count() >= 1)
 
         # start a story with the first character
         page.locator("#character-list .list-item").first.click()
         page.wait_for_selector("#composer:not(.hidden)", timeout=5000)
         check("UI: composer shows after starting story", True)
+        check("UI: hub hides + home button shows with an open story",
+              page.locator("#hub.hidden").count() == 1 and page.locator("#home-btn:not(.hidden)").count() == 1)
         check("UI: greeting rendered", page.locator(".msg.ai .bubble").count() >= 1)
 
         # send a message
@@ -165,6 +188,13 @@ def main():
         page.click("#shortcuts-btn")
         page.wait_for_function("!document.querySelector('#toast').classList.contains('hidden')", timeout=3000)
         check("UI: shortcuts toast shows", "Shortcuts" in page.inner_text("#toast"))
+        # keyboard shortcut: 'o' opens the objectives drawer
+        page.click("#active-name")  # move focus off any control
+        page.keyboard.press("o")
+        page.wait_for_selector("#objectives-modal:not(.hidden)", timeout=3000)
+        check("UI: 'o' shortcut opens objectives", page.locator("#objectives-modal:not(.hidden)").count() == 1)
+        page.keyboard.press("Escape")
+        page.wait_for_function("document.querySelector('#objectives-modal').classList.contains('hidden')", timeout=3000)
 
         # chat branching: save the current timeline, see it listed, restore it
         page.on("dialog", lambda d: d.accept())  # auto-accept restore/delete confirms
@@ -207,11 +237,139 @@ def main():
         page.wait_for_function("document.querySelector('#settings-modal').classList.contains('hidden')", timeout=3000)
         check("UI: Escape closes a modal", page.locator("#settings-modal.hidden").count() == 1)
 
+        # ---- tags, scene background, pin-to-top ----
+        png_1x1 = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
+        bg_path = TMP / "bg.png"; bg_path.write_bytes(png_1x1)
+
+        page.click("#settings-btn")
+        page.wait_for_selector("#settings-modal:not(.hidden)", timeout=3000)
+        check("UI: tags field present", page.locator("#s-tags").count() == 1)
+        check("UI: auto-memory toggle present", page.locator("#s-automem").count() == 1)
+        check("UI: auto-relationship toggle present", page.locator("#s-autorel").count() == 1)
+        check("UI: auto-objectives toggle present", page.locator("#s-autoobj").count() == 1)
+        check("UI: writing style + length + vary-openings controls",
+              page.locator("#s-style").count() == 1 and page.locator("#s-length").count() == 1
+              and page.locator("#s-varyopenings").count() == 1)
+        check("UI: scene-background controls present",
+              page.locator("#s-bg-preview").count() == 1 and page.locator("#s-bg-upload").count() == 1
+              and page.locator("#s-bg-clear").count() == 1)
+        check("UI: world-memory (vault) controls present",
+              page.locator("#s-worldmem").count() == 1 and page.locator("#s-vault-reindex").count() == 1
+              and page.locator("#s-vault-status").count() == 1
+              and page.locator("#s-vault-export").count() == 1)
+
+        # upload a scene background -> it paints behind the chat, with a preview
+        page.set_input_files("#s-bg-file", str(bg_path))
+        page.wait_for_function("document.querySelector('#messages').classList.contains('has-bg')", timeout=6000)
+        check("UI: scene background applied to chat", page.locator("#messages.has-bg").count() == 1)
+        check("UI: background preview shows image", page.locator("#s-bg-preview img").count() == 1)
+        page.click("#s-bg-clear")
+        page.wait_for_function("!document.querySelector('#messages').classList.contains('has-bg')", timeout=6000)
+        check("UI: scene background cleared", page.locator("#messages.has-bg").count() == 0)
+
+        # tag the story, save, and see the sidebar tag bar + chips appear
+        page.fill("#s-tags", "fantasy, test-tag")
+        page.click("#settings-save")
+        page.wait_for_function("document.querySelector('#settings-modal').classList.contains('hidden')", timeout=3000)
+        page.wait_for_function("!document.querySelector('#story-tags').classList.contains('hidden')", timeout=4000)
+        labels = page.evaluate("[...document.querySelectorAll('#story-tags .tag-chip')].map(c => c.textContent)")
+        check("UI: tag bar shows the new tags", "fantasy" in labels and "test-tag" in labels, str(labels))
+
+        # pin the active story to the top (star toggles 'Pin to top' -> 'Unpin')
+        spin = page.locator("#story-list .list-item .act[title='Pin to top']").first
+        check("UI: story pin button present", spin.count() == 1)
+        spin.click()
+        page.wait_for_function("!!document.querySelector(\"#story-list .list-item .act[title='Unpin']\")", timeout=4000)
+        check("UI: story pins to top", page.locator("#story-list .list-item .act[title='Unpin']").count() >= 1)
+        check("UI: character pin button present",
+              page.locator("#character-list .list-item .act[title='Pin to top']").count() >= 1)
+
+        # ---- memories: open drawer, add a fact, pin it ----
+        check("UI: memory button present", page.locator("#memory-btn").count() == 1)
+        page.click("#memory-btn")
+        page.wait_for_selector("#memory-modal:not(.hidden)", timeout=3000)
+        check("UI: memory drawer opens", page.locator("#mem-story-list").count() == 1)
+        check("UI: character memory section present", page.locator("#mem-char-section").count() == 1)
+        page.fill("#mem-add-input", "Kael distrusts the royal guard.")
+        page.click("#mem-add-btn")
+        page.wait_for_function(
+            "[...document.querySelectorAll('#mem-story-list .mem-text')].some(e => e.textContent.includes('royal guard'))",
+            timeout=4000)
+        check("UI: memory added + listed",
+              page.evaluate("[...document.querySelectorAll('#mem-story-list .mem-text')].some(e => e.textContent.includes('royal guard'))"))
+        page.locator("#mem-story-list .mem-row .act.pin").first.click()
+        page.wait_for_function("!!document.querySelector('#mem-story-list .mem-row.pinned')", timeout=4000)
+        check("UI: memory can be pinned", page.locator("#mem-story-list .mem-row.pinned").count() >= 1)
+        page.keyboard.press("Escape")
+        page.wait_for_function("document.querySelector('#memory-modal').classList.contains('hidden')", timeout=3000)
+        check("UI: Escape closes memory drawer", page.locator("#memory-modal.hidden").count() == 1)
+
+        # ---- relationship badge + editor ----
+        check("UI: relationship badge visible", page.locator("#rel-badge:not(.hidden)").count() == 1)
+        page.click("#rel-badge")
+        page.wait_for_selector("#rel-modal:not(.hidden)", timeout=3000)
+        check("UI: relationship modal opens", page.locator("#rel-aff").count() == 1)
+        page.fill("#rel-status", "test allies")
+        page.evaluate("const s=document.querySelector('#rel-aff'); s.value=60; s.dispatchEvent(new Event('input'));")
+        check("UI: band label updates with the slider",
+              ("attached" in page.inner_text("#rel-band")) or ("warm" in page.inner_text("#rel-band")),
+              page.inner_text("#rel-band"))
+        page.click("#rel-save")
+        page.wait_for_function("document.querySelector('#rel-modal').classList.contains('hidden')", timeout=3000)
+        page.wait_for_function(
+            "document.querySelector('#rel-badge') && document.querySelector('#rel-badge').textContent.includes('test allies')",
+            timeout=4000)
+        check("UI: badge reflects the saved relationship", "test allies" in page.inner_text("#rel-badge"))
+
+        # ---- objectives: open, add a goal, cycle its status ----
+        check("UI: objectives button present", page.locator("#objectives-btn").count() == 1)
+        page.click("#objectives-btn")
+        page.wait_for_selector("#objectives-modal:not(.hidden)", timeout=3000)
+        check("UI: objectives modal opens", page.locator("#obj-add-input").count() == 1)
+        page.fill("#obj-add-input", "Reach the lighthouse")
+        page.click("#obj-add-btn")
+        page.wait_for_function(
+            "[...document.querySelectorAll('#obj-list .obj-text')].some(e => e.textContent.includes('lighthouse'))",
+            timeout=4000)
+        check("UI: objective added + listed",
+              page.evaluate("[...document.querySelectorAll('#obj-list .obj-text')].some(e => e.textContent.includes('lighthouse'))"))
+        page.locator("#obj-list .mem-row .obj-status").first.click()
+        page.wait_for_function("!!document.querySelector('#obj-list .mem-row.obj-done')", timeout=4000)
+        check("UI: objective cycles to done", page.locator("#obj-list .mem-row.obj-done").count() >= 1)
+        page.keyboard.press("Escape")
+        page.wait_for_function("document.querySelector('#objectives-modal').classList.contains('hidden')", timeout=3000)
+        check("UI: Escape closes objectives", page.locator("#objectives-modal.hidden").count() == 1)
+
+        # ---- save chapter: writes a markdown note (prompt auto-accepted) ----
+        check("UI: save-chapter button present", page.locator("#chapter-btn").count() == 1)
+        page.click("#chapter-btn")
+        page.wait_for_function(
+            "document.querySelector('#toast') && document.querySelector('#toast').innerText.includes('Saved')",
+            timeout=4000)
+        check("UI: chapter save toasts", "Saved" in page.inner_text("#toast"))
+
+        # ---- home hub round-trip: back to hub, then resume from a story card ----
+        page.click("#home-btn")
+        page.wait_for_selector("#hub:not(.hidden)", timeout=3000)
+        check("UI: home button returns to the hub",
+              page.locator("#hub:not(.hidden)").count() == 1 and page.locator("#messages.hidden").count() == 1)
+        check("UI: hub lists the story to continue", page.locator("#hub .story-card").count() >= 1)
+        check("UI: hub hero banner with image slot",
+              page.locator("#hub .hub-hero").count() == 1 and page.locator("#hub .hero-edit").count() == 1
+              and page.locator("#hero-file").count() == 1)
+        page.locator("#hub .story-card").first.click()
+        page.wait_for_selector("#composer:not(.hidden)", timeout=3000)
+        check("UI: resume from a hub card reopens the chat", page.locator("#hub.hidden").count() == 1)
+
         # character editor opens with advanced fields
         page.click("#edit-active-char")
         page.wait_for_selector("#char-modal:not(.hidden)", timeout=3000)
         check("UI: char editor has example field", page.locator("#c-example").count() == 1)
         check("UI: char editor has profile fields", page.locator("#c-career").count() == 1)
+        check("UI: char editor has worldbuilding/GM sections",
+              page.locator("#c-setting").count() == 1 and page.locator("#c-rules").count() == 1
+              and page.locator("#c-npcs").count() == 1 and page.locator("#c-intimate").count() == 1)
         check("UI: char default-settings fields",
               page.locator("#c-def-temp").count() == 1 and page.locator("#c-def-pred").count() == 1)
         check("UI: permanent-token badge computed", "tokens" in page.inner_text("#perm-tokens"))

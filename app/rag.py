@@ -18,9 +18,7 @@ import hashlib
 import math
 from typing import Optional
 
-import httpx
-
-from . import storage
+from . import llm, storage
 
 DEFAULT_EMBED_MODEL = "nomic-embed-text"
 KEEP_RAW = 12          # most-recent messages considered "live" (not retrieved)
@@ -69,20 +67,12 @@ def chunk_messages(msgs: list[dict]) -> list[str]:
 
 
 async def embed_texts(texts: list[str], model: str, ollama_url: str) -> list[Optional[list]]:
-    """Return an L2-normalized vector per text (None on failure)."""
-    if not texts:
-        return []
-    try:
-        async with httpx.AsyncClient(timeout=60.0) as client:
-            r = await client.post(f"{ollama_url}/api/embed", json={"model": model, "input": texts})
-            r.raise_for_status()
-            embs = r.json().get("embeddings") or []
-        out = [_normalize(e) for e in embs]
-        if len(out) != len(texts):  # defensive
-            out += [None] * (len(texts) - len(out))
-        return out
-    except Exception:
-        return [None] * len(texts)
+    """Return an L2-normalized vector per text (None on failure).
+
+    Delegates to the pluggable backend (app/llm.py) so embeddings follow the
+    configured embed backend — local Ollama by default, or a cloud API when the
+    app runs hosted. ``ollama_url`` is the base URL used by the Ollama path."""
+    return await llm.embed(texts, model, ollama_url)
 
 
 def _target_texts(story: dict) -> dict:

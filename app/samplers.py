@@ -29,6 +29,12 @@ DEFAULTS = {
 
 # (substrings, overrides). First match wins. Keep substrings lowercase.
 _PRESETS = [
+    # The custom fine-tune (built from Mistral-Nemo via training/roleplay.Modelfile).
+    # Its Ollama name ("my-roleplayer") matches neither "nemo" nor "mistral-nemo",
+    # so it needs its own entry to inherit the Nemo-tuned min_p; temperature 0.8
+    # mirrors the Modelfile's own default.
+    (["my-roleplayer", "roleplayer", "roleplay"],
+        {"temperature": 0.8, "min_p": 0.08, "repeat_penalty": 1.08}),
     (["cydonia", "magnum", "mag-mell", "magmell"],
         {"temperature": 1.0, "min_p": 0.05, "repeat_penalty": 1.0}),
     (["personalityengine", "personality-engine"],

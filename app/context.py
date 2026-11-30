@@ -163,7 +163,35 @@ def _profile_block(character: dict) -> str:
     return ("\n" + "\n".join(lines)) if lines else ""
 
 
-def build_system_block(character: dict, persona: Optional[dict]) -> str:
+# Longer, free-form card sections (GM / worldbuilding style). Each renders as a
+# labelled [SECTION] block appended to the system prompt, only when filled in.
+# Macros ({{char}}/{{user}}) inside the values resolve with the rest of the block.
+_CARD_SECTIONS = [
+    ("SETTING", "setting"),
+    ("ABOUT {{user}}", "about_user"),
+    ("RULES", "rules"),
+    ("INTIMATE PROFILE", "intimate"),
+    ("OTHER CHARACTERS", "npcs"),
+    ("ADDITIONAL CONTEXT", "extra_notes"),
+]
+
+
+def character_sections(character: dict, allow_intimate: bool = True) -> str:
+    """Render the character's extra worldbuilding/GM sections as labelled blocks,
+    appended after the main system block. Empty string when none are filled.
+    When allow_intimate is False, the intimate profile is dropped (per-account
+    content boundary in accounts mode)."""
+    blocks = []
+    for label, key in _CARD_SECTIONS:
+        if key == "intimate" and not allow_intimate:
+            continue
+        val = str(character.get(key) or "").strip()
+        if val:
+            blocks.append(f"[{label}]\n{val}")
+    return ("\n\n" + "\n\n".join(blocks)) if blocks else ""
+
+
+def build_system_block(character: dict, persona: Optional[dict], allow_intimate: bool = True) -> str:
     desc = (character.get("description") or "").strip()
     personality = (character.get("personality") or "").strip()
     scenario = (character.get("scenario") or "").strip()
@@ -195,9 +223,8 @@ def build_system_block(character: dict, persona: Optional[dict]) -> str:
         _DEFAULT_SYSTEM,
     )
     override = (character.get("system_prompt") or "").strip()
-    if override:
-        return override.replace("{{original}}", default)
-    return default
+    base = override.replace("{{original}}", default) if override else default
+    return base + character_sections(character, allow_intimate)
 
 
 # ---------------------------------------------------------------------------
@@ -386,6 +413,148 @@ def label_group_history(messages: list[dict]) -> list[dict]:
     return out
 
 
+def _mem_norm(text: str) -> str:
+    return re.sub(r"\s+", " ", (text or "").strip().lower()).strip(" .!?,;:")
+
+
+def memories_block(story_memories: list[dict], char_memories: list[dict],
+                   char_name: str, budget_tokens: int) -> str:
+    """Render the durable-memory banks into one '[What X remembers]' block.
+
+    Combines the character's lasting memories with this story's, de-duplicates
+    across the two, lists pinned facts first then newest, and stops once the
+    token budget is spent. Returns '' when there's nothing to inject.
+    """
+    combined = list(char_memories or []) + list(story_memories or [])
+    if not combined:
+        return ""
+    # Pinned first, then most-recent; stable within each group.
+    ordered = sorted(combined, key=lambda m: (not m.get("pinned"), -(m.get("created") or 0)))
+    lines: list[str] = []
+    seen: set[str] = set()
+    used = 0
+    for m in ordered:
+        text = (m.get("text") or "").strip()
+        n = _mem_norm(text)
+        if not n or n in seen:
+            continue
+        cost = est_tokens(text) + 2
+        if lines and used + cost > budget_tokens:
+            break
+        seen.add(n)
+        used += cost
+        lines.append(f"- {text}")
+    if not lines:
+        return ""
+    return (f"[What {char_name} remembers — established facts from earlier; "
+            f"treat as true and stay consistent with them]\n" + "\n".join(lines))
+
+
+def _affinity_band(affinity: int) -> str:
+    """Prompt-friendly descriptor for an affinity score (mirrors relationship.band)."""
+    a = int(affinity or 0)
+    if a <= -60:
+        return "hostile and distrustful"
+    if a <= -20:
+        return "wary and guarded"
+    if a < 20:
+        return "neutral — still getting acquainted"
+    if a < 60:
+        return "warm and friendly"
+    return "deeply attached and trusting"
+
+
+def relationship_line(rel: Optional[dict], char_name: str, user_name: str) -> str:
+    """A late, behavior-steering line describing how the character regards the
+    user right now. Empty for a fresh (neutral, unlabeled) relationship."""
+    if not rel:
+        return ""
+    aff = int(rel.get("affinity") or 0)
+    status = (rel.get("status") or "").strip()
+    if aff == 0 and not status:
+        return ""
+    extra = f" ({status})" if status else ""
+    return (f"[How {char_name} currently feels about {user_name}: {_affinity_band(aff)}{extra}. "
+            f"Let this color {char_name}'s tone, warmth, and choices, and let it shift naturally "
+            f"with what {user_name} does — never state it outright.]")
+
+
+def objectives_line(objectives: list[dict], char_name: str) -> str:
+    """A behavior-steering line listing the story's ACTIVE objectives, so the
+    model drives the scene toward them. Empty when there are none active."""
+    act = [o for o in (objectives or []) if o.get("status", "active") == "active"]
+    if not act:
+        return ""
+    items = "; ".join(f"{i + 1}) {(o.get('text') or '').strip()}" for i, o in enumerate(act))
+    return (f"[Active story objectives — steer the scene toward these naturally through "
+            f"{char_name}, the NPCs and events; do not force them or narrate them as a "
+            f"checklist: {items}]")
+
+
+# ---------------------------------------------------------------------------
+# writing quality: selectable style, reply length, dynamic anti-repetition
+# ---------------------------------------------------------------------------
+
+STYLE_DIRECTIVES = {
+    "cinematic": "cinematic — vivid sensory detail, strong visual framing, present-tense immediacy",
+    "noir": "noir — terse, moody, shadowed and world-weary, with sharp hardboiled dialogue",
+    "purple": "lush and ornate (purple prose) — rich metaphor and elaborate description",
+    "terse": "terse and punchy — short sentences, minimal description, fast momentum",
+    "literary": "literary — measured, character-interior, precise diction",
+    "pulp": "pulp action — high energy, bold verbs, propulsive pacing",
+    "comedic": "lightly comedic — wit, timing and playful banter, without breaking the scene",
+    "poetic": "poetic — lyrical rhythm and imagery while staying in the scene",
+}
+
+LENGTH_DIRECTIVES = {
+    "brief": "keep this reply short — a single tight paragraph",
+    "medium": "keep this reply to roughly two paragraphs",
+    "long": "write a fuller, immersive reply of three or more paragraphs",
+}
+
+
+def recent_openings(history: list[dict], n: int = 3, words: int = 5) -> list[str]:
+    """The opening few words of the most recent assistant replies (deduped),
+    used to nudge the model away from starting every reply the same way."""
+    outs: list[str] = []
+    seen: set[str] = set()
+    for m in reversed(history or []):
+        if m.get("role") != "assistant":
+            continue
+        ws = (m.get("content") or "").strip().split()
+        if not ws:
+            continue
+        frag = " ".join(ws[:words])
+        k = frag.lower()
+        if k and k not in seen:
+            seen.add(k)
+            outs.append(frag)
+        if len(outs) >= n:
+            break
+    return outs
+
+
+def writing_directives(settings: dict, history: list[dict]) -> str:
+    """One combined '[Writing direction — …]' line from the story's style/length
+    choices and a dynamic anti-repetition nudge. Empty when nothing applies."""
+    parts: list[str] = []
+    style = str(settings.get("style") or "").lower()
+    if style in STYLE_DIRECTIVES:
+        parts.append("Style: " + STYLE_DIRECTIVES[style] + ".")
+    length = str(settings.get("length") or "").lower()
+    if length in LENGTH_DIRECTIVES:
+        parts.append("Length: " + LENGTH_DIRECTIVES[length] + ".")
+    if settings.get("vary_openings", True):
+        opens = recent_openings(history)
+        if len(opens) >= 2:
+            quoted = "; ".join(f'"{o}…"' for o in opens)
+            parts.append(f"Vary your sentence openings — recent replies began {quoted}; "
+                         f"open this one differently.")
+    if not parts:
+        return ""
+    return "[Writing direction — " + " ".join(parts) + "]"
+
+
 def summaries_block(summaries: list[dict]) -> str:
     if not summaries:
         return ""
@@ -448,7 +617,8 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
     budget = max(512, num_ctx - num_predict - reserve)
 
     # --- fixed (stable-ish) head ---
-    system_block = substitute(build_system_block(character, persona), char_name, user_name)
+    system_block = substitute(build_system_block(character, persona, settings.get("content_allowed", True)),
+                              char_name, user_name)
     if settings.get("inner_monologue"):
         system_block += (
             f"\n\n[INNER MONOLOGUE] Reveal {char_name}'s private thoughts in double "
@@ -467,6 +637,10 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
     lore = scan_lorebook(lorebook, history_all, lore_budget)
 
     summaries = summaries_block(story.get("summaries", []))
+    mem_budget = max(256, int(num_ctx * 0.18))
+    memories = substitute(
+        memories_block(story.get("memories", []), character.get("memories", []), char_name, mem_budget),
+        char_name, user_name)
     examples = examples_block_text(character.get("example_dialogue", ""), char_name, user_name)
     pin_examples = bool(settings.get("pin_examples", False))
 
@@ -486,6 +660,18 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
     if mood:
         depth_injections.append((3, {"role": "system", "content": f"[Right now, {char_name} is feeling {mood}.]"}))
 
+    rel_line = relationship_line(story.get("relationship"), char_name, user_name)
+    if rel_line:
+        depth_injections.append((3, {"role": "system", "content": rel_line}))
+
+    obj_line = objectives_line(story.get("objectives"), char_name)
+    if obj_line:
+        depth_injections.append((3, {"role": "system", "content": obj_line}))
+
+    wd = writing_directives(settings, history_all)
+    if wd:
+        depth_injections.append((1, {"role": "system", "content": wd}))
+
     phi = substitute((character.get("post_history_instructions") or "").strip(), char_name, user_name)
     if phi:
         depth_injections.append((0, {"role": "system", "content": phi}))
@@ -502,6 +688,8 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
     head: list[dict] = [{"role": "system", "content": system_block}]
     if scene:
         head.append({"role": "system", "content": "[Current scene]\n" + scene})
+    if memories:
+        head.append({"role": "system", "content": memories})
     if lore.get("before"):
         head.append({"role": "system", "content": lore["before"]})
     if summaries:
@@ -551,6 +739,7 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
         "example_tokens": example_tokens if include_examples else 0,
         "history_messages_kept": len(history),
         "history_messages_total": len(history_all),
+        "memories_injected": memories.count("\n- "),
         "lore_fired": lore.get("fired", []),
         "dropped": dropped,
         "sections": [m["role"] for m in messages],
