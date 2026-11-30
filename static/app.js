@@ -1401,12 +1401,13 @@ async function refreshVaultStatus() {
 // ---------- settings drawer ----------
 async function openSettings() {
   if (!state.story) return;
-  const model = state.story.model || state.model || "";
+  const model = state.modelLocked ? state.model : (state.story.model || state.model || "");
   const preset = (await api.presets(model)).settings;
   const s = { ...preset, ...(state.story.settings || {}) };
   const modelSel = $("#s-model");
   modelSel.innerHTML = $("#model-select").innerHTML;
   modelSel.value = model;
+  modelSel.disabled = !!state.modelLocked;   // pinned by the host — no switching
   const perSel = $("#s-persona");
   perSel.innerHTML = `<option value="">None</option>` + state.personas.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join("");
   perSel.value = state.story.persona_id || "";
@@ -1509,9 +1510,13 @@ async function refreshModels() {
     return;
   }
   for (const m of res.models) { const o = document.createElement("option"); o.value = m; o.textContent = m; sel.appendChild(o); }
-  const want = prefs.model && res.models.includes(prefs.model) ? prefs.model : res.models[0];
+  state.modelLocked = !!res.locked;
+  const want = res.locked || (prefs.model && res.models.includes(prefs.model) ? prefs.model : res.models[0]);
   sel.value = want; state.model = want;
-  $("#model-hint").textContent = `${res.models.length} model(s) available.`;
+  sel.disabled = !!res.locked;   // pinned by the host — no switching
+  $("#model-hint").textContent = res.locked
+    ? `Locked to ${want} (set by the host).`
+    : `${res.models.length} model(s) available.`;
   setAiStatus(true, "Running (Ollama)");
 }
 

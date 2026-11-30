@@ -142,7 +142,10 @@ Your browser opens at **<http://localhost:8000>**. Pick a character and play.
 ### Model backend — your own model (default), local or hosted
 LANTERN runs **your own model via Ollama** — that's the default, nothing to
 configure. `OLLAMA_URL` (default `http://localhost:11434`) is the one lever: point
-it at wherever your model lives.
+it at wherever your model lives. The bot is also **pinned to one model** via
+`RP_MODEL` (default `my-roleplayer`): every story uses it and the picker can't switch
+away — exactly what you want when testers share your single model. Set `RP_MODEL=`
+(empty) to unlock and let each story pick any installed model.
 
 **Hosting with your own model (the hybrid).** A cheap web host has no GPU, so the
 hosted site forwards generation to *your* Ollama — reached over a **secured tunnel**
@@ -152,6 +155,7 @@ hosted site forwards generation to *your* Ollama — reached over a **secured tu
 | Variable | Default | What it does |
 |---|---|---|
 | `OLLAMA_URL` | `http://localhost:11434` | Where your Ollama (your model) lives — local, a Tailscale IP, or a tunnel URL. |
+| `RP_MODEL` | `my-roleplayer` | The one model the bot is pinned to (server-authoritative — testers can't switch). Empty = let each story pick any installed model. |
 | `RP_OLLAMA_API_KEY` | — | Sent as `Authorization: Bearer <key>` — for a tunnel that checks a token. |
 | `RP_OLLAMA_HEADERS` | — | Extra `Name: Value` headers (comma/newline-separated), e.g. Cloudflare Access service tokens. |
 

@@ -396,13 +396,22 @@ def _rate_limited(uid: Optional[str]) -> bool:
     return False
 
 
+def locked_model() -> str:
+    """The roleplay model this bot is pinned to. Set by `RP_MODEL` (default
+    `my-roleplayer`, the fine-tune from TRAINING.md). When non-empty it is
+    server-authoritative: every generation uses it and testers can't switch away.
+    Set `RP_MODEL=` (empty) to unlock and let each story pick an installed model."""
+    return os.environ.get("RP_MODEL", "my-roleplayer").strip()
+
+
 def effective_settings(story: dict, override: dict, char_defaults: Optional[dict] = None) -> dict:
     """preset(model)  <-  character defaults  <-  story.settings  <-  per-call override.
 
     A character's `default_settings` sit just above the model preset, so a story
     or an explicit override always wins. They can carry sampler knobs and the RP
-    toggles but never the model (that is fixed from the story/override below)."""
-    model = (override or {}).get("model") or story.get("model") or ""
+    toggles but never the model (that is fixed from the story/override below).
+    When `RP_MODEL` pins a model (the default), it overrides every per-story choice."""
+    model = locked_model() or (override or {}).get("model") or story.get("model") or ""
     s = preset_for(model)
     if char_defaults:
         s.update(pick_sampler_fields(char_defaults))
@@ -533,7 +542,14 @@ def _snapshot(story: dict, name: str, auto: bool = False) -> dict:
 
 @app.get("/api/models")
 async def list_models():
-    return await llm.list_models(OLLAMA_URL)
+    res = await llm.list_models(OLLAMA_URL)
+    pinned = locked_model()
+    if pinned:
+        # This bot is pinned to one roleplay model: expose only it, so the picker
+        # shows (and can send) nothing else. The reachability/`ok` flag is kept.
+        res["models"] = [pinned]
+        res["locked"] = pinned
+    return res
 
 
 @app.get("/api/llm_status")
@@ -666,6 +682,7 @@ async def api_admin_peek(uid: str, request: Request):
 
 @app.get("/api/presets")
 async def presets(model: str = ""):
+    model = locked_model() or model
     return {"defaults": DEFAULTS, "model": model, "settings": preset_for(model)}
 
 
@@ -677,7 +694,7 @@ async def generate_character(req: GenCharReq):
         raise HTTPException(400, "Describe the character you want in a sentence or two.")
     if len(concept) > 2000:
         raise HTTPException(400, "Concept is too long.")
-    model = (req.model or "").strip()
+    model = locked_model() or (req.model or "").strip()
     if not model:
         raise HTTPException(400, "No model selected. Pick one first.")
     sys_prompt = (

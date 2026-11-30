@@ -88,6 +88,7 @@ def start_fake_ollama(port):
 
 def start_app(port, ollama_port):
     import uvicorn
+    os.environ["RP_MODEL"] = ""   # this smoke test drives the real model picker, so keep it unlocked
     import app.main as main
     main.OLLAMA_URL = f"http://127.0.0.1:{ollama_port}"
     cfg = uvicorn.Config(main.app, host="127.0.0.1", port=port, log_level="error")

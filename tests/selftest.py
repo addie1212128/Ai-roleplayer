@@ -33,6 +33,10 @@ TMP = Path(tempfile.mkdtemp(prefix="rp_test_"))
 import app.storage as storage  # noqa: E402
 storage.use_data_dir(TMP / "data")
 
+# The suite exercises per-story model selection, so keep the model-pin OFF by
+# default; test_integration flips it on in one block to verify the lock.
+os.environ["RP_MODEL"] = ""
+
 from app import cards, context, rag     # noqa: E402
 from app.samplers import preset_for, build_options, pick_sampler_fields, DEFAULTS  # noqa: E402
 
@@ -906,6 +910,24 @@ def test_integration():
           str(_last_payload.get("options")))
     check("api: min_p sent to ollama", _last_payload.get("options", {}).get("min_p") == 0.08)
     check("api: real token counts returned", done and done[0].get("prompt_tokens") == 123)
+
+    # --- model lock: RP_MODEL pins the roleplay model server-side --------------
+    os.environ["RP_MODEL"] = "my-roleplayer"
+    try:
+        ms = client.get("/api/models").json()
+        check("api: lock exposes only the pinned model",
+              ms.get("models") == ["my-roleplayer"] and ms.get("locked") == "my-roleplayer", str(ms))
+        check("api: presets resolve to the pinned model",
+              client.get("/api/presets?model=something-else").json().get("model") == "my-roleplayer")
+        # a story that stored a DIFFERENT model must still generate with the pinned one
+        lk = client.post("/api/stories", json={"title": "Locked", "character_id": char["id"],
+                                               "character_name": "Aria", "model": "mistral-nemo:12b",
+                                               "messages": [{"role": "assistant", "content": "hi"}]}).json()
+        client.post("/api/chat", json={"story_id": lk["id"], "action": "send", "user_message": "hello"})
+        check("api: pinned model reaches Ollama, not the story's stored model",
+              _last_payload.get("model") == "my-roleplayer", str(_last_payload.get("model")))
+    finally:
+        os.environ["RP_MODEL"] = ""
 
     # server persisted both turns
     story2 = client.get(f"/api/stories/{story['id']}").json()
