@@ -112,7 +112,12 @@ sudo systemctl restart lantern
 ```
 
 ## Backups
-`data/` holds every account + world. Back it up nightly, e.g. a root crontab line:
+`data/` holds every account + world. Create the backup dir once (root-owned, locked
+down — it will hold copies of everyone's data), then back it up nightly via a root
+crontab line:
+```bash
+sudo mkdir -p /srv/backups && sudo chmod 700 /srv/backups
+```
 ```
 15 4 * * *  tar czf /srv/backups/lantern-$(date +\%F).tgz -C /opt/lantern data
 ```

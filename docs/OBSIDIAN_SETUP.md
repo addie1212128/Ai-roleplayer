@@ -35,7 +35,9 @@ Every note has YAML frontmatter (`world:`, `type:`) and `[[wikilinks]]` back to 
 2. In graph settings:
    - **Groups** → add a group with the search `path:Worlds/` and a colour; add one
      group per world (e.g. `path:"Worlds/alice - Reach"`) to tint each solar system.
-   - Turn on **Forces → clustering** so densely-linked worlds pull into tight blobs.
+   - Under **Forces**, raise **Link force** (pulls each world's linked notes together)
+     and **Repel force** (pushes the separate worlds apart) so each solar system tightens
+     into its own blob; shortening **Link distance** packs each cluster tighter still.
    - Open `_Galaxy.md` and use **Local graph** to orbit out from the galaxy hub.
 
 Because each world's notes all link to their `_World` hub (and cross-world links are

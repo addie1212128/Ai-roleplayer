@@ -1255,7 +1255,10 @@ def test_integration():
     check("api: rel cursor advanced", efetched.get("rel_cursor", 0) >= 7)
     client.put(f"/api/stories/{estory['id']}/meta", json={"settings": {"auto_relationship": False}})
     cb = client.get(f"/api/stories/{estory['id']}").json().get("rel_cursor", 0)
-    client.post("/api/chat", json={"story_id": estory["id"], "action": "send", "user_message": "and more"})
+    # Cross the REL_EVERY (6) new-message threshold: 4 exchanges = 8 messages. With the
+    # toggle off the cursor must NOT advance (2 messages alone wouldn't prove the gate).
+    for i in range(4):
+        client.post("/api/chat", json={"story_id": estory["id"], "action": "send", "user_message": f"and more {i}"})
     check("api: auto-relationship off halts evolution",
           client.get(f"/api/stories/{estory['id']}").json().get("rel_cursor", 0) == cb)
     grel = client.get(f"/api/stories/{gstory['id']}/relationship").json()
@@ -1366,6 +1369,7 @@ def test_integration():
     vdir = tempfile.mkdtemp(prefix="rp_vault_int_")
     _P(vdir, "Dragon.md").write_text(
         "---\ntags: [lore]\n---\nThe DRAGON guards the CASTLE hoard beneath the keep.", encoding="utf-8")
+    _saved_vault = os.environ.pop("RP_VAULT_DIR", None)  # disabled-mode checks are only valid with no vault configured
     check("api: vault disabled until RP_VAULT_DIR set", client.get("/api/vault").json().get("enabled") is False)
     check("api: reindex without a vault -> 400", client.post("/api/vault/reindex").status_code == 400)
     os.environ["RP_VAULT_DIR"] = vdir
@@ -1390,7 +1394,10 @@ def test_integration():
         sent2 = " ".join(m.get("content", "") for m in _last_payload.get("messages", []))
         check("api: world_memory off suppresses vault injection", "From your world notes" not in sent2, sent2[:140])
     finally:
-        os.environ.pop("RP_VAULT_DIR", None)
+        if _saved_vault is None:
+            os.environ.pop("RP_VAULT_DIR", None)
+        else:
+            os.environ["RP_VAULT_DIR"] = _saved_vault
 
     # character edit must not silently wipe durable memories or the pin (data loss)
     kc = client.post("/api/characters", json={"name": "Keeper", "description": "d"}).json()
