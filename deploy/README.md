@@ -123,18 +123,19 @@ of everyone's data), then archive both nightly via a root crontab line:
 sudo mkdir -p /srv/backups && sudo chown root:root /srv/backups && sudo chmod 700 /srv/backups
 ```
 ```
-15 4 * * *  d=$(date +\%F); tar czf /srv/backups/lantern-$d.tgz.part -C /opt/lantern data -C /srv lantern-vault && mv -f /srv/backups/lantern-$d.tgz.part /srv/backups/lantern-$d.tgz; ls -1t /srv/backups/lantern-*.tgz 2>/dev/null | tail -n +16 | xargs -r rm -f
+15 4 * * *  d=$(date +\%F); tar czf /srv/backups/lantern-$d.tgz.part -C /opt/lantern data -C /srv lantern-vault && mv -f /srv/backups/lantern-$d.tgz.part /srv/backups/lantern-$d.tgz || rm -f /srv/backups/lantern-$d.tgz.part; ls -1t /srv/backups/lantern-*.tgz 2>/dev/null | tail -n +16 | xargs -r rm -f
 ```
-The archive is written to a `.part` file and only promoted on success, so a half-written
-backup is never mistaken for a good one. Retention keeps the **15 newest** archives
+The archive is written to a `.part` file, promoted only on success and removed if the
+backup fails, so a half-written archive is never mistaken for a good one and a failed run
+leaves nothing behind. Retention keeps the **15 newest** archives
 (deleting older) and runs even when a backup fails — so it never deletes your most recent
 good backups, and old ones can't pile up unbounded. They still share the disk with the
 app, so keep an eye on free space (`df -h /srv`).
 
 ## Troubleshooting
 - **502 from Caddy** → `systemctl status lantern` / `journalctl -u lantern -e`.
-- **"Could not reach Ollama"** → from the VPS, test the configured endpoint as **root**
-  (`/etc/lantern.env` is mode 600, so a normal shell can't source it): `sudo bash -c
+- **"Could not reach Ollama"** → from the VPS, test the configured endpoint as the
+  **`lantern`** user that owns `/etc/lantern.env` (mode 600): `sudo -u lantern bash -c
   'set -a; . /etc/lantern.env; set +a; curl "$OLLAMA_URL/api/tags"'`. Check Tailscale is
   up on both ends, `OLLAMA_HOST=0.0.0.0`, and the firewall/ACL.
 - **Login loops / cookie not sticking** → make sure you're on `https://` and
