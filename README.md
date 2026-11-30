@@ -318,11 +318,12 @@ role-player-story-vault/
       Chapters/*.md          ← the session transcripts
 ```
 
-Every note carries frontmatter + `[[wikilinks]]` back to its world hub, so an
-Obsidian **Galaxy / graph** plugin clusters each world into its own solar system,
-and `_Galaxy.md` links them all — ready to curate isolated worlds into a larger
-game world. Pass `{"story_id": "…"}` to export just one story as its own world,
-or omit it to gather every story into one world.
+Every note carries frontmatter + `[[wikilinks]]` back to its world hub, so
+Obsidian's **graph** (built-in, or a galaxy plugin) clusters each world into its own
+solar system, and `_Galaxy.md` links them all — ready to curate isolated worlds into
+a larger game world. Pass `{"story_id": "…"}` to export just one story as its own
+world, or omit it to gather every story into one world. **Obsidian setup walkthrough:
+[`docs/OBSIDIAN_SETUP.md`](docs/OBSIDIAN_SETUP.md).**
 
 ---
 

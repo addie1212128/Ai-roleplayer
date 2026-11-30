@@ -91,10 +91,11 @@ sudo systemctl reload caddy
 Visit `https://your-domain` → the LANTERN login screen. **First signup must use the
 `LANTERN_ADMIN` name → you become admin.** Mint invite codes from the 🛠️ dashboard.
 
-## 5. Vault sync (Obsidian galaxy)
+## 5. Vault sync + Obsidian (the galaxy)
 Install **Syncthing** on the VPS and your PC; share `/srv/lantern-vault` (VPS) ⇄ your
-`role-player-story-vault` (PC). They sync over the tailnet. Open the vault in Obsidian
-with the **Galaxy** plugin → each tester's world is a solar system you can curate.
+`role-player-story-vault` (PC). They sync over the tailnet. Then open the vault in
+Obsidian and turn on the graph → each tester's world is a solar system you can curate.
+Full Obsidian walkthrough: **[`../docs/OBSIDIAN_SETUP.md`](../docs/OBSIDIAN_SETUP.md)**.
 
 ---
 
