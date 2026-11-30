@@ -98,7 +98,9 @@ without one).
 
 ## 5. Vault sync + Obsidian (the galaxy)
 Install **Syncthing** on the VPS and your PC; share `/srv/lantern-vault` (VPS) ⇄ your
-`role-player-story-vault` (PC). They sync over the tailnet. Then open the vault in
+`role-player-story-vault` (PC). They sync over the tailnet. **Run the VPS Syncthing as the
+`lantern` user** (which owns the vault — e.g. `sudo systemctl enable --now syncthing@lantern`),
+or it won't have permission to apply inbound changes from your PC. Then open the vault in
 Obsidian and turn on the graph → each tester's world is a solar system you can curate.
 Full Obsidian walkthrough: **[`../docs/OBSIDIAN_SETUP.md`](../docs/OBSIDIAN_SETUP.md)**.
 
@@ -121,13 +123,18 @@ of everyone's data), then archive both nightly via a root crontab line:
 sudo mkdir -p /srv/backups && sudo chown root:root /srv/backups && sudo chmod 700 /srv/backups
 ```
 ```
-15 4 * * *  tar czf /srv/backups/lantern-$(date +\%F).tgz -C /opt/lantern data -C /srv lantern-vault
+15 4 * * *  tar czf /srv/backups/lantern-$(date +\%F).tgz -C /opt/lantern data -C /srv lantern-vault && find /srv/backups -name 'lantern-*.tgz' -mtime +14 -delete
 ```
+The trailing `find … -delete` prunes archives older than ~14 days (raise it for a longer
+history) so they don't pile up — they share the disk with the app, so keep an eye on free
+space (`df -h /srv`); an unbounded backup pile can fill the disk and block app writes.
 
 ## Troubleshooting
 - **502 from Caddy** → `systemctl status lantern` / `journalctl -u lantern -e`.
-- **"Could not reach Ollama"** → from the VPS, `curl $OLLAMA_URL/api/tags`; check
-  Tailscale is up on both ends, `OLLAMA_HOST=0.0.0.0`, and the firewall/ACL.
+- **"Could not reach Ollama"** → from the VPS, load the env first (the var lives in
+  `/etc/lantern.env`, not your shell): `set -a; . /etc/lantern.env; set +a; curl
+  "$OLLAMA_URL/api/tags"`. Check Tailscale is up on both ends, `OLLAMA_HOST=0.0.0.0`,
+  and the firewall/ACL.
 - **Login loops / cookie not sticking** → make sure you're on `https://` and
   `LANTERN_SECURE_COOKIES=1` (Secure cookies need HTTPS).
 - **Model slow / one at a time** → it's your single PC serving everyone; when that

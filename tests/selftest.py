@@ -618,9 +618,20 @@ def test_worldvault_logic():
     cdir = d2 / "Worlds" / "Twin Echoes"
     check("world: colliding char names get distinct notes",
           (cdir / "Characters" / "Echo.md").exists() and (cdir / "Characters" / "Echo (2).md").exists())
-    allchap = "".join(p.read_text(encoding="utf-8") for p in (cdir / "Chapters").glob("*.md"))
-    check("world: chapter backlinks target the allocated note bases",
-          "[[Echo]]" in allchap and "[[Echo (2)|Echo]]" in allchap, allchap[:400])
+    # Verify each chapter backlinks to ITS OWN character's note, not merely that both
+    # links exist: map character -> allocated base via its unique description, and
+    # chapter -> text via its unique message, then check the pairing holds.
+    def _link(base):
+        return "[[Echo]]" if base == "Echo" else "[[Echo (2)|Echo]]"
+    ca_base = "Echo" if "first" in (cdir / "Characters" / "Echo.md").read_text(encoding="utf-8") else "Echo (2)"
+    cb_base = "Echo (2)" if ca_base == "Echo" else "Echo"
+    chaps = {}
+    for p in (cdir / "Chapters").glob("*.md"):
+        t = p.read_text(encoding="utf-8")
+        chaps["A" if "hi a" in t else "B"] = t
+    check("world: each chapter backlinks to its own character's note",
+          _link(ca_base) in chaps.get("A", "") and _link(cb_base) in chaps.get("B", ""),
+          f"A->{ca_base} B->{cb_base}; chapters={list(chaps)}")
 
 
 def test_llm_backend():
