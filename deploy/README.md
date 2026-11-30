@@ -123,18 +123,20 @@ of everyone's data), then archive both nightly via a root crontab line:
 sudo mkdir -p /srv/backups && sudo chown root:root /srv/backups && sudo chmod 700 /srv/backups
 ```
 ```
-15 4 * * *  tar czf /srv/backups/lantern-$(date +\%F).tgz -C /opt/lantern data -C /srv lantern-vault && find /srv/backups -name 'lantern-*.tgz' -mtime +14 -delete
+15 4 * * *  d=$(date +\%F); tar czf /srv/backups/lantern-$d.tgz.part -C /opt/lantern data -C /srv lantern-vault && mv -f /srv/backups/lantern-$d.tgz.part /srv/backups/lantern-$d.tgz; ls -1t /srv/backups/lantern-*.tgz 2>/dev/null | tail -n +16 | xargs -r rm -f
 ```
-The trailing `find … -delete` prunes archives older than ~14 days (raise it for a longer
-history) so they don't pile up — they share the disk with the app, so keep an eye on free
-space (`df -h /srv`); an unbounded backup pile can fill the disk and block app writes.
+The archive is written to a `.part` file and only promoted on success, so a half-written
+backup is never mistaken for a good one. Retention keeps the **15 newest** archives
+(deleting older) and runs even when a backup fails — so it never deletes your most recent
+good backups, and old ones can't pile up unbounded. They still share the disk with the
+app, so keep an eye on free space (`df -h /srv`).
 
 ## Troubleshooting
 - **502 from Caddy** → `systemctl status lantern` / `journalctl -u lantern -e`.
-- **"Could not reach Ollama"** → from the VPS, load the env first (the var lives in
-  `/etc/lantern.env`, not your shell): `set -a; . /etc/lantern.env; set +a; curl
-  "$OLLAMA_URL/api/tags"`. Check Tailscale is up on both ends, `OLLAMA_HOST=0.0.0.0`,
-  and the firewall/ACL.
+- **"Could not reach Ollama"** → from the VPS, test the configured endpoint as **root**
+  (`/etc/lantern.env` is mode 600, so a normal shell can't source it): `sudo bash -c
+  'set -a; . /etc/lantern.env; set +a; curl "$OLLAMA_URL/api/tags"'`. Check Tailscale is
+  up on both ends, `OLLAMA_HOST=0.0.0.0`, and the firewall/ACL.
 - **Login loops / cookie not sticking** → make sure you're on `https://` and
   `LANTERN_SECURE_COOKIES=1` (Secure cookies need HTTPS).
 - **Model slow / one at a time** → it's your single PC serving everyone; when that
