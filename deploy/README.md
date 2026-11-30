@@ -112,14 +112,16 @@ sudo systemctl restart lantern
 ```
 
 ## Backups
-`data/` holds every account + world. Create the backup dir once (root-owned, locked
-down — it will hold copies of everyone's data), then back it up nightly via a root
-crontab line:
+`data/` holds every account + world, and `/srv/lantern-vault` holds the exported
+Obsidian notes. **Back up both** — Syncthing *replicates* the vault (so a deletion or
+corruption propagates to every peer), it is not a backup. Create the backup dir once
+(force root ownership in case it already exists, and lock it down — it will hold copies
+of everyone's data), then archive both nightly via a root crontab line:
 ```bash
-sudo mkdir -p /srv/backups && sudo chmod 700 /srv/backups
+sudo mkdir -p /srv/backups && sudo chown root:root /srv/backups && sudo chmod 700 /srv/backups
 ```
 ```
-15 4 * * *  tar czf /srv/backups/lantern-$(date +\%F).tgz -C /opt/lantern data
+15 4 * * *  tar czf /srv/backups/lantern-$(date +\%F).tgz -C /opt/lantern data -C /srv lantern-vault
 ```
 
 ## Troubleshooting

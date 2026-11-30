@@ -37,7 +37,7 @@ def _yaml_escape(s: str) -> str:
 
 
 def chapter_markdown(story: dict, character: Optional[dict] = None, label: str = "",
-                     world: Optional[str] = None) -> str:
+                     world: Optional[str] = None, char_link: Optional[str] = None) -> str:
     """Render a story into an Obsidian chapter note (frontmatter + sections).
 
     When ``world`` is given, the note joins that world's "solar system": it gains
@@ -67,7 +67,11 @@ def chapter_markdown(story: dict, character: Optional[dict] = None, label: str =
 
     body = [f"# {(label + ' — ' if label else '') + title}", ""]
     if world:
-        body += [f"> Part of [[_World|{_yaml_escape(world)}]] · with [[{char}]]", ""]
+        # Link to the character's actual note base — names that collide after
+        # sanitizing get a disambiguated file (e.g. "Echo (2)") — but display the
+        # plain name. Falls back to the bare name when no base was supplied.
+        link = f"[[{char_link}|{char}]]" if (char_link and char_link != char) else f"[[{char}]]"
+        body += [f"> Part of [[_World|{_yaml_escape(world)}]] · with {link}", ""]
     else:
         body += [f"*A roleplay with **{char}**.*", ""]
 

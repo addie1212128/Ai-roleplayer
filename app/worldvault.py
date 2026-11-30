@@ -193,9 +193,12 @@ def export_world(vault_dir, world: str, story_ids: Optional[list] = None,
     stories, characters, lore_entries = _gather(story_ids)
 
     char_entries = _dedupe_bases([c.get("name") or "Character" for c in characters])
+    base_by_cid = {}
     for c, (cbase, _) in zip(characters, char_entries, strict=True):
         (wdir / "Characters" / f"{cbase}.md").write_text(
             character_markdown(c, world), encoding="utf-8")
+        if c.get("id"):
+            base_by_cid[c["id"]] = cbase   # so chapter backlinks target the right note
 
     lore_bases = _dedupe_bases([e["title"] for e in lore_entries])
     for e, (lbase, _) in zip(lore_entries, lore_bases, strict=True):
@@ -214,9 +217,10 @@ def export_world(vault_dir, world: str, story_ids: Optional[list] = None,
         # to the same filename and overwrite each other's transcript.
         stamp = datetime.now().strftime("%Y-%m-%d %H%M")
         title = (safe_name(s.get("title") or "story")[:40]).rstrip() or "story"
-        base = f"{title} - {stamp}-{(s.get('id') or '')[:6]}"
+        base = f"{title} - {stamp}-{s.get('id') or ''}"
         (wdir / "Chapters" / f"{base}.md").write_text(
-            chapters.chapter_markdown(s, character, world=world), encoding="utf-8")
+            chapters.chapter_markdown(s, character, world=world,
+                                      char_link=base_by_cid.get(cid)), encoding="utf-8")
         chapter_bases.append(base)
         for m in s.get("memories", []):
             f = (m.get("text") or "").strip()

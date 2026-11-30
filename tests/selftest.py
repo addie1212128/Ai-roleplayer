@@ -605,6 +605,23 @@ def test_worldvault_logic():
     bases = [b for b, _ in worldvault._dedupe_bases(["Rowan", "Rowan", "Rowan (2)"])]
     check("world: dedupe bases stay filesystem-unique", len(set(bases)) == 3, str(bases))
 
+    # colliding character names -> distinct note files, and chapter backlinks must
+    # target the allocated base (not the raw name, which would point at the wrong note)
+    ca = storage.save_character({"name": "Echo", "description": "first"})
+    cb = storage.save_character({"name": "Echo", "description": "second"})
+    s_a = storage.save_story({"title": "A tale", "character_id": ca["id"], "character_name": "Echo",
+                              "messages": [{"role": "user", "content": "hi a"}]})
+    s_b = storage.save_story({"title": "B tale", "character_id": cb["id"], "character_name": "Echo",
+                              "messages": [{"role": "user", "content": "hi b"}]})
+    d2 = Path(tempfile.mkdtemp(prefix="rp_collide_"))
+    worldvault.export_world(d2, "Twin Echoes", story_ids=[s_a["id"], s_b["id"]])
+    cdir = d2 / "Worlds" / "Twin Echoes"
+    check("world: colliding char names get distinct notes",
+          (cdir / "Characters" / "Echo.md").exists() and (cdir / "Characters" / "Echo (2).md").exists())
+    allchap = "".join(p.read_text(encoding="utf-8") for p in (cdir / "Chapters").glob("*.md"))
+    check("world: chapter backlinks target the allocated note bases",
+          "[[Echo]]" in allchap and "[[Echo (2)|Echo]]" in allchap, allchap[:400])
+
 
 def test_llm_backend():
     from app import llm
