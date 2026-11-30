@@ -40,6 +40,8 @@ sudo tailscale up
 
 **On your PC**, let the VPS reach Ollama over the tailnet (and *only* there):
 - Set the env var **`OLLAMA_HOST=0.0.0.0:11434`** and restart Ollama.
+- Pull the embedding model that powers world-memory + RAG recall (both on by
+  default): **`ollama pull nomic-embed-text`** — one-time.
 - **Firewall:** allow inbound TCP 11434 **only on the Tailscale interface** (on
   Windows: Windows Defender Firewall → the Tailscale adapter, not Public/Private).
 - In the Tailscale admin console → **Access Controls**, allow only the VPS to reach

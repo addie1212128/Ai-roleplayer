@@ -1417,7 +1417,7 @@ async function openSettings() {
   set("#s-pred", s.num_predict); $("#s-pred-val").textContent = s.num_predict;
   set("#s-minp", s.min_p); set("#s-topp", s.top_p); set("#s-topk", s.top_k);
   set("#s-reppen", s.repeat_penalty); set("#s-repn", s.repeat_last_n);
-  $("#s-rag").checked = !!s.rag_enabled;
+  $("#s-rag").checked = s.rag_enabled !== false;   // automatic — on unless explicitly turned off
   $("#s-embed").value = s.embed_model || "nomic-embed-text";
   $("#s-worldmem").checked = s.world_memory !== false;   // default on
   refreshVaultStatus();

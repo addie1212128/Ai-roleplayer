@@ -807,9 +807,11 @@ async def chat(req: ChatReq):
             ctx_story["messages"] = (context.label_group_history(ctx_msgs)
                                      if (active or grp_imp) else ctx_msgs)
 
-            # Optional semantic recall (degrades to "" if the embed model is absent).
+            # Semantic recall of older scenes — ON by default (degrades to "" if the
+            # embed model isn't installed, so it's safe to leave on). Set
+            # rag_enabled=false on a story to opt out.
             rag_block = ""
-            if settings.get("rag_enabled"):
+            if settings.get("rag_enabled", True):
                 embed_model = settings.get("embed_model") or rag.DEFAULT_EMBED_MODEL
                 try:
                     await rag.update_store(ctx_story, embed_model, OLLAMA_URL)

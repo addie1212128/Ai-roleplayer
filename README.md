@@ -29,7 +29,7 @@ character-card import.
   story *and* per character, so a character remembers you across scenes),
   **auto-captured** as you play or curated by hand; plus a keyword **lorebook**,
   **rolling summarization** of older events, a floating **author's note**, and
-  optional **semantic recall (RAG)** via local embeddings — long stories stay
+  automatic **semantic recall (RAG)** via local embeddings — long stories stay
   coherent instead of goldfish-ing.
 - 💬 **Immersive streaming** — in-character replies that type out live, actions
   in *italics*, with a scope-controlled prompt that stops the model speaking for
@@ -252,9 +252,10 @@ and **[`deploy/README.md`](deploy/README.md)** for the copy-paste deploy guide
   appears, so the bot "knows" a huge world without wasting memory every turn.
 - **Group scenes** (👥 in the sidebar) shine with 2–3 characters; mention a name
   to pick who answers, or tap a character to make them speak.
-- **Long-term memory (RAG)** is optional — pull an embedding model first
-  (`ollama pull nomic-embed-text`), then enable it in a story's Settings. It
-  helps most in very long stories; leave it off if you're unsure.
+- **Long-term memory (RAG)** is **on automatically** — it recalls the relevant
+  earlier moments of a long story so the bot doesn't goldfish. Just pull the
+  embedding model once (`ollama pull nomic-embed-text`) and it works; until then it
+  quietly no-ops. You can switch it off per story in Settings if you ever want to.
 
 ---
 
