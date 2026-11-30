@@ -9,6 +9,7 @@
   --accent: #9a6cf5;
   --accent-2: #7a5cf0;
   --user: #5a4a95;
+  --user-text: #f3eeff;
   --ai: #1d1630;
   --danger: #e5577a;
   --gold: #e8b06a;              /* candle-flame warmth for small touches */
@@ -49,6 +50,7 @@
     --accent: #7a52e0;
     --accent-2: #6a4de0;
     --user: #e3d9fb;
+    --user-text: #241c33;
     --ai: #ece7f6;
     --danger: #d23a63;
     --gold: #b9842f;
@@ -365,7 +367,9 @@ body {
     radial-gradient(820px 460px at -8% 112%, rgba(154,108,245,.08), transparent 60%),
     var(--bg);
 }
-#app { grid-template-columns: 264px 1fr; }
+/* Narrower desktop sidebar — but only above the mobile breakpoint, so this
+   doesn't re-introduce two columns and override the stacked layout at ≤820px. */
+@media (min-width: 821px) { #app { grid-template-columns: 264px 1fr; } }
 
 /* Brand + sidebar */
 .brand { gap: 10px; font-family: var(--brand-font); font-weight: 700; letter-spacing: .14em; margin-bottom: 4px; }
@@ -436,7 +440,7 @@ body {
 
 /* Chat bubbles */
 .msg .bubble { border-radius: 16px; }
-.msg.user .bubble { background: var(--user); color: #f3eeff; border-top-right-radius: 5px; border: none; }
+.msg.user .bubble { background: var(--user); color: var(--user-text); border-top-right-radius: 5px; border: none; }
 .msg.ai .bubble { background: var(--ai); border: 1px solid var(--border); border-top-left-radius: 5px; }
 .msg.ai .bubble em { color: #c9b6ff; }
 .msg .who img.av { box-shadow: 0 0 0 2px var(--accent); border-radius: 50%; }

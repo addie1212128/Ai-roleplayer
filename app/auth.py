@@ -90,7 +90,11 @@ def public_user(user: Optional[dict]) -> Optional[dict]:
 
 
 def _valid_username(name: str) -> bool:
-    return bool(_USERNAME_RE.match(name or ""))
+    # Reject leading/trailing dots: the vault export runs the name through
+    # safe_name(), which strips those, so ".alice" and "alice" would otherwise
+    # share a Worlds/alice - …/ folder and cross-read each other's world memory.
+    name = name or ""
+    return bool(_USERNAME_RE.match(name)) and not name.startswith(".") and not name.endswith(".")
 
 
 def signup(username, password, invite, age_confirmed) -> tuple[Optional[dict], Optional[str]]:
@@ -110,7 +114,9 @@ def signup(username, password, invite, age_confirmed) -> tuple[Optional[dict], O
     if is_first:
         admin_name = os.environ.get("LANTERN_ADMIN", "").strip()
         if admin_name and username.lower() != admin_name.lower():
-            return None, f"The first account must be the admin ({admin_name})."
+            # Don't echo the configured admin name — that would let a stranger
+            # learn it from this error and then register it first.
+            return None, "The first account must be the designated administrator."
         role = "admin"
     else:
         invite = (invite or "").strip()
@@ -131,6 +137,28 @@ def signup(username, password, invite, age_confirmed) -> tuple[Optional[dict], O
         inv["used_at"] = time.time()
         storage.account_save("invites", inv["code"], inv)
     return user, None
+
+
+# ---- login throttle (brute-force guard; in-memory, per process) -------------
+_LOGIN_FAILS: dict = {}
+_LOGIN_MAX = 8            # failed attempts allowed per window
+_LOGIN_WINDOW = 300.0     # 5 minutes
+
+
+def login_blocked(username: str) -> bool:
+    key = (username or "").strip().lower()
+    hits = [t for t in _LOGIN_FAILS.get(key, []) if t > time.time() - _LOGIN_WINDOW]
+    _LOGIN_FAILS[key] = hits
+    return len(hits) >= _LOGIN_MAX
+
+
+def note_login_failure(username: str) -> None:
+    key = (username or "").strip().lower()
+    _LOGIN_FAILS.setdefault(key, []).append(time.time())
+
+
+def note_login_success(username: str) -> None:
+    _LOGIN_FAILS.pop((username or "").strip().lower(), None)
 
 
 def authenticate(username, password) -> Optional[dict]:

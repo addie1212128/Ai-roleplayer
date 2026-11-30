@@ -108,20 +108,27 @@ def write_chapter(story: dict, out_dir, stamp: Optional[str] = None, label: str 
     character = storage.get_character(cid) if cid else None
     md = chapter_markdown(story, character, label=label)
     stamp = stamp or datetime.now().strftime("%Y-%m-%d %H%M")
-    base = safe_name((label + " " if label else "") + (story.get("title") or "story"))
-    path = out / f"{base} - {stamp}.md"
+    # Include the story id (and cap the title) so two stories that share a title —
+    # or two accounts' same-titled stories — can't collide to one filename.
+    sid = (story.get("id") or "")[:6]
+    base = safe_name((label + " " if label else "") + (story.get("title") or "story"))[:40].rstrip() or "story"
+    path = out / f"{base} - {stamp}-{sid}.md"
     path.write_text(md, encoding="utf-8")
     return path
 
 
-def export_all(out_dir, stamp: Optional[str] = None) -> int:
-    """Write every non-empty story's chapter note. Returns how many were written."""
+def export_all(out_dir, stamp: Optional[str] = None, scopes=None) -> int:
+    """Write every non-empty story's chapter note. Returns how many were written.
+    In accounts mode, pass `scopes` (a list of user ids) so each user's stories are
+    read under their own scope; default [None] uses the flat (single-user) store."""
     n = 0
-    for s in storage.list_stories():
-        full = storage.get_story(s.get("id"))
-        if full and [m for m in full.get("messages", []) if m.get("role") in ("user", "assistant")]:
-            write_chapter(full, out_dir, stamp=stamp)
-            n += 1
+    for scope in (scopes or [None]):
+        with storage.using_scope(scope):
+            for s in storage.list_stories():
+                full = storage.get_story(s.get("id"))
+                if full and [m for m in full.get("messages", []) if m.get("role") in ("user", "assistant")]:
+                    write_chapter(full, out_dir, stamp=stamp)
+                    n += 1
     return n
 
 
@@ -134,12 +141,15 @@ def _seconds_until(hour: int, now: Optional[datetime] = None) -> float:
     return max(1.0, (target - now).total_seconds())
 
 
-async def auto_loop(dir_fn: Callable[[], object], hour: int) -> None:
+async def auto_loop(dir_fn: Callable[[], object], hour: int,
+                    scopes_fn: Optional[Callable[[], list]] = None) -> None:
     """Export every story once a day at `hour`:00 local time, forever. `dir_fn`
-    is called each run so a changed RP_CHAPTERS_DIR is picked up."""
+    is called each run so a changed RP_CHAPTERS_DIR is picked up. `scopes_fn`, when
+    given, yields the per-user scopes to export (accounts mode)."""
     while True:
         await asyncio.sleep(_seconds_until(hour))
         try:
-            export_all(dir_fn(), stamp=date.today().isoformat())
+            export_all(dir_fn(), stamp=date.today().isoformat(),
+                       scopes=(scopes_fn() if scopes_fn else None))
         except Exception:
             pass  # a bad export must never kill the loop

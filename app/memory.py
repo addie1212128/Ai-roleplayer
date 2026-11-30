@@ -159,6 +159,8 @@ async def extract_memories(transcript: str, existing_texts: list[str], model: st
         return None  # hard failure -> let a later turn try this block again
     # strip reasoning blocks the same way the main path does
     out = re.sub(r"<think(?:ing)?>.*?</think(?:ing)?>", "", out, flags=re.DOTALL | re.IGNORECASE)
+    if not out.strip():
+        return None  # empty completion is a transient failure -> retry, don't skip the block
     arr = _extract_json_array(out)
     if arr is None:
         return []  # model answered but gave no usable array -> nothing new
@@ -196,10 +198,14 @@ async def auto_extract(story: dict, character: Optional[dict], model: str,
         return False  # hard failure: don't advance the cursor, retry next turn
 
     added = merge_memories(story_mems, new_facts, "auto", STORY_CAP)
-    if char_fresh is not None and new_facts:
-        cmems = char_fresh.setdefault("memories", [])
-        merge_memories(cmems, new_facts, "auto", CHARACTER_CAP)
-        storage.save_character(char_fresh)
+    if char_id and new_facts:
+        # Re-read the character: a memory may have been added during the model
+        # wait, and writing back our pre-wait copy would clobber it.
+        latest = storage.get_character(char_id)
+        if latest is not None:
+            cmems = latest.setdefault("memories", [])
+            merge_memories(cmems, new_facts, "auto", CHARACTER_CAP)
+            storage.save_character(latest)
 
     story["memory_cursor"] = len(msgs)
     storage.save_story(story)

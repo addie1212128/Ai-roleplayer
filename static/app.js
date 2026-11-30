@@ -396,6 +396,13 @@ async function chatAction(action, userText, charId, note) {
       body: JSON.stringify({ story_id: state.story.id, action, user_message: userText || null, char_id: charId || null, note: note || null, settings: {} }),
       signal: state.abort.signal,
     });
+    if (!resp.ok) {
+      // Non-SSE error (e.g. 429 rate-limited, 404): read the JSON detail and
+      // surface it — the finally block re-syncs and restores the typed draft.
+      let detail = "";
+      try { detail = (await resp.json()).detail || ""; } catch {}
+      throw new Error(detail || `Request failed (${resp.status})`);
+    }
     const reader = resp.body.getReader();
     const dec = new TextDecoder();
     let buf = "";

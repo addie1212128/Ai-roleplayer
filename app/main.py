@@ -567,11 +567,15 @@ async def api_signup(req: SignupReq, response: Response):
 async def api_login(req: LoginReq, response: Response):
     if not auth.accounts_enabled():
         raise HTTPException(404, "Accounts are not enabled.")
+    if auth.login_blocked(req.username):
+        raise HTTPException(429, "Too many login attempts — wait a few minutes and try again.")
     user = auth.authenticate(req.username, req.password)
     if not user:
+        auth.note_login_failure(req.username)
         raise HTTPException(401, "Wrong username or password.")
     if user.get("suspended"):
         raise HTTPException(403, "This account is suspended.")
+    auth.note_login_success(req.username)
     _set_session_cookie(response, auth.create_session(user["id"]))
     return {"ok": True, "user": auth.public_user(user)}
 
@@ -801,10 +805,11 @@ async def chat(req: ChatReq):
             # Shared "world memory" read from an Obsidian vault (RP_VAULT_DIR).
             if _vault_dir() and settings.get("world_memory", True):
                 try:
-                    embed_model = settings.get("embed_model") or rag.DEFAULT_EMBED_MODEL
+                    # Query with the SAME model the index was built with (_embed_model),
+                    # not the per-story RAG model, or the vectors won't line up.
                     last_user = next((m.get("content", "") for m in reversed(ctx_msgs)
                                       if m.get("role") == "user"), "")
-                    vb = await vault.retrieve(last_user, embed_model, OLLAMA_URL)
+                    vb = await vault.retrieve(last_user, _embed_model(), OLLAMA_URL)
                     if vb:
                         rag_block = "\n\n".join(x for x in (rag_block, vb) if x)
                 except Exception:
@@ -984,6 +989,14 @@ async def create_character(char: Character):
 async def update_character(cid: str, char: Character):
     data = char.model_dump()
     data["id"] = cid
+    # Preserve fields the profile form doesn't manage, so a profile save can't
+    # silently wipe the character's durable memories, pin, or avatar.
+    existing = storage.get_character(cid) or {}
+    for k in ("memories", "pinned"):
+        if k not in data and k in existing:
+            data[k] = existing[k]
+    if data.get("avatar_image") is None and existing.get("avatar_image"):
+        data["avatar_image"] = existing["avatar_image"]
     return storage.save_character(data)
 
 
@@ -1324,6 +1337,11 @@ async def delete_from(sid: str, idx: int):
             raise HTTPException(404, "Message index out of range")
         story["messages"] = msgs[:idx]
         _invalidate_summaries(story, idx)
+        # Rebase the auto-tracking cursors: after a delete-back they'd point past
+        # the end, so memory/relationship/objective capture would silently stop.
+        for ck in ("memory_cursor", "rel_cursor", "obj_cursor"):
+            if isinstance(story.get(ck), int) and story[ck] > idx:
+                story[ck] = idx
         storage.save_story(story)
         return {"ok": True, "length": len(story["messages"])}
 
@@ -1851,9 +1869,11 @@ async def remove_sampler_preset(pid: str):
 
 @app.on_event("startup")
 async def _start_auto_chapters():
-    """Opt-in daily export of every story to the chapters dir (RP_AUTO_CHAPTERS=1)."""
+    """Opt-in daily export of every story to the chapters dir (RP_AUTO_CHAPTERS=1).
+    In accounts mode it iterates every user's scope so hosted stories aren't missed."""
     if AUTO_CHAPTERS:
-        asyncio.create_task(chapters.auto_loop(_chapters_dir, CHAPTERS_HOUR))
+        scopes_fn = (lambda: [u["id"] for u in auth.list_users()]) if auth.accounts_enabled() else None
+        asyncio.create_task(chapters.auto_loop(_chapters_dir, CHAPTERS_HOUR, scopes_fn=scopes_fn))
 
 
 @app.on_event("startup")

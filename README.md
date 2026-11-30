@@ -166,11 +166,16 @@ python run.py
 set `RP_MODEL_BACKEND=openai` and point `RP_OPENAI_BASE_URL` / `RP_OPENAI_API_KEY`
 at any OpenAI-compatible endpoint ([OpenRouter](https://openrouter.ai), vanilla
 OpenAI, or your own vLLM). `RP_EMBED_BACKEND=ollama` keeps embeddings on your model
-while chat is elsewhere; `RP_MONTHLY_TOKEN_CAP` sets a hard spend ceiling;
-`RP_OPENAI_SEND_EXTRA_SAMPLERS=0` drops `top_k`/`min_p` for strict OpenAI.
+while chat is elsewhere; `RP_MONTHLY_TOKEN_CAP` is an **approximate** monthly cutoff
+— once this month's *recorded* usage reaches it, new chat **and** embedding requests
+are refused (usage is tallied after each call, so a request already in flight can
+nudge slightly past it); `RP_OPENAI_SEND_EXTRA_SAMPLERS=0` drops `top_k`/`min_p` for
+strict OpenAI.
 
-`GET /api/llm_status` shows the live backend and this month's token usage. Nothing
-but the prompt ever leaves — no name, email, or project identity.
+`GET /api/llm_status` shows the live backend and this month's token usage. When a
+cloud backend is used, what leaves your server is the **prompt** (and, if the embed
+backend is also cloud, your **vault note text** for indexing), plus a generic
+`X-Title: LANTERN` header — never your name, email, or project identity.
 
 ### Accounts & isolation (multi-user, for hosting)
 By default LANTERN is single-user (optionally gated by one shared `RP_TOKEN`). Set

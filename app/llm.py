@@ -305,11 +305,15 @@ async def _openai_complete(messages, options, model) -> str:
 
 
 async def _openai_embed(texts, model):
+    _check_cap()   # don't keep spending on embeddings once the monthly cap is hit
     async with httpx.AsyncClient(timeout=60.0) as client:
         r = await client.post(f"{_embed_base()}/embeddings",
                               json={"model": model, "input": texts}, headers=_openai_headers())
         r.raise_for_status()
-        data = r.json().get("data") or []
+        j = r.json()
+    u = j.get("usage") or {}
+    _record(u.get("total_tokens") or u.get("prompt_tokens"), 0)   # count embedding spend
+    data = j.get("data") or []
     vecs = [d.get("embedding") for d in data]
     out = [_normalize(v) for v in vecs]
     return out + [None] * (len(texts) - len(out))

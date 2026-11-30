@@ -1392,6 +1392,28 @@ def test_integration():
     finally:
         os.environ.pop("RP_VAULT_DIR", None)
 
+    # character edit must not silently wipe durable memories or the pin (data loss)
+    kc = client.post("/api/characters", json={"name": "Keeper", "description": "d"}).json()
+    client.post(f"/api/characters/{kc['id']}/memories", json={"text": "Keeper hoards gold."})
+    client.put(f"/api/characters/{kc['id']}", json={"name": "Keeper Renamed", "description": "d2", "pinned": True})
+    keeper = client.get(f"/api/characters/{kc['id']}").json()
+    check("api: character edit preserves durable memories",
+          any("hoards gold" in m.get("text", "") for m in keeper.get("memories", [])), str(keeper.get("memories")))
+    check("api: character edit keeps the rename + pin",
+          keeper["name"] == "Keeper Renamed" and keeper.get("pinned") is True)
+
+    # delete-back must rebase the auto-tracking cursors (or capture silently stops)
+    cst = client.post("/api/stories", json={"title": "Cur", "character_id": char["id"], "character_name": "Aria",
+          "messages": [{"role": "assistant", "content": "a"}, {"role": "user", "content": "b"},
+                       {"role": "assistant", "content": "c"}]}).json()
+    cfull = storage.get_story(cst["id"]); cfull.update(memory_cursor=3, rel_cursor=3, obj_cursor=3)
+    storage.save_story(cfull)
+    client.delete(f"/api/stories/{cst['id']}/message/1")   # truncate to 1 message
+    after_c = storage.get_story(cst["id"])
+    check("api: delete-back rebases tracking cursors",
+          after_c.get("memory_cursor") == 1 and after_c.get("rel_cursor") == 1 and after_c.get("obj_cursor") == 1,
+          str({k: after_c.get(k) for k in ("memory_cursor", "rel_cursor", "obj_cursor")}))
+
     # --- world export: a story -> Worlds/<name>/ in the vault (Galaxy layout) ----
     wvdir = tempfile.mkdtemp(prefix="rp_worldexp_")
     os.environ["RP_VAULT_DIR"] = wvdir
@@ -1614,6 +1636,18 @@ def test_accounts():
                   "MarketWarden" in bchunks and "DragonKeeper" not in bchunks, bchunks[:160])
         finally:
             os.environ.pop("RP_VAULT_DIR", None)
+
+        # --- review hardening: username collision guard + login throttle ------
+        dotinv = admin.post("/api/invites").json()["invite"]["code"]
+        check("accounts: leading-dot username rejected (no folder collision)",
+              TestClient(main.app).post("/api/signup",
+                  json={"username": ".alice", "password": "password1", "invite": dotinv,
+                        "age_confirm": True}).status_code == 400)
+        thr = TestClient(main.app)
+        for _ in range(8):
+            thr.post("/api/login", json={"username": "ghost", "password": "nope"})
+        check("accounts: login throttled after repeated failures",
+              thr.post("/api/login", json={"username": "ghost", "password": "nope"}).status_code == 429)
 
         # login flow: wrong then right password, then logout drops access
         sess = TestClient(main.app)

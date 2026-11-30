@@ -24,7 +24,8 @@ domain's **A record** at its IP. Then:
 
 ```bash
 sudo apt update && sudo apt install -y python3-venv git debian-keyring debian-archive-keyring apt-transport-https curl
-sudo useradd --system --create-home --home-dir /opt/lantern --shell /usr/sbin/nologin lantern || true
+# Create the service user WITHOUT populating /opt/lantern — git needs it empty to clone into.
+sudo useradd --system --home-dir /opt/lantern --shell /usr/sbin/nologin lantern || true
 ```
 
 ## 2. Tailscale — the private link to your model
@@ -54,9 +55,10 @@ sudo tailscale up
 
 ## 3. Install LANTERN on the VPS
 ```bash
-sudo -u lantern git clone <your-repo-url> /opt/lantern      # you have access to your repo
+sudo git clone <your-repo-url> /opt/lantern          # clones into the empty dir; you have repo access
+sudo chown -R lantern:lantern /opt/lantern
 cd /opt/lantern
-sudo -u lantern bash deploy/setup.sh                        # venv + dependencies
+sudo -u lantern bash deploy/setup.sh                 # venv + dependencies
 sudo mkdir -p /srv/lantern-vault && sudo chown lantern:lantern /srv/lantern-vault
 ```
 
@@ -88,8 +90,11 @@ sudo cp /opt/lantern/deploy/Caddyfile /etc/caddy/Caddyfile
 sudo nano /etc/caddy/Caddyfile        # replace lantern.example.com with your domain
 sudo systemctl reload caddy
 ```
-Visit `https://your-domain` → the LANTERN login screen. **First signup must use the
-`LANTERN_ADMIN` name → you become admin.** Mint invite codes from the 🛠️ dashboard.
+Visit `https://your-domain` → the LANTERN login screen. **Register YOUR admin account
+first, before sharing the URL with anyone** — the first signup must use the
+`LANTERN_ADMIN` name to become admin, and claiming it immediately stops anyone else
+from racing for it. Then mint invite codes from the 🛠️ dashboard (no one can sign up
+without one).
 
 ## 5. Vault sync + Obsidian (the galaxy)
 Install **Syncthing** on the VPS and your PC; share `/srv/lantern-vault` (VPS) ⇄ your

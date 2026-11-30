@@ -91,8 +91,21 @@ def lore_markdown(title: str, content: str, keys: list, world: str) -> str:
     return "\n".join(fm + body)
 
 
-def hub_markdown(world: str, characters: list, lore_titles: list,
+def _dedupe_bases(names: list) -> list:
+    """(note-base, display) per name, with filesystem-unique bases so two names
+    that sanitize to the same string (e.g. 'Rowan' and 'Rowan!') don't overwrite
+    one another's note. The base is also what the hub links to, so they stay in sync."""
+    counts, out = {}, []
+    for name in names:
+        b = safe_name(name)
+        counts[b] = counts.get(b, 0) + 1
+        out.append((f"{b} ({counts[b]})" if counts[b] > 1 else b, name))
+    return out
+
+
+def hub_markdown(world: str, characters: list, lore: list,
                  chapter_bases: list, facts: list, objectives: list) -> str:
+    # characters / lore: lists of (note-base, display-name)
     base = f"{WORLDS_DIR}/{safe_name(world)}"
     fm = ["---", f'title: "{_yaml(world)}"', "type: world",
           f"date: {datetime.now().strftime('%Y-%m-%d %H:%M')}",
@@ -102,10 +115,10 @@ def hub_markdown(world: str, characters: list, lore_titles: list,
 
     if characters:
         body += ["## Characters", ""]
-        body += [f"- {_wl(f'{base}/Characters/{safe_name(c)}', c)}" for c in characters] + [""]
-    if lore_titles:
+        body += [f"- {_wl(f'{base}/Characters/{cb}', disp)}" for cb, disp in characters] + [""]
+    if lore:
         body += ["## Lore", ""]
-        body += [f"- {_wl(f'{base}/Lore/{safe_name(t)}', t)}" for t in lore_titles] + [""]
+        body += [f"- {_wl(f'{base}/Lore/{lb}', disp)}" for lb, disp in lore] + [""]
     if facts:
         body += ["## Established facts", ""] + [f"- {f}" for f in facts] + [""]
     if objectives:
@@ -175,16 +188,15 @@ def export_world(vault_dir, world: str, story_ids: Optional[list] = None,
 
     stories, characters, lore_entries = _gather(story_ids)
 
-    for c in characters:
-        (wdir / "Characters" / f"{safe_name(c.get('name') or 'Character')}.md").write_text(
+    char_entries = _dedupe_bases([c.get("name") or "Character" for c in characters])
+    for c, (cbase, _) in zip(characters, char_entries):
+        (wdir / "Characters" / f"{cbase}.md").write_text(
             character_markdown(c, world), encoding="utf-8")
 
-    lore_titles = []
-    for e in lore_entries:
-        t = e["title"]
-        lore_titles.append(t)
-        (wdir / "Lore" / f"{safe_name(t)}.md").write_text(
-            lore_markdown(t, e["content"], e["keys"], world), encoding="utf-8")
+    lore_bases = _dedupe_bases([e["title"] for e in lore_entries])
+    for e, (lbase, _) in zip(lore_entries, lore_bases):
+        (wdir / "Lore" / f"{lbase}.md").write_text(
+            lore_markdown(e["title"], e["content"], e["keys"], world), encoding="utf-8")
 
     chapter_bases, all_facts, all_objs = [], [], []
     seen_facts = set()
@@ -194,8 +206,11 @@ def export_world(vault_dir, world: str, story_ids: Optional[list] = None,
             continue
         cid = s.get("character_id")
         character = storage.get_character(cid) if cid else None
-        base = safe_name((s.get("title") or "story") + " - "
-                         + datetime.now().strftime("%Y-%m-%d %H%M"))
+        # Keep the timestamp + story id so long or shared titles can't truncate
+        # to the same filename and overwrite each other's transcript.
+        stamp = datetime.now().strftime("%Y-%m-%d %H%M")
+        title = (safe_name(s.get("title") or "story")[:40]).rstrip() or "story"
+        base = f"{title} - {stamp}-{(s.get('id') or '')[:6]}"
         (wdir / "Chapters" / f"{base}.md").write_text(
             chapters.chapter_markdown(s, character, world=world), encoding="utf-8")
         chapter_bases.append(base)
@@ -206,14 +221,13 @@ def export_world(vault_dir, world: str, story_ids: Optional[list] = None,
                 all_facts.append(f)
         all_objs += [o for o in (s.get("objectives") or []) if (o.get("text") or "").strip()]
 
-    char_names = [c.get("name") or "Character" for c in characters]
     (wdir / f"{HUB_NOTE}.md").write_text(
-        hub_markdown(world, char_names, lore_titles, chapter_bases, all_facts, all_objs),
+        hub_markdown(world, char_entries, lore_bases, chapter_bases, all_facts, all_objs),
         encoding="utf-8")
 
     update_galaxy_index(root)
     return {"world": world, "dir": str(wdir), "characters": len(characters),
-            "lore": len(lore_titles), "chapters": len(chapter_bases)}
+            "lore": len(lore_bases), "chapters": len(chapter_bases)}
 
 
 def update_galaxy_index(vault_dir) -> int:
