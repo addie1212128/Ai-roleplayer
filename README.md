@@ -174,8 +174,11 @@ strict OpenAI.
 
 `GET /api/llm_status` shows the live backend and this month's token usage. When a
 cloud backend is used, what leaves your server is the **prompt** (and, if the embed
-backend is also cloud, your **vault note text** for indexing), plus a generic
-`X-Title: LANTERN` header — never your name, email, or project identity.
+backend is also cloud, your **vault note text** for indexing) — i.e. your own
+story/world content, which may contain whatever personal detail you wrote into it,
+so treat it as data shared with that provider. The only metadata LANTERN *adds* is a
+generic `X-Title: LANTERN` header; it attaches no account identity of its own — no
+username, email, or project name.
 
 ### Accounts & isolation (multi-user, for hosting)
 By default LANTERN is single-user (optionally gated by one shared `RP_TOKEN`). Set

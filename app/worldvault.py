@@ -95,11 +95,15 @@ def _dedupe_bases(names: list) -> list:
     """(note-base, display) per name, with filesystem-unique bases so two names
     that sanitize to the same string (e.g. 'Rowan' and 'Rowan!') don't overwrite
     one another's note. The base is also what the hub links to, so they stay in sync."""
-    counts, out = {}, []
+    used, out = set(), []
     for name in names:
         b = safe_name(name)
-        counts[b] = counts.get(b, 0) + 1
-        out.append((f"{b} ({counts[b]})" if counts[b] > 1 else b, name))
+        cand, n = b, 1
+        while cand in used:        # test each candidate against every base already
+            n += 1                 # emitted, so a real "Rowan (2)" can't collide with
+            cand = f"{b} ({n})"    # one we generated to disambiguate a duplicate "Rowan"
+        used.add(cand)
+        out.append((cand, name))
     return out
 
 
@@ -189,12 +193,12 @@ def export_world(vault_dir, world: str, story_ids: Optional[list] = None,
     stories, characters, lore_entries = _gather(story_ids)
 
     char_entries = _dedupe_bases([c.get("name") or "Character" for c in characters])
-    for c, (cbase, _) in zip(characters, char_entries):
+    for c, (cbase, _) in zip(characters, char_entries, strict=True):
         (wdir / "Characters" / f"{cbase}.md").write_text(
             character_markdown(c, world), encoding="utf-8")
 
     lore_bases = _dedupe_bases([e["title"] for e in lore_entries])
-    for e, (lbase, _) in zip(lore_entries, lore_bases):
+    for e, (lbase, _) in zip(lore_entries, lore_bases, strict=True):
         (wdir / "Lore" / f"{lbase}.md").write_text(
             lore_markdown(e["title"], e["content"], e["keys"], world), encoding="utf-8")
 

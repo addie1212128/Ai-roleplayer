@@ -143,18 +143,29 @@ def signup(username, password, invite, age_confirmed) -> tuple[Optional[dict], O
 _LOGIN_FAILS: dict = {}
 _LOGIN_MAX = 8            # failed attempts allowed per window
 _LOGIN_WINDOW = 300.0     # 5 minutes
+_LOGIN_MAXKEYS = 4096     # cap the map so a spray of unique usernames can't grow it unbounded
 
 
 def login_blocked(username: str) -> bool:
     key = (username or "").strip().lower()
     hits = [t for t in _LOGIN_FAILS.get(key, []) if t > time.time() - _LOGIN_WINDOW]
-    _LOGIN_FAILS[key] = hits
+    if hits:
+        _LOGIN_FAILS[key] = hits
+    else:
+        _LOGIN_FAILS.pop(key, None)   # drop a fully-expired key instead of keeping an empty list
     return len(hits) >= _LOGIN_MAX
 
 
 def note_login_failure(username: str) -> None:
     key = (username or "").strip().lower()
-    _LOGIN_FAILS.setdefault(key, []).append(time.time())
+    now = time.time()
+    _LOGIN_FAILS.setdefault(key, []).append(now)
+    if len(_LOGIN_FAILS) > _LOGIN_MAXKEYS:
+        # Sweep out keys whose attempts have all aged out, so a flood of distinct
+        # usernames can't grow the map without bound.
+        cutoff = now - _LOGIN_WINDOW
+        for k in [k for k, v in _LOGIN_FAILS.items() if not any(t > cutoff for t in v)]:
+            _LOGIN_FAILS.pop(k, None)
 
 
 def note_login_success(username: str) -> None:

@@ -110,7 +110,7 @@ def write_chapter(story: dict, out_dir, stamp: Optional[str] = None, label: str 
     stamp = stamp or datetime.now().strftime("%Y-%m-%d %H%M")
     # Include the story id (and cap the title) so two stories that share a title —
     # or two accounts' same-titled stories — can't collide to one filename.
-    sid = (story.get("id") or "")[:6]
+    sid = story.get("id") or ""
     base = safe_name((label + " " if label else "") + (story.get("title") or "story"))[:40].rstrip() or "story"
     path = out / f"{base} - {stamp}-{sid}.md"
     path.write_text(md, encoding="utf-8")
@@ -122,7 +122,7 @@ def export_all(out_dir, stamp: Optional[str] = None, scopes=None) -> int:
     In accounts mode, pass `scopes` (a list of user ids) so each user's stories are
     read under their own scope; default [None] uses the flat (single-user) store."""
     n = 0
-    for scope in (scopes or [None]):
+    for scope in ([None] if scopes is None else scopes):
         with storage.using_scope(scope):
             for s in storage.list_stories():
                 full = storage.get_story(s.get("id"))

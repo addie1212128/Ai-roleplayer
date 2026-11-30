@@ -989,12 +989,18 @@ async def create_character(char: Character):
 async def update_character(cid: str, char: Character):
     data = char.model_dump()
     data["id"] = cid
-    # Preserve fields the profile form doesn't manage, so a profile save can't
+    # Preserve fields the profile form doesn't manage, so a profile/pin save can't
     # silently wipe the character's durable memories, pin, or avatar.
     existing = storage.get_character(cid) or {}
-    for k in ("memories", "pinned"):
-        if k not in data and k in existing:
-            data[k] = existing[k]
+    # Memories are server-authoritative (owned by the memory endpoints + auto-capture).
+    # The pin toggle re-sends the whole character it has loaded (extra="allow" keeps the
+    # field), so a stale snapshot must never ride back over the stored bank.
+    if existing.get("memories") is not None:
+        data["memories"] = existing["memories"]
+    else:
+        data.pop("memories", None)
+    if "pinned" not in data and "pinned" in existing:
+        data["pinned"] = existing["pinned"]
     if data.get("avatar_image") is None and existing.get("avatar_image"):
         data["avatar_image"] = existing["avatar_image"]
     return storage.save_character(data)
@@ -1337,11 +1343,14 @@ async def delete_from(sid: str, idx: int):
             raise HTTPException(404, "Message index out of range")
         story["messages"] = msgs[:idx]
         _invalidate_summaries(story, idx)
-        # Rebase the auto-tracking cursors: after a delete-back they'd point past
-        # the end, so memory/relationship/objective capture would silently stop.
+        # Rebase the auto-tracking cursors after a delete-back. They count only
+        # user/assistant messages (see memory/relationship/objectives), so clamp each
+        # to the number of those retained — not the raw index — or capture can
+        # silently stall when the history holds any non-dialogue message.
+        retained = sum(1 for m in story["messages"] if m.get("role") in ("user", "assistant"))
         for ck in ("memory_cursor", "rel_cursor", "obj_cursor"):
-            if isinstance(story.get(ck), int) and story[ck] > idx:
-                story[ck] = idx
+            if isinstance(story.get(ck), int) and story[ck] > retained:
+                story[ck] = retained
         storage.save_story(story)
         return {"ok": True, "length": len(story["messages"])}
 
@@ -1865,6 +1874,20 @@ async def remove_sampler_preset(pid: str):
     return {"ok": True}
 
 
+# --- background task lifecycle -----------------------------------------------
+# Hold strong references to long-lived background tasks: asyncio keeps only a weak
+# reference to a bare create_task(), so without this a loop can be garbage-collected
+# mid-run (ruff RUF006).
+_BG_TASKS: set = set()
+
+
+def _spawn_bg(coro):
+    t = asyncio.create_task(coro)
+    _BG_TASKS.add(t)
+    t.add_done_callback(_BG_TASKS.discard)
+    return t
+
+
 # --- auto chapter export ("morning save") ------------------------------------
 
 @app.on_event("startup")
@@ -1873,7 +1896,7 @@ async def _start_auto_chapters():
     In accounts mode it iterates every user's scope so hosted stories aren't missed."""
     if AUTO_CHAPTERS:
         scopes_fn = (lambda: [u["id"] for u in auth.list_users()]) if auth.accounts_enabled() else None
-        asyncio.create_task(chapters.auto_loop(_chapters_dir, CHAPTERS_HOUR, scopes_fn=scopes_fn))
+        _spawn_bg(chapters.auto_loop(_chapters_dir, CHAPTERS_HOUR, scopes_fn=scopes_fn))
 
 
 @app.on_event("startup")
@@ -1888,7 +1911,7 @@ async def _start_vault_index():
                 await vault.reindex(d, _embed_model(), OLLAMA_URL)
             except Exception:
                 pass
-        asyncio.create_task(_bg())
+        _spawn_bg(_bg())
 
 
 # --- static UI ----------------------------------------------------------------

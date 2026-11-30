@@ -601,6 +601,10 @@ def test_worldvault_logic():
     check("world: galaxy lists multiple worlds",
           "Rowan's Reach/_World|Rowan's Reach]]" in gx2 and "Second Sphere/_World|Second Sphere]]" in gx2, gx2)
 
+    # _dedupe_bases: a real "(2)" title must not collide with a generated disambiguator
+    bases = [b for b, _ in worldvault._dedupe_bases(["Rowan", "Rowan", "Rowan (2)"])]
+    check("world: dedupe bases stay filesystem-unique", len(set(bases)) == 3, str(bases))
+
 
 def test_llm_backend():
     from app import llm
@@ -1364,6 +1368,8 @@ def test_integration():
     nwritten = _ch.export_all(tmpdir)
     check("api: export_all writes a note per non-empty story",
           nwritten >= 1 and any(str(f).endswith(".md") for f in _P(tmpdir).glob("*.md")))
+    check("api: export_all with explicit empty scopes writes nothing (no flat-store fallback)",
+          _ch.export_all(tempfile.mkdtemp(prefix="rp_chapters_empty_"), scopes=[]) == 0)
 
     # --- world memory: Obsidian vault read side (status / reindex / injection) --
     vdir = tempfile.mkdtemp(prefix="rp_vault_int_")
@@ -1408,17 +1414,29 @@ def test_integration():
           any("hoards gold" in m.get("text", "") for m in keeper.get("memories", [])), str(keeper.get("memories")))
     check("api: character edit keeps the rename + pin",
           keeper["name"] == "Keeper Renamed" and keeper.get("pinned") is True)
+    # a pin/profile PUT that re-sends a STALE memories snapshot (the pin toggle re-sends
+    # the whole character) must not overwrite the server's durable bank
+    client.put(f"/api/characters/{kc['id']}",
+               json={"name": "Keeper Renamed", "description": "d2", "pinned": True, "memories": []})
+    keeper2 = client.get(f"/api/characters/{kc['id']}").json()
+    check("api: stale client memories can't wipe the stored bank",
+          any("hoards gold" in m.get("text", "") for m in keeper2.get("memories", [])), str(keeper2.get("memories")))
 
-    # delete-back must rebase the auto-tracking cursors (or capture silently stops)
-    cst = client.post("/api/stories", json={"title": "Cur", "character_id": char["id"], "character_name": "Aria",
-          "messages": [{"role": "assistant", "content": "a"}, {"role": "user", "content": "b"},
-                       {"role": "assistant", "content": "c"}]}).json()
-    cfull = storage.get_story(cst["id"]); cfull.update(memory_cursor=3, rel_cursor=3, obj_cursor=3)
+    # delete-back must rebase the auto-tracking cursors (or capture silently stops).
+    # The cursors count only user/assistant messages, so with a non-dialogue message in
+    # the history the rebase must use the retained dialogue count, not the raw index.
+    cst = client.post("/api/stories", json={"title": "Cur", "character_id": char["id"],
+                                            "character_name": "Aria"}).json()
+    cfull = storage.get_story(cst["id"])
+    cfull["messages"] = [{"role": "system", "content": "s"}, {"role": "user", "content": "a"},
+                         {"role": "assistant", "content": "b"}, {"role": "user", "content": "c"},
+                         {"role": "assistant", "content": "d"}]
+    cfull.update(memory_cursor=4, rel_cursor=4, obj_cursor=4)
     storage.save_story(cfull)
-    client.delete(f"/api/stories/{cst['id']}/message/1")   # truncate to 1 message
+    client.delete(f"/api/stories/{cst['id']}/message/3")   # keep [system, a, b] -> 2 dialogue msgs
     after_c = storage.get_story(cst["id"])
-    check("api: delete-back rebases tracking cursors",
-          after_c.get("memory_cursor") == 1 and after_c.get("rel_cursor") == 1 and after_c.get("obj_cursor") == 1,
+    check("api: delete-back rebases cursors to retained dialogue count (not raw index)",
+          after_c.get("memory_cursor") == 2 and after_c.get("rel_cursor") == 2 and after_c.get("obj_cursor") == 2,
           str({k: after_c.get(k) for k in ("memory_cursor", "rel_cursor", "obj_cursor")}))
 
     # --- world export: a story -> Worlds/<name>/ in the vault (Galaxy layout) ----
