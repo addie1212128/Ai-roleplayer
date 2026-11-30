@@ -98,19 +98,21 @@ Everything is stored as plain JSON under `data/`, fully local and private.
 Download from **<https://ollama.com/download>** and install. It runs in the
 background and uses your GPU automatically.
 
-### 2. Pull a model
-In a terminal, grab a model. Picks for a **GPU gaming PC**, by VRAM:
+### 2. Get your model
+The app runs **one model: `my-roleplayer`** — your own fine-tune (build it in
+[TRAINING.md](TRAINING.md)). Pick the **base** you'll fine-tune it from by your VRAM:
 
-| Your GPU VRAM | Recommended | Command |
+| Your GPU VRAM | Base model | Command |
 |---|---|---|
 | 8 GB | Dolphin-Mistral 7B | `ollama pull dolphin-mistral` |
-| **12 GB** | **Mistral-Nemo 12B** *(great default)* | `ollama pull mistral-nemo` |
+| **12 GB** | **Mistral-Nemo 12B** *(the recommended base)* | `ollama pull mistral-nemo` |
 | 12–16 GB | Mag-Mell 12B *(RP-tuned)* | `ollama run hf.co/mradermacher/MN-12B-Mag-Mell-R1-GGUF:Q4_K_M` |
 | 16 GB | Gemma 3 12B | `ollama pull gemma3:12b-it-qat` |
 | 24 GB | Cydonia 24B *(companion-grade)* | `ollama pull hf.co/bartowski/TheDrummer_Cydonia-24B-v4.3-GGUF:Q5_K_M` |
 
-> Any chat model works — use whatever you like. Bigger = more coherent, needs
-> more VRAM. The app auto-applies a good sampler preset per model.
+> **Not fine-tuning yet?** Point the app at a stock model instead — name a copy
+> `my-roleplayer` (`ollama cp mistral-nemo my-roleplayer`) or set `RP_MODEL=<name>`.
+> Bigger = more coherent, needs more VRAM; the app auto-applies a good sampler preset per model.
 
 > 🧠 **Want your *own* model?** You can fine-tune an open base model into a
 > custom roleplay (and optionally teaching) brain that plugs right back into
@@ -252,10 +254,9 @@ and **[`deploy/README.md`](deploy/README.md)** for the copy-paste deploy guide
   appears, so the bot "knows" a huge world without wasting memory every turn.
 - **Group scenes** (👥 in the sidebar) shine with 2–3 characters; mention a name
   to pick who answers, or tap a character to make them speak.
-- **Long-term memory (RAG)** is **on automatically** — it recalls the relevant
-  earlier moments of a long story so the bot doesn't goldfish. Just pull the
-  embedding model once (`ollama pull nomic-embed-text`) and it works; until then it
-  quietly no-ops. You can switch it off per story in Settings if you ever want to.
+- **Long-term memory (RAG)** is **always on** — it recalls the relevant earlier
+  moments of a long story so the bot doesn't goldfish. Just pull the embedding model
+  once (`ollama pull nomic-embed-text`) and it works; until then it quietly no-ops.
 
 ---
 
@@ -350,7 +351,7 @@ world, or omit it to gather every story into one world. **Obsidian setup walkthr
 | Problem | Fix |
 |---|---|
 | Red **"Can't reach Ollama"** banner | Install Ollama and make sure it's running (`ollama serve`). Click **retry**. |
-| Dropdown says **"no models"** | Pull one: `ollama pull mistral-nemo`, then retry. |
+| Model picker empty / "model not found" | Build your model — `ollama create my-roleplayer -f training/roleplay.Modelfile` ([TRAINING.md](TRAINING.md)) — or set `RP_MODEL` to a model you already have. |
 | Replies are slow | Lower the context size (Settings), use a smaller model, or confirm Ollama is using your GPU. |
 | Bot forgets / loses the plot | Raise context size, and lean on a **lorebook** + let summaries build. |
 | Replies repeat themselves | In Settings, nudge `repeat_penalty` to ~1.08 (but keep it ≤1.1; some 24B models want 1.0). |

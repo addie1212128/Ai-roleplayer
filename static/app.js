@@ -361,7 +361,7 @@ async function chatAction(action, userText, charId, note) {
     await api.storyMeta(state.story.id, { model: state.model });
     state.story.model = state.model;
   }
-  if (!state.story.model) { alert("No model available. Pull one in Ollama first, e.g. `ollama pull mistral-nemo`."); return; }
+  if (!state.story.model) { alert("Model not available. Build my-roleplayer (ollama create my-roleplayer -f roleplay.Modelfile) or set RP_MODEL to a model you have."); return; }
 
   // Optimistic UI for a freshly sent user line.
   if (action === "send") {
@@ -461,7 +461,7 @@ async function impersonate() {
     await api.storyMeta(state.story.id, { model: state.model });
     state.story.model = state.model;
   }
-  if (!state.story.model) { alert("No model available. Pull one in Ollama first, e.g. `ollama pull mistral-nemo`."); return; }
+  if (!state.story.model) { alert("Model not available. Build my-roleplayer (ollama create my-roleplayer -f roleplay.Modelfile) or set RP_MODEL to a model you have."); return; }
   const input = $("#input"); const btn = $("#impersonate-btn");
   const saved = input.value;
   // Don't silently throw away a reply the user already started typing.
@@ -1417,7 +1417,6 @@ async function openSettings() {
   set("#s-pred", s.num_predict); $("#s-pred-val").textContent = s.num_predict;
   set("#s-minp", s.min_p); set("#s-topp", s.top_p); set("#s-topk", s.top_k);
   set("#s-reppen", s.repeat_penalty); set("#s-repn", s.repeat_last_n);
-  $("#s-rag").checked = s.rag_enabled !== false;   // automatic — on unless explicitly turned off
   $("#s-embed").value = s.embed_model || "nomic-embed-text";
   $("#s-worldmem").checked = s.world_memory !== false;   // default on
   refreshVaultStatus();
@@ -1476,7 +1475,7 @@ async function loadSamplerPresets(selectId) {
 async function saveSettings() {
   const settings = {
     ...currentSamplerInputs(),
-    rag_enabled: $("#s-rag").checked, embed_model: $("#s-embed").value.trim() || "nomic-embed-text",
+    embed_model: $("#s-embed").value.trim() || "nomic-embed-text",
     world_memory: $("#s-worldmem").checked,
     auto_memory: $("#s-automem").checked, auto_relationship: $("#s-autorel").checked,
     auto_objectives: $("#s-autoobj").checked,
@@ -1505,7 +1504,7 @@ async function refreshModels() {
   if (!res.ok || !res.models.length) {
     sel.innerHTML = `<option value="">— no models —</option>`;
     state.model = null;
-    $("#model-hint").textContent = res.ok ? "No models yet. Run: ollama pull mistral-nemo" : "Ollama offline.";
+    $("#model-hint").textContent = res.ok ? "Model not found — build my-roleplayer (see TRAINING.md) or set RP_MODEL." : "Ollama offline.";
     setAiStatus(res.ok, res.ok ? "Running — no models" : "Offline");
     return;
   }
