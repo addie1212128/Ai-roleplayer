@@ -264,10 +264,10 @@ therefore this app) can run:
    ```
 5. **Register it:** drop that Modelfile next to your `.gguf`, then
    `ollama create my-roleplayer -f roleplay.Modelfile`
-6. **Done** — `my-roleplayer` now appears in this app's **⚙ Settings → model**
-   dropdown. Pick it and play. The app auto-applies a Nemo-tuned sampler preset
-   for the `my-roleplayer` name (temperature 0.8, `min_p` 0.08); tweak in the
-   advanced panel.
+6. **Done** — the app is pinned to **`my-roleplayer`** (the `RP_MODEL` default), so
+   it's now *the* model every story uses, with nothing to pick. The app auto-applies
+   a Nemo-tuned sampler preset for the `my-roleplayer` name (temperature 0.8,
+   `min_p` 0.08); tweak in the advanced panel.
 
 > Disk/RAM for conversion: keep ~32GB system RAM free (64GB for 14B+) and lots
 > of free disk for the intermediate float16 files.

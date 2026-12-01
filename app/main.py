@@ -742,8 +742,9 @@ async def chat(req: ChatReq):
             settings = effective_settings(story, req.settings, character.get("default_settings"))
             model = settings.get("model")
             if not model:
-                yield _sse({"error": "No model selected. Pull one in Ollama (e.g. "
-                                     "`ollama pull mistral-nemo`) and pick it."})
+                yield _sse({"error": "No model available. Build 'my-roleplayer' "
+                                     "(ollama create my-roleplayer -f training/roleplay.Modelfile) "
+                                     "or set RP_MODEL to a model you have."})
                 return
 
             action = req.action
@@ -807,19 +808,17 @@ async def chat(req: ChatReq):
             ctx_story["messages"] = (context.label_group_history(ctx_msgs)
                                      if (active or grp_imp) else ctx_msgs)
 
-            # Semantic recall of older scenes — ON by default (degrades to "" if the
-            # embed model isn't installed, so it's safe to leave on). Set
-            # rag_enabled=false on a story to opt out.
+            # Semantic recall of older scenes — ALWAYS on, built in (not a toggle).
+            # Degrades to "" if the embed model isn't installed, so it's always safe.
             rag_block = ""
-            if settings.get("rag_enabled", True):
-                embed_model = settings.get("embed_model") or rag.DEFAULT_EMBED_MODEL
-                try:
-                    await rag.update_store(ctx_story, embed_model, OLLAMA_URL)
-                    last_user = next((m.get("content", "") for m in reversed(ctx_msgs)
-                                      if m.get("role") == "user"), "")
-                    rag_block = await rag.retrieve(ctx_story, last_user, embed_model, OLLAMA_URL)
-                except Exception:
-                    rag_block = ""
+            embed_model = settings.get("embed_model") or rag.DEFAULT_EMBED_MODEL
+            try:
+                await rag.update_store(ctx_story, embed_model, OLLAMA_URL)
+                last_user = next((m.get("content", "") for m in reversed(ctx_msgs)
+                                  if m.get("role") == "user"), "")
+                rag_block = await rag.retrieve(ctx_story, last_user, embed_model, OLLAMA_URL)
+            except Exception:
+                rag_block = ""
 
             # Shared "world memory" read from an Obsidian vault (RP_VAULT_DIR).
             if _vault_dir() and settings.get("world_memory", True):

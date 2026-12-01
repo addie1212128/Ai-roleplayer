@@ -1015,17 +1015,18 @@ def test_integration():
         big.append({"role": "assistant", "content": f"the day is calm, {i}"})
     rstory = client.post("/api/stories", json={"title": "RAG", "character_id": char["id"],
                                                "character_name": "Aria", "model": "mistral-nemo:12b", "messages": big}).json()
-    # rag_enabled is NOT set -> it must be ON by default (embed_model points at the fake embedder).
+    # RAG recall is ALWAYS on now — built in, no per-story toggle.
     client.put(f"/api/stories/{rstory['id']}/meta", json={"settings": {"embed_model": "fake-embed"}})
     client.post("/api/chat", json={"story_id": rstory["id"], "action": "send", "user_message": "tell me about the dragon"})
     sent = " ".join(m.get("content", "") for m in _last_payload.get("messages", []))
-    check("api: RAG is ON by default and injects a relevant earlier moment",
+    check("api: RAG recall is always on and injects a relevant earlier moment",
           "Relevant earlier moments" in sent and "DRAGON" in sent, sent[:120])
-    # ...but can still be turned off per story
+    # the old rag_enabled=false switch is gone: a stored `false` must NOT suppress recall
     client.put(f"/api/stories/{rstory['id']}/meta", json={"settings": {"rag_enabled": False, "embed_model": "fake-embed"}})
     client.post("/api/chat", json={"story_id": rstory["id"], "action": "send", "user_message": "tell me about the dragon again"})
     sent_off = " ".join(m.get("content", "") for m in _last_payload.get("messages", []))
-    check("api: RAG can still be turned off per story", "Relevant earlier moments" not in sent_off, sent_off[:120])
+    check("api: rag_enabled=false no longer disables recall (permanent)",
+          "Relevant earlier moments" in sent_off, sent_off[:120])
 
     # group scene: attribution + roster + routing
     bob = client.post("/api/characters", json={"name": "Bob", "description": "A bard.", "greeting": "Hi, I'm Bob."}).json()
