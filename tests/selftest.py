@@ -51,6 +51,11 @@ def test_samplers():
     check("preset: unknown falls back to defaults", preset_for("something-random")["temperature"] == DEFAULTS["temperature"])
     opts = build_options({"num_ctx": 16384, "temperature": 1.0, "keep_alive": "30m", "model": "x", "bogus": 1})
     check("build_options keeps num_ctx", opts.get("num_ctx") == 16384)
+    check("build_options sends a default output limit when omitted", opts["num_predict"] == 512)
+    for invalid in ("invalid", float("inf")):
+        check(f"build_options defaults invalid output limit: {invalid}",
+              build_options({"num_predict": invalid})["num_predict"] == 512)
+    check("build_options clamps negative output limit", build_options({"num_predict": -1})["num_predict"] == 16)
     check("build_options drops non-ollama keys", "keep_alive" not in opts and "model" not in opts and "bogus" not in opts)
     clamped = build_options({"num_ctx": 10_000_000, "num_predict": 99999, "top_k": 99999, "temperature": 50})
     check("clamp: num_ctx capped", clamped["num_ctx"] == 131072)
@@ -900,7 +905,8 @@ def test_integration():
 
     # chat send (streaming)
     r = client.post("/api/chat", json={"story_id": story["id"], "action": "send",
-                                        "user_message": "I sit by the fire."})
+                                        "user_message": "I sit by the fire.",
+                                        "settings": {"num_predict": None}})
     body = r.text
     tokens = [json.loads(l[6:]) for l in body.splitlines() if l.startswith("data: ")]
     text = "".join(t.get("token", "") for t in tokens)
@@ -909,6 +915,10 @@ def test_integration():
     check("api: P0 num_ctx sent to ollama", _last_payload.get("options", {}).get("num_ctx") == DEFAULTS["num_ctx"],
           str(_last_payload.get("options")))
     check("api: min_p sent to ollama", _last_payload.get("options", {}).get("min_p") == 0.08)
+    check("api: null output limit uses the server default in the Ollama payload",
+          _last_payload.get("options", {}).get("num_predict") == 512)
+    check("api: prompt budget reserves the output limit sent to Ollama",
+          done and done[0].get("debug", {}).get("num_predict") == 512)
     check("api: real token counts returned", done and done[0].get("prompt_tokens") == 123)
 
     # --- model lock: RP_MODEL pins the roleplay model server-side --------------
