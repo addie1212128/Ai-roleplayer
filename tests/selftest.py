@@ -14,6 +14,7 @@ import threading
 import time
 import zlib
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -605,9 +606,11 @@ def test_worldvault_logic():
     check("world: galaxy lists multiple worlds",
           "Rowan's Reach/_World|Rowan's Reach]]" in gx2 and "Second Sphere/_World|Second Sphere]]" in gx2, gx2)
 
-    # _dedupe_bases: a real "(2)" title must not collide with a generated disambiguator
-    bases = [b for b, _ in worldvault._dedupe_bases(["Rowan", "Rowan", "Rowan (2)"])]
-    check("world: dedupe bases stay filesystem-unique", len(set(bases)) == 3, str(bases))
+    # Literal suffixes can be reserved before or after a generated name.
+    bases = [b for b, _ in worldvault._dedupe_bases(
+        ["Rowan (2)", "Rowan", "Rowan!", "Rowan (3)", "Rowan"])]
+    check("world: dedupe preserves filename order and skips reserved suffixes",
+          bases == ["Rowan (2)", "Rowan", "Rowan (3)", "Rowan (3) (2)", "Rowan (4)"], str(bases))
 
     # colliding character names -> distinct note files, and chapter backlinks must
     # target the allocated base (not the raw name, which would point at the wrong note)
@@ -1504,14 +1507,29 @@ def test_integration():
                                                    "character_name": "Aria", "model": "mistral-nemo:12b",
                                                    "messages": [{"role": "assistant", "content": "Welcome in."},
                                                                 {"role": "user", "content": "I sit."}]}).json()
-        we = client.post("/api/vault/export-world",
-                         json={"world": "Aria's World", "story_id": wstory["id"]}).json()
+        lore = client.post("/api/lorebooks", json={"entries": [
+            {"keys": ["Echo"], "content": "first"},
+            {"keys": ["Echo"], "content": "second"},
+        ]}).json()
+        client.put(f"/api/stories/{wstory['id']}/meta", json={"lorebook_id": lore["id"]})
+        payload = {"world": "Aria's World", "story_id": wstory["id"]}
+        with patch.object(main.worldvault, "MAX_LORE_ENTRIES", 1):
+            refused = client.post("/api/vault/export-world", json=payload)
+            check("api: export over the lore budget writes nothing",
+                  refused.status_code == 413 and not list(Path(wvdir).iterdir()), str(refused.status_code))
+        with patch.object(main.worldvault, "MAX_LORE_ENTRIES", 2):
+            we = client.post("/api/vault/export-world", json=payload).json()
         check("api: world export ok",
               we.get("ok") and we.get("chapters", 0) >= 1 and we.get("characters", 0) >= 1, str(we))
         wdir = _P(wvdir) / "Worlds" / "Aria's World"
         check("api: world hub + chapter + galaxy on disk",
               (wdir / "_World.md").exists() and any((wdir / "Chapters").glob("*.md"))
               and (Path(wvdir) / "_Galaxy.md").exists())
+        hub = (wdir / "_World.md").read_text(encoding="utf-8")
+        check("api: duplicate lore titles keep their own notes and hub links",
+              we.get("lore") == 2 and "first" in (wdir / "Lore" / "Echo.md").read_text(encoding="utf-8")
+              and "second" in (wdir / "Lore" / "Echo (2).md").read_text(encoding="utf-8")
+              and "Lore/Echo|Echo]]" in hub and "Lore/Echo (2)|Echo]]" in hub)
         emptyw = client.post("/api/stories", json={"title": "Empty W"}).json()
         check("api: empty-story world export -> 400",
               client.post("/api/vault/export-world", json={"story_id": emptyw["id"]}).status_code == 400)
@@ -1678,9 +1696,11 @@ def test_accounts():
             check("export: alice's world is namespaced",
                   we.get("ok") and we.get("world") == "alice - Reach" and str(we.get("dir", "")).endswith("alice - Reach"), str(we))
             check("export: alice's world folder on disk",
-                  (Path(wvdir) / "Worlds" / "alice - Reach" / "_World.md").exists())
+                  (Path(wvdir) / "Worlds" / "alice - Reach" / "Characters" / "Spicy.md").exists())
             aw = admin.post("/api/vault/export-world", json={"world": "Pulled", "uid": aliceid}).json()
             check("export: admin can export a user's world", aw.get("ok") and aw.get("world") == "alice - Pulled", str(aw))
+            check("export: admin's worker reads the target user's own data",
+                  (Path(wvdir) / "Worlds" / "alice - Pulled" / "Characters" / "Spicy.md").exists())
             check("export: non-admin can't target another uid",
                   alice.post("/api/vault/export-world", json={"world": "x", "uid": bossid}).status_code == 403)
             gx = (Path(wvdir) / "_Galaxy.md").read_text(encoding="utf-8")
