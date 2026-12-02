@@ -19,6 +19,8 @@ from __future__ import annotations
 import re
 from typing import Optional
 
+from .samplers import DEFAULTS, MAX_CONTEXT_TOKENS, build_options
+
 # ---------------------------------------------------------------------------
 # token estimation (pre-call). Ground-truth counts come back from Ollama as
 # prompt_eval_count and are used for the UI meter; budgeting uses this estimate.
@@ -47,7 +49,37 @@ def _msgs_tokens(msgs: list[dict]) -> int:
 _MACRO_RE = re.compile(r"\{\{char\}\}|\{\{user\}\}|<BOT>|<USER>")
 
 
-def substitute(text: str, char_name: str, user_name: str) -> str:
+# Match the largest context allowed by the model options even for helpers
+# called outside prompt assembly, and allow up to four ASCII chars per token.
+_MAX_EXPANDED_CHARS = 4 * MAX_CONTEXT_TOKENS
+
+
+class PromptBudgetError(ValueError):
+    """Prompt content cannot fit within the assembly limits."""
+
+    def __init__(self):
+        super().__init__("Prompt content is too large. Shorten the prompt, names, or other story instructions, "
+                         "or increase the context size.")
+
+
+def _check_size(size: int, limit: int) -> None:
+    if size > limit:
+        raise PromptBudgetError()
+
+
+def _bounded_sub(pattern: re.Pattern, replacement, text: str, max_chars: int) -> str:
+    # The transformed prefix cannot shrink as more matches are processed.
+    # Inspect its length without constructing any replacement strings.
+    delta = 0
+    for match in pattern.finditer(text):
+        delta += len(replacement(match)) - (match.end() - match.start())
+        _check_size(match.end() + delta, max_chars)
+    _check_size(len(text) + delta, max_chars)
+    return pattern.sub(replacement, text)
+
+
+def substitute(text: str, char_name: str, user_name: str, *,
+               max_chars: int = _MAX_EXPANDED_CHARS) -> str:
     if not text:
         return text or ""
     # One pass over the original text so a macro appearing inside a replacement
@@ -55,7 +87,7 @@ def substitute(text: str, char_name: str, user_name: str) -> str:
     c = char_name or "the character"
     u = user_name or "You"
     table = {"{{char}}": c, "<BOT>": c, "{{user}}": u, "<USER>": u}
-    return _MACRO_RE.sub(lambda m: table[m.group(0)], text)
+    return _bounded_sub(_MACRO_RE, lambda m: table[m.group(0)], text, max_chars)
 
 
 # ---------------------------------------------------------------------------
@@ -191,7 +223,16 @@ def character_sections(character: dict, allow_intimate: bool = True) -> str:
     return ("\n\n" + "\n\n".join(blocks)) if blocks else ""
 
 
-def build_system_block(character: dict, persona: Optional[dict], allow_intimate: bool = True) -> str:
+def build_system_block(character: dict, persona: Optional[dict], allow_intimate: bool = True, *,
+                       max_chars: int = _MAX_EXPANDED_CHARS) -> str:
+    override = (character.get("system_prompt") or "").strip()
+    original = "{{original}}"
+    copies = override.count(original)
+    if override and not copies:
+        sections = character_sections(character, allow_intimate)
+        _check_size(len(override) + len(sections), max_chars)
+        return override + sections
+
     desc = (character.get("description") or "").strip()
     personality = (character.get("personality") or "").strip()
     scenario = (character.get("scenario") or "").strip()
@@ -217,25 +258,29 @@ def build_system_block(character: dict, persona: Optional[dict], allow_intimate:
     # only) would then never resolve. A single re.sub over the exact field
     # tokens leaves the macros intact for substitute() to handle later, and
     # never re-scans the inserted values.
-    default = re.sub(
-        r"\{(description|personality|scenario|persona_block|pov_line|profile_block)\}",
+    default = _bounded_sub(
+        re.compile(r"\{(description|personality|scenario|persona_block|pov_line|profile_block)\}"),
         lambda m: fields[m.group(1)],
-        _DEFAULT_SYSTEM,
+        _DEFAULT_SYSTEM, max_chars,
     )
-    override = (character.get("system_prompt") or "").strip()
-    base = override.replace("{{original}}", default) if override else default
-    return base + character_sections(character, allow_intimate)
+    sections = character_sections(character, allow_intimate)
+    base_size = len(override) + copies * (len(default) - len(original)) if copies else len(default)
+    _check_size(base_size + len(sections), max_chars)
+    base = override.replace(original, default) if copies else default
+    return base + sections
 
 
 # ---------------------------------------------------------------------------
 # example dialogue (mes_example) parsing
 # ---------------------------------------------------------------------------
 
-def parse_examples(mes_example: str, char_name: str, user_name: str) -> list[dict]:
+def parse_examples(mes_example: str, char_name: str, user_name: str, *,
+                   max_chars: int = _MAX_EXPANDED_CHARS) -> list[dict]:
     """Parse <START>-separated example blocks into user/assistant message dicts."""
     if not mes_example or not mes_example.strip():
         return []
-    text = substitute(mes_example, char_name, user_name)
+    text = substitute(mes_example, char_name, user_name, max_chars=max_chars)
+    speaker = re.compile(rf"^\s*({re.escape(user_name)}|{re.escape(char_name)})\s*:\s*(.*)$")
     blocks = re.split(r"<START>", text, flags=re.IGNORECASE)
     msgs: list[dict] = []
     for block in blocks:
@@ -252,7 +297,7 @@ def parse_examples(mes_example: str, char_name: str, user_name: str) -> list[dic
                 msgs.append({"role": current_role, "content": "\n".join(buf).strip()})
 
         for line in lines:
-            m = re.match(rf"^\s*({re.escape(user_name)}|{re.escape(char_name)})\s*:\s*(.*)$", line)
+            m = speaker.match(line)
             if m:
                 flush()
                 buf = []
@@ -268,15 +313,19 @@ def parse_examples(mes_example: str, char_name: str, user_name: str) -> list[dic
     return msgs
 
 
-def examples_block_text(mes_example: str, char_name: str, user_name: str) -> str:
+def examples_block_text(mes_example: str, char_name: str, user_name: str, *,
+                        max_chars: int = _MAX_EXPANDED_CHARS) -> str:
     """Render example dialogue as ONE fenced system block (not fake chat turns),
     so it can't break user/assistant alternation or bleed into the live scene."""
-    turns = parse_examples(mes_example, char_name, user_name)
+    turns = parse_examples(mes_example, char_name, user_name, max_chars=max_chars)
     if not turns:
         return ""
-    lines = [f"{user_name if m['role'] == 'user' else char_name}: {m['content']}" for m in turns]
-    return (f"[Example dialogue — {char_name}'s voice and style, for reference only, "
-            f"NOT part of the current scene]\n" + "\n".join(lines))
+    header = (f"[Example dialogue — {char_name}'s voice and style, for reference only, "
+              "NOT part of the current scene]\n")
+    names = {"user": user_name, "assistant": char_name}
+    _check_size(len(header) - 1 + sum(len(names[m["role"]]) + len(m["content"]) + 3
+                                     for m in turns), max_chars)
+    return header + "\n".join(f"{names[m['role']]}: {m['content']}" for m in turns)
 
 
 # ---------------------------------------------------------------------------
@@ -611,38 +660,63 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
     char_name = character.get("name", "the character")
     user_name = (persona or {}).get("name") or settings.get("user_name") or "You"
 
-    num_ctx = int(settings.get("num_ctx") or 16384)
-    num_predict = int(settings.get("num_predict") or 512)
+    options = build_options(settings)
+    num_ctx = options.get("num_ctx", DEFAULTS["num_ctx"])
+    num_predict = options.get("num_predict", DEFAULTS["num_predict"])
     reserve = 256  # headroom for template/role tokens we can't see
     budget = max(512, num_ctx - num_predict - reserve)
 
+    max_chars = 4 * budget
+    # The final reminder always includes both names.
+    _check_size(2 * len(char_name or "") + len(user_name), max_chars)
+
+    def expand(text: str) -> str:
+        return substitute(text, char_name, user_name, max_chars=max_chars)
+
     # --- fixed (stable-ish) head ---
-    system_block = substitute(build_system_block(character, persona, settings.get("content_allowed", True)),
-                              char_name, user_name)
+    system_block = expand(build_system_block(
+        character, persona, settings.get("content_allowed", True), max_chars=max_chars))
     if settings.get("inner_monologue"):
         system_block += (
             f"\n\n[INNER MONOLOGUE] Reveal {char_name}'s private thoughts in double "
             f"parentheses, e.g. ((I shouldn't trust this stranger.)) — brief, first-person, "
             f"known only to {char_name}, and kept separate from spoken lines and *actions*."
         )
-    scene = substitute((story.get("scene") or "").strip(), char_name, user_name)
+    _check_size(est_tokens(system_block) + 4, budget)
+    scene = expand((story.get("scene") or "").strip())
+    reminder = (f"[Stay in character as {char_name}. Write only {char_name} and the world, "
+                f"never {user_name}. End on an opening and stop.]")
+    _check_size(est_tokens(reminder) + 4, budget)
 
-    history_all = [
-        {"role": m["role"], "content": strip_think(substitute(m.get("content", ""), char_name, user_name))}
-        for m in story.get("messages", [])
-        if m.get("role") in ("user", "assistant") and (m.get("content") or "").strip()
-    ]
+    # Lore scanning uses the expanded history before trimming. Bound total
+    # macro growth without counting stored, unexpanded history against the cap.
+    remaining_growth = max_chars
+    history_all = []
+    for m in story.get("messages", []):
+        raw = m.get("content") or ""
+        if m.get("role") not in ("user", "assistant") or not raw.strip():
+            continue
+        expanded = substitute(raw, char_name, user_name, max_chars=len(raw) + remaining_growth)
+        remaining_growth -= max(0, len(expanded) - len(raw))
+        history_all.append({"role": m["role"], "content": strip_think(expanded)})
 
     lore_budget = int((lorebook or {}).get("tokenBudget") or (num_ctx * 0.25))
     lore = scan_lorebook(lorebook, history_all, lore_budget)
 
     summaries = summaries_block(story.get("summaries", []))
     mem_budget = max(256, int(num_ctx * 0.18))
-    memories = substitute(
-        memories_block(story.get("memories", []), character.get("memories", []), char_name, mem_budget),
-        char_name, user_name)
-    examples = examples_block_text(character.get("example_dialogue", ""), char_name, user_name)
+    memories = expand(
+        memories_block(story.get("memories", []), character.get("memories", []), char_name, mem_budget))
     pin_examples = bool(settings.get("pin_examples", False))
+    oversized_examples = False
+    try:
+        examples = examples_block_text(
+            character.get("example_dialogue", ""), char_name, user_name, max_chars=max_chars)
+    except PromptBudgetError:
+        if pin_examples:
+            raise
+        oversized_examples = True
+        examples = ""
 
     # --- depth-injected, built now but spliced after budgeting ---
     depth_injections: list[tuple[int, dict]] = []
@@ -650,7 +724,7 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
         depth_injections.append((depth, {"role": "system", "content": content}))
 
     an = story.get("authors_note") or {}
-    an_text = substitute((an.get("text") or "").strip(), char_name, user_name)
+    an_text = expand((an.get("text") or "").strip())
     if an_text:
         an_d = an.get("depth")
         depth_injections.append((4 if an_d is None else int(an_d),
@@ -672,7 +746,7 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
     if wd:
         depth_injections.append((1, {"role": "system", "content": wd}))
 
-    phi = substitute((character.get("post_history_instructions") or "").strip(), char_name, user_name)
+    phi = expand((character.get("post_history_instructions") or "").strip())
     if phi:
         depth_injections.append((0, {"role": "system", "content": phi}))
 
@@ -680,8 +754,6 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
     if ban_line:
         depth_injections.append((0, {"role": "system", "content": ban_line}))
 
-    reminder = (f"[Stay in character as {char_name}. Write only {char_name} and the world, "
-                f"never {user_name}. End on an opening and stop.]")
     depth_injections.append((0, {"role": "system", "content": reminder}))
 
     # --- token accounting for fixed pieces ---
@@ -698,9 +770,10 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
         head.append({"role": "system", "content": rag_block})
 
     fixed_tokens = _msgs_tokens(head) + _msgs_tokens([m for _, m in depth_injections])
+    _check_size(fixed_tokens, budget)
     example_tokens = (est_tokens(examples) + 4) if examples else 0
 
-    dropped = {"examples": False, "history_trimmed": 0, "lore_dropped": lore.get("dropped", [])}
+    dropped = {"examples": oversized_examples, "history_trimmed": 0, "lore_dropped": lore.get("dropped", [])}
 
     # Decide whether the example block fits.
     include_examples = bool(examples)

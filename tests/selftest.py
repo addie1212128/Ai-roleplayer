@@ -193,6 +193,43 @@ def test_assemble_order_and_budget():
           str(built2["debug"]))
 
 
+def test_prompt_expansion_budget():
+    settings = {"num_ctx": 2048, "num_predict": 256}
+    char = {"name": "Aria", "system_prompt": "{{original}} " * 3}
+    cases = [
+        ("plain fixed prompt", {"system_prompt": "界" * 1600}, {}),
+        ("original copies", {"system_prompt": "{{original}} " * 6}, {}),
+        ("combined original and name expansion", {**char, "name": "A" * 250}, {}),
+        ("persona name expansion", {"system_prompt": "{{user}} " * 30}, {"name": "A" * 250}),
+        ("fixed depth content", {"post_history_instructions": "界" * 1600}, {}),
+    ]
+    for label, character, persona in cases:
+        try:
+            context.assemble_prompt({}, character, persona, None, settings)
+        except context.PromptBudgetError:
+            check(f"prompt budget: rejects {label}", True)
+        else:
+            check(f"prompt budget: rejects {label}", False)
+
+    history = {"messages": [{"role": "user", "content": "{{char}} " * 10}] * 3}
+    try:
+        context.assemble_prompt(history, {"name": "A" * 250}, None, None, settings)
+    except context.PromptBudgetError:
+        check("prompt budget: bounds cumulative history expansion", True)
+    else:
+        check("prompt budget: bounds cumulative history expansion", False)
+
+    built = context.assemble_prompt({}, char, None, None, settings)
+    check("prompt budget: preserves repeated original that fits",
+          built["messages"][0]["content"].count("You are Aria") == 3)
+    built = context.assemble_prompt(
+        {}, {"name": "Aria", "example_dialogue": "short line\n<START>\n" * 400},
+        None, None, settings)
+    check("prompt budget: drops an oversized optional example", built["debug"]["dropped"]["examples"])
+    built = context.assemble_prompt({}, char, None, None, {"num_ctx": 10_000_000})
+    check("prompt budget: uses the backend context clamp", built["debug"]["num_ctx"] == 131072)
+
+
 def test_splice_depth():
     hist = [{"role": "user", "content": f"m{i}"} for i in range(4)]  # m0..m3
     out = context._splice_depth(hist, [(0, {"role": "system", "content": "END"})])
@@ -980,6 +1017,29 @@ def test_integration():
     dbg = client.get(f"/api/debug/prompt?story_id={story['id']}").json()
     check("api: debug prompt assembles", dbg["messages"][0]["role"] == "system" and dbg["debug"]["num_ctx"] == DEFAULTS["num_ctx"])
 
+    # An imported card may fit the upload limit and still overflow its prompt budget.
+    card_json = json.dumps({"name": "Long card", "system_prompt": "界" * 2000})
+    long_card = client.post("/api/characters/import", json={
+        "filename": "long.json", "data_b64": base64.b64encode(card_json.encode()).decode(),
+    }).json()
+    long_story = client.post("/api/stories", json={
+        "title": "Oversized prompt", "character_id": long_card["id"],
+        "model": "mistral-nemo:12b", "settings": {"num_ctx": 2048, "num_predict": 256},
+    }).json()
+    response = client.get("/api/debug/prompt", params={"story_id": long_story["id"]})
+    check("api: debug rejects an oversized fixed prompt",
+          response.status_code == 400 and "Prompt content is too large" in response.json()["detail"])
+    previous_payload = _last_payload.copy()
+    response = client.post("/api/chat", json={
+        "story_id": long_story["id"], "action": "send", "user_message": "Hello.",
+    })
+    events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
+    check("api: generation reports the budget error without calling chat",
+          len(events) == 1 and "Prompt content is too large" in events[0].get("error", "")
+          and _last_payload == previous_payload)
+    check("api: rejected generation leaves story messages unchanged",
+          client.get(f"/api/stories/{long_story['id']}").json()["messages"] == long_story["messages"])
+
     # import a PNG card
     png = _make_png_with_card({"spec": "chara_card_v2", "data": {"name": "Imported", "first_mes": "hi", "description": "d"}})
     imp = client.post("/api/characters/import", json={"filename": "x.png",
@@ -1762,7 +1822,7 @@ def auth_find_uid(username):
 def main():
     print("Running AI Roleplayer backend self-test...\n")
     for fn in [test_samplers, test_strip_think, test_substitute, test_examples,
-               test_lorebook, test_assemble_order_and_budget, test_splice_depth,
+               test_lorebook, test_assemble_order_and_budget, test_prompt_expansion_budget, test_splice_depth,
                test_macro_resolution, test_depth_zero_and_est, test_cards_hardening,
                test_cards, test_rag, test_paper_features, test_ban_phrases,
                test_storage_atomic, test_storage_id_safety, test_memory_logic,
