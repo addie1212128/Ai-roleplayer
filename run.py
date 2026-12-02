@@ -13,39 +13,42 @@ import os
 import secrets
 import webbrowser
 from threading import Timer
+from urllib.parse import urlencode
 
 import uvicorn
 
+from app.auth import shared_api_token
+
 HOST = os.environ.get("HOST", "127.0.0.1")
 PORT = int(os.environ.get("PORT", "8000"))
-_LOOPBACK = {"127.0.0.1", "localhost", "::1", ""}
+_LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 
-# Non-loopback bind with no token set -> mint one so the API isn't wide open.
-if HOST not in _LOOPBACK and not os.environ.get("RP_TOKEN"):
-    os.environ["RP_TOKEN"] = secrets.token_urlsafe(16)
-
-
-def _token_query():
-    t = os.environ.get("RP_TOKEN")
-    return f"?token={t}" if t else ""
-
-
-def _open_browser():
+def _open_browser(url):
     try:
-        webbrowser.open(f"http://localhost:{PORT}/{_token_query()}")
+        webbrowser.open(url)
     except Exception:
         pass
 
 
 if __name__ == "__main__":
-    print("\n🎭  AI Roleplayer")
-    token = os.environ.get("RP_TOKEN")
+    if not HOST.strip():
+        raise SystemExit("HOST must be a non-blank bind address.")
+
+    token = shared_api_token()
+    # Set the token before Uvicorn imports app.main.
+    if HOST not in _LOOPBACK and not token:
+        token = os.environ["RP_TOKEN"] = secrets.token_urlsafe(16)
+
+    url = f"http://localhost:{PORT}/"
     if token:
-        print("    ⚠️  Bound beyond loopback — an access token is required.")
-        print(f"    Open this exact URL (keep the token private):")
-        print(f"      http://localhost:{PORT}/?token={token}")
+        url += "?" + urlencode({"token": token})
+
+    print("\n🎭  AI Roleplayer")
+    if token:
+        print("    An access token is required. Open this exact URL (keep it private):")
     else:
-        print(f"    Open your browser at:  http://localhost:{PORT}")
+        print("    Open your browser at:")
+    print(f"      {url}")
     print("    Press Ctrl+C to stop.\n")
-    Timer(1.2, _open_browser).start()
+    Timer(1.2, _open_browser, args=(url,)).start()
     uvicorn.run("app.main:app", host=HOST, port=PORT, reload=False)

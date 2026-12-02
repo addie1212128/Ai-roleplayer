@@ -33,6 +33,10 @@ _USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,32}$")
 _INVITE_RE = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
 
 
+def shared_api_token() -> str:
+    return os.environ.get("RP_TOKEN", "").strip()
+
+
 def accounts_enabled() -> bool:
     return os.environ.get("LANTERN_ACCOUNTS", "").strip().lower() in ("1", "true", "yes", "on")
 

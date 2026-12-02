@@ -868,6 +868,42 @@ def _start_fake_ollama(port):
     raise RuntimeError("fake ollama did not start")
 
 
+def test_launcher_auth():
+    import io
+    import runpy
+    from contextlib import redirect_stdout
+    from unittest.mock import patch
+    from urllib.parse import parse_qs, urlsplit
+
+    from app.auth import shared_api_token
+
+    def launch(host, token):
+        env = {"RP_TOKEN": token}
+        if host is not None:
+            env["HOST"] = host
+        output = io.StringIO()
+        with patch.dict(os.environ, env, clear=True), redirect_stdout(output), \
+                patch("uvicorn.run") as serve, patch("threading.Timer") as timer:
+            try:
+                runpy.run_path(str(ROOT / "run.py"), run_name="__main__")
+            except SystemExit:
+                return serve.called, timer.called
+            url, = timer.call_args.kwargs["args"]
+            return (serve.call_args.kwargs["host"], shared_api_token(),
+                    parse_qs(urlsplit(url).query).get("token", [""])[0],
+                    url in output.getvalue())
+
+    for host in ("", " \t"):
+        check("launcher: blank host rejected before starting", launch(host, "") == (False, False))
+    host, token, url_token, printed = launch("0.0.0.0", " \t")
+    check("launcher: network bind gets a usable token when configured token is blank",
+          host == "0.0.0.0" and bool(token) and token == url_token and printed)
+    check("launcher: configured token is normalized and round-trips through the URL",
+          launch("0.0.0.0", " a+b&c ") == ("0.0.0.0", "a+b&c", "a+b&c", True))
+    check("launcher: default loopback still runs without a token",
+          launch(None, " \t") == ("127.0.0.1", "", "", True))
+
+
 def test_integration():
     port = 11577
     _start_fake_ollama(port)
@@ -1769,7 +1805,7 @@ def main():
                test_relationship_logic, test_objectives_logic, test_writing_quality,
                test_card_sections, test_gm_preset, test_chapters, test_vault_logic,
                test_worldvault_logic, test_llm_backend, test_storage_scope,
-               test_integration, test_accounts]:
+               test_launcher_auth, test_integration, test_accounts]:
         try:
             fn()
         except Exception as e:
