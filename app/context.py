@@ -45,17 +45,48 @@ def _msgs_tokens(msgs: list[dict]) -> int:
 # ---------------------------------------------------------------------------
 
 _MACRO_RE = re.compile(r"\{\{char\}\}|\{\{user\}\}|<BOT>|<USER>")
+_MAX_PROMPT_NAME_CHARS = 256
+_MAX_PROMPT_EXPANSION_CHARS = 1_048_576
 
 
-def substitute(text: str, char_name: str, user_name: str) -> str:
+class PromptExpansionError(ValueError):
+    """User input exceeded a prompt expansion limit."""
+
+
+class _PromptExpansion:
+    def __init__(self) -> None:
+        self.remaining = _MAX_PROMPT_EXPANSION_CHARS
+
+    def reserve(self, chars: int) -> None:
+        # Charge inserted characters even when a replacement shortens its
+        # marker. This also bounds the work and temporary storage for matches.
+        if chars > self.remaining:
+            raise PromptExpansionError(
+                "Prompt expansion is too large. Reduce repeated macros or shorten the prompt.")
+        self.remaining -= chars
+
+
+def _check_prompt_names(char_name: str, user_name: str) -> None:
+    if max(len(char_name or ""), len(user_name or "")) > _MAX_PROMPT_NAME_CHARS:
+        raise PromptExpansionError(
+            f"Character and user names in a prompt must be at most {_MAX_PROMPT_NAME_CHARS} characters.")
+
+
+def substitute(text: str, char_name: str, user_name: str, *,
+               expansion: Optional[_PromptExpansion] = None) -> str:
     if not text:
         return text or ""
-    # One pass over the original text so a macro appearing inside a replacement
-    # value (e.g. a character literally named "{{user}}") is not re-substituted.
+    _check_prompt_names(char_name, user_name)
     c = char_name or "the character"
     u = user_name or "You"
     table = {"{{char}}": c, "<BOT>": c, "{{user}}": u, "<USER>": u}
-    return _MACRO_RE.sub(lambda m: table[m.group(0)], text)
+    expansion = expansion if expansion is not None else _PromptExpansion()
+    has_macros = False
+    for match in _MACRO_RE.finditer(text):
+        has_macros = True
+        expansion.reserve(len(table[match[0]]))
+    # Replace only markers from the original text, never those in a name.
+    return _MACRO_RE.sub(lambda m: table[m[0]], text) if has_macros else text
 
 
 # ---------------------------------------------------------------------------
@@ -191,7 +222,8 @@ def character_sections(character: dict, allow_intimate: bool = True) -> str:
     return ("\n\n" + "\n\n".join(blocks)) if blocks else ""
 
 
-def build_system_block(character: dict, persona: Optional[dict], allow_intimate: bool = True) -> str:
+def build_system_block(character: dict, persona: Optional[dict], allow_intimate: bool = True, *,
+                       expansion: Optional[_PromptExpansion] = None) -> str:
     desc = (character.get("description") or "").strip()
     personality = (character.get("personality") or "").strip()
     scenario = (character.get("scenario") or "").strip()
@@ -223,7 +255,11 @@ def build_system_block(character: dict, persona: Optional[dict], allow_intimate:
         _DEFAULT_SYSTEM,
     )
     override = (character.get("system_prompt") or "").strip()
-    base = override.replace("{{original}}", default) if override else default
+    base = default
+    if override:
+        expansion = expansion if expansion is not None else _PromptExpansion()
+        expansion.reserve(override.count("{{original}}") * len(default))
+        base = override.replace("{{original}}", default)
     return base + character_sections(character, allow_intimate)
 
 
@@ -231,12 +267,15 @@ def build_system_block(character: dict, persona: Optional[dict], allow_intimate:
 # example dialogue (mes_example) parsing
 # ---------------------------------------------------------------------------
 
-def parse_examples(mes_example: str, char_name: str, user_name: str) -> list[dict]:
+def parse_examples(mes_example: str, char_name: str, user_name: str, *,
+                   expansion: Optional[_PromptExpansion] = None) -> list[dict]:
     """Parse <START>-separated example blocks into user/assistant message dicts."""
     if not mes_example or not mes_example.strip():
         return []
-    text = substitute(mes_example, char_name, user_name)
+    text = substitute(mes_example, char_name, user_name, expansion=expansion)
     blocks = re.split(r"<START>", text, flags=re.IGNORECASE)
+    speaker = re.compile(rf"\s*({re.escape(user_name)}|{re.escape(char_name)})\s*:\s*(.*)$")
+    longest_name = max(len(user_name), len(char_name))
     msgs: list[dict] = []
     for block in blocks:
         block = block.strip()
@@ -252,7 +291,11 @@ def parse_examples(mes_example: str, char_name: str, user_name: str) -> list[dic
                 msgs.append({"role": current_role, "content": "\n".join(buf).strip()})
 
         for line in lines:
-            m = re.match(rf"^\s*({re.escape(user_name)}|{re.escape(char_name)})\s*:\s*(.*)$", line)
+            # Keep enough leading whitespace to match a literal name. Any
+            # earlier whitespace belongs to the first \s*, where trying every
+            # split can be quadratic for an empty or whitespace-only name.
+            leading = len(line) - len(line.lstrip())
+            m = speaker.match(line, max(0, leading - longest_name))
             if m:
                 flush()
                 buf = []
@@ -268,12 +311,16 @@ def parse_examples(mes_example: str, char_name: str, user_name: str) -> list[dic
     return msgs
 
 
-def examples_block_text(mes_example: str, char_name: str, user_name: str) -> str:
+def examples_block_text(mes_example: str, char_name: str, user_name: str, *,
+                        expansion: Optional[_PromptExpansion] = None) -> str:
     """Render example dialogue as ONE fenced system block (not fake chat turns),
     so it can't break user/assistant alternation or bleed into the live scene."""
-    turns = parse_examples(mes_example, char_name, user_name)
+    expansion = expansion if expansion is not None else _PromptExpansion()
+    turns = parse_examples(mes_example, char_name, user_name, expansion=expansion)
     if not turns:
         return ""
+    expansion.reserve(len(char_name) + sum(
+        len(user_name if m["role"] == "user" else char_name) for m in turns))
     lines = [f"{user_name if m['role'] == 'user' else char_name}: {m['content']}" for m in turns]
     return (f"[Example dialogue — {char_name}'s voice and style, for reference only, "
             f"NOT part of the current scene]\n" + "\n".join(lines))
@@ -610,6 +657,11 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
     """Build the messages list for Ollama. Returns {'messages', 'debug'}."""
     char_name = character.get("name", "the character")
     user_name = (persona or {}).get("name") or settings.get("user_name") or "You"
+    _check_prompt_names(char_name, user_name)
+    expansion = _PromptExpansion()
+
+    def expand(text: str) -> str:
+        return substitute(text, char_name, user_name, expansion=expansion)
 
     num_ctx = int(settings.get("num_ctx") or 16384)
     num_predict = int(settings.get("num_predict") or 512)
@@ -617,18 +669,18 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
     budget = max(512, num_ctx - num_predict - reserve)
 
     # --- fixed (stable-ish) head ---
-    system_block = substitute(build_system_block(character, persona, settings.get("content_allowed", True)),
-                              char_name, user_name)
+    system_block = expand(build_system_block(character, persona, settings.get("content_allowed", True),
+                                             expansion=expansion))
     if settings.get("inner_monologue"):
         system_block += (
             f"\n\n[INNER MONOLOGUE] Reveal {char_name}'s private thoughts in double "
             f"parentheses, e.g. ((I shouldn't trust this stranger.)) — brief, first-person, "
             f"known only to {char_name}, and kept separate from spoken lines and *actions*."
         )
-    scene = substitute((story.get("scene") or "").strip(), char_name, user_name)
+    scene = expand((story.get("scene") or "").strip())
 
     history_all = [
-        {"role": m["role"], "content": strip_think(substitute(m.get("content", ""), char_name, user_name))}
+        {"role": m["role"], "content": strip_think(expand(m.get("content", "")))}
         for m in story.get("messages", [])
         if m.get("role") in ("user", "assistant") and (m.get("content") or "").strip()
     ]
@@ -638,10 +690,10 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
 
     summaries = summaries_block(story.get("summaries", []))
     mem_budget = max(256, int(num_ctx * 0.18))
-    memories = substitute(
-        memories_block(story.get("memories", []), character.get("memories", []), char_name, mem_budget),
-        char_name, user_name)
-    examples = examples_block_text(character.get("example_dialogue", ""), char_name, user_name)
+    memories = expand(memories_block(
+        story.get("memories", []), character.get("memories", []), char_name, mem_budget))
+    examples = examples_block_text(character.get("example_dialogue", ""), char_name, user_name,
+                                   expansion=expansion)
     pin_examples = bool(settings.get("pin_examples", False))
 
     # --- depth-injected, built now but spliced after budgeting ---
@@ -650,7 +702,7 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
         depth_injections.append((depth, {"role": "system", "content": content}))
 
     an = story.get("authors_note") or {}
-    an_text = substitute((an.get("text") or "").strip(), char_name, user_name)
+    an_text = expand((an.get("text") or "").strip())
     if an_text:
         an_d = an.get("depth")
         depth_injections.append((4 if an_d is None else int(an_d),
@@ -672,7 +724,7 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
     if wd:
         depth_injections.append((1, {"role": "system", "content": wd}))
 
-    phi = substitute((character.get("post_history_instructions") or "").strip(), char_name, user_name)
+    phi = expand((character.get("post_history_instructions") or "").strip())
     if phi:
         depth_injections.append((0, {"role": "system", "content": phi}))
 

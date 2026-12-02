@@ -14,6 +14,7 @@ import threading
 import time
 import zlib
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -74,6 +75,34 @@ def test_substitute():
     # single pass: a name containing a macro token must not be re-substituted
     out2 = context.substitute("{{char}} and {{user}}", "{{user}}", "Bob")
     check("substitute single-pass (no re-substitution)", out2 == "{{user}} and Bob", out2)
+
+
+def test_prompt_expansion_limits():
+    def rejects(label, story, character):
+        try:
+            context.assemble_prompt(story, character, None, None, {"num_ctx": 131072})
+        except context.PromptExpansionError:
+            check(label, True)
+        else:
+            check(label, False)
+
+    # Lower the cap to test individual and shared accounting with tiny fixtures.
+    with patch.object(context, "_MAX_PROMPT_EXPANSION_CHARS", 7):
+        character = {"name": "Aria", "system_prompt": "<BOT>"}
+        story = {"messages": [{"role": "user", "content": "{{user}}!"}]}
+        built = context.assemble_prompt(story, character, None, None, {})
+        check("expansion: ordinary aliases fit together",
+              [m["content"] for m in built["messages"][:2]] == ["Aria", "You!"])
+        story["authors_note"] = {"text": "<USER>"}
+        rejects("expansion: history and late sections share one cap", story, character)
+        rejects("expansion: original template is charged before insertion", {},
+                {**character, "system_prompt": "{{original}}"})
+        rejects("expansion: generated example labels share the cap", {},
+                {**character, "example_dialogue": "<START>Hello"})
+
+    examples = context.parse_examples("Aria: Hi\n" + " " * 300 + "{{user}}: Hello", "Aria", " ")
+    check("examples: padded whitespace name still matches",
+          examples == [{"role": "assistant", "content": "Hi"}, {"role": "user", "content": "Hello"}])
 
 
 def test_paper_features():
@@ -980,6 +1009,20 @@ def test_integration():
     dbg = client.get(f"/api/debug/prompt?story_id={story['id']}").json()
     check("api: debug prompt assembles", dbg["messages"][0]["role"] == "system" and dbg["debug"]["num_ctx"] == DEFAULTS["num_ctx"])
 
+    long_name = "A" * 257
+    limited = client.post("/api/stories", json={
+        "character_name": long_name, "model": "nemo-test", "messages": [],
+    }).json()
+    preview = client.get("/api/debug/prompt", params={"story_id": limited["id"]})
+    check("api: prompt preview returns a readable name limit error",
+          preview.status_code == 400 and "names" in preview.json()["detail"])
+    limited_chat = client.post("/api/chat", json={
+        "story_id": limited["id"], "user_message": "Hello",
+    })
+    check("api: chat reports prompt rejection and leaves history intact",
+          '"error"' in limited_chat.text and "names" in limited_chat.text
+          and client.get(f"/api/stories/{limited['id']}").json()["messages"] == [])
+
     # import a PNG card
     png = _make_png_with_card({"spec": "chara_card_v2", "data": {"name": "Imported", "first_mes": "hi", "description": "d"}})
     imp = client.post("/api/characters/import", json={"filename": "x.png",
@@ -1761,7 +1804,7 @@ def auth_find_uid(username):
 
 def main():
     print("Running AI Roleplayer backend self-test...\n")
-    for fn in [test_samplers, test_strip_think, test_substitute, test_examples,
+    for fn in [test_samplers, test_strip_think, test_substitute, test_prompt_expansion_limits, test_examples,
                test_lorebook, test_assemble_order_and_budget, test_splice_depth,
                test_macro_resolution, test_depth_zero_and_est, test_cards_hardening,
                test_cards, test_rag, test_paper_features, test_ban_phrases,
