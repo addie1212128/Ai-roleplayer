@@ -193,7 +193,7 @@ def get_character(cid: str) -> Optional[dict]:
 
 
 def save_character(char: dict) -> dict:
-    return _doc_save(CHAR_DIR, char)
+    return _doc_save(CHAR_DIR, char, compact=True)
 
 
 def delete_character(cid: str) -> bool:

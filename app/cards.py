@@ -22,6 +22,7 @@ from typing import Optional
 PNG_SIG = b"\x89PNG\r\n\x1a\n"
 MAX_DECOMPRESS = 4_000_000   # hard cap (4 MB) on any single decompressed chunk
 MAX_CARD_BYTES = 32_000_000  # reject uploads larger than 32 MB outright
+MAX_CARD_ITEMS = 10_000     # cap each imported list and embedded lorebook
 
 
 def _bounded_inflate(data: bytes):
@@ -44,8 +45,19 @@ def _bounded_inflate(data: bytes):
 def _as_int(v, default):
     try:
         return int(v)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return default
+
+
+def _bounded_items(items, field):
+    if len(items) > MAX_CARD_ITEMS:
+        raise ValueError(f"Too many items in {field} (max {MAX_CARD_ITEMS}).")
+    return items
+
+
+def _scalar_text(value):
+    # Keep legacy scalar coercion for lorebooks without stringifying containers.
+    return str(value) if isinstance(value, (str, bool, int, float)) else ""
 
 
 def _str_list(v):
@@ -57,7 +69,8 @@ def _str_list(v):
         items = v
     else:
         return []
-    return [str(x).strip() for x in items if str(x).strip()]
+    return [text for x in _bounded_items(items, "lorebook keys")
+            if (text := _scalar_text(x).strip())]
 
 
 # ---------------------------------------------------------------------------
@@ -127,7 +140,7 @@ def extract_png_card(data: bytes) -> Optional[dict]:
 def _card_data(obj: dict) -> dict:
     """Unwrap the V2/V3 {spec, data:{...}} envelope, or accept a flat V1 card."""
     if isinstance(obj, dict) and isinstance(obj.get("data"), dict) and \
-            str(obj.get("spec", "")).startswith("chara_card"):
+            isinstance(obj.get("spec"), str) and obj["spec"].startswith("chara_card"):
         return obj["data"]
     return obj  # flat V1
 
@@ -135,20 +148,36 @@ def _card_data(obj: dict) -> dict:
 def character_from_card(obj: dict) -> dict:
     """Map a Tavern card (any version) onto our character dict."""
     d = _card_data(obj)
-    greeting = d.get("first_mes") or d.get("greeting") or ""
+    def text(field):
+        value = d.get(field)
+        if value is None:
+            return ""
+        if not isinstance(value, str):
+            raise ValueError(f"Card field {field} must be text.")
+        return value
+
+    def string_list(field):
+        value = d.get(field)
+        if value is None:
+            return []
+        if not isinstance(value, list) or not all(
+                isinstance(item, str) for item in _bounded_items(value, field)):
+            raise ValueError(f"Card field {field} must be a list of strings.")
+        return value
+
     char = {
-        "name": (d.get("name") or "Imported Character").strip(),
+        "name": (text("name") or "Imported Character").strip(),
         "avatar": "🎭",
-        "description": d.get("description", "") or "",
-        "personality": d.get("personality", "") or "",
-        "scenario": d.get("scenario", "") or "",
-        "greeting": greeting,
-        "example_dialogue": d.get("mes_example", "") or "",
-        "system_prompt": d.get("system_prompt", "") or "",
-        "post_history_instructions": d.get("post_history_instructions", "") or "",
-        "alternate_greetings": d.get("alternate_greetings", []) or [],
-        "tags": d.get("tags", []) or [],
-        "creator_notes": d.get("creator_notes", "") or "",
+        "description": text("description"),
+        "personality": text("personality"),
+        "scenario": text("scenario"),
+        "greeting": text("first_mes") or text("greeting"),
+        "example_dialogue": text("mes_example"),
+        "system_prompt": text("system_prompt"),
+        "post_history_instructions": text("post_history_instructions"),
+        "alternate_greetings": string_list("alternate_greetings"),
+        "tags": string_list("tags"),
+        "creator_notes": text("creator_notes"),
         "pov": "",
     }
     # Embedded lorebook (character_book) is returned separately for the caller
@@ -187,8 +216,11 @@ def lorebook_from_character_book(book: dict, name: str) -> Optional[dict]:
         return None
     entries_in = book.get("entries", [])
     # V2 entries can be a list or a dict keyed by index.
+    if not isinstance(entries_in, (dict, list)):
+        return None
+    _bounded_items(entries_in, "lorebook entries")
     if isinstance(entries_in, dict):
-        entries_in = list(entries_in.values())
+        entries_in = entries_in.values()
     entries = []
     for e in entries_in:
         if not isinstance(e, dict):
@@ -196,7 +228,7 @@ def lorebook_from_character_book(book: dict, name: str) -> Optional[dict]:
         entries.append({
             "keys": _str_list(e.get("keys") or e.get("key")),
             "keysecondary": _str_list(e.get("secondary_keys") or e.get("keysecondary")),
-            "content": str(e.get("content") or ""),
+            "content": _scalar_text(e.get("content") or ""),
             "constant": bool(e.get("constant", False)),
             "selective": bool(e.get("selective", False)),
             "selectiveLogic": "AND_ANY",
@@ -207,7 +239,7 @@ def lorebook_from_character_book(book: dict, name: str) -> Optional[dict]:
             "enabled": bool(e.get("enabled", True)),
         })
     return {
-        "name": name or book.get("name") or "Imported Lorebook",
+        "name": name or _scalar_text(book.get("name")) or "Imported Lorebook",
         "scanDepth": _as_int(book.get("scan_depth", 4), 4) or 4,
         "tokenBudget": _as_int(book.get("token_budget"), None),
         "entries": entries,
