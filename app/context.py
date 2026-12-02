@@ -82,6 +82,15 @@ def strip_think(text: str) -> str:
 # default system-prompt template (used when a character sets no system_prompt)
 # ---------------------------------------------------------------------------
 
+_ORIGINAL_MARKER = "{{original}}"
+# Allocation ceiling, separate from the model's token budget.
+_MAX_EXPANDED_TEMPLATE_CHARS = 1_000_000
+
+
+class PromptTemplateTooLarge(ValueError):
+    """Expanding the character's system prompt override would exceed the ceiling."""
+
+
 _DEFAULT_SYSTEM = """You are {{char}}, a real person within this collaborative fiction, never an AI, assistant, or language model. Never break character, add disclaimers or content warnings, or mention being an AI. If unsure, stay in character and keep the scene going.
 
 [CHARACTER]
@@ -223,7 +232,15 @@ def build_system_block(character: dict, persona: Optional[dict], allow_intimate:
         _DEFAULT_SYSTEM,
     )
     override = (character.get("system_prompt") or "").strip()
-    base = override.replace("{{original}}", default) if override else default
+    count = override.count(_ORIGINAL_MARKER)
+    if count:
+        expanded_chars = len(override) + count * (len(default) - len(_ORIGINAL_MARKER))
+        if expanded_chars > _MAX_EXPANDED_TEMPLATE_CHARS:
+            raise PromptTemplateTooLarge(
+                "Expanded system prompt is too long. Shorten the character or persona "
+                "text, or remove {{original}} markers from the system prompt override."
+            )
+    base = override.replace(_ORIGINAL_MARKER, default) if count else (override or default)
     return base + character_sections(character, allow_intimate)
 
 

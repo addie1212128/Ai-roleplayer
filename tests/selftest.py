@@ -980,6 +980,29 @@ def test_integration():
     dbg = client.get(f"/api/debug/prompt?story_id={story['id']}").json()
     check("api: debug prompt assembles", dbg["messages"][0]["role"] == "system" and dbg["debug"]["num_ctx"] == DEFAULTS["num_ctx"])
 
+    # Use a small ceiling to exercise the boundary without a large allocation.
+    from unittest.mock import patch
+    override = {**char, "system_prompt": "First: {{original}}\nSecond: {{original}}"}
+    client.put(f"/api/characters/{char['id']}", json=override)
+    expected = "First: " + dbg["messages"][0]["content"] + "\nSecond: " + dbg["messages"][0]["content"]
+    limit = len("First: \nSecond: ") + 2 * len(context.build_system_block(char, None))
+    debug_url = f"/api/debug/prompt?story_id={story['id']}"
+    with patch.object(context, "_MAX_EXPANDED_TEMPLATE_CHARS", limit):
+        allowed = client.get(debug_url)
+        check("api: repeated original markers expand at the limit",
+              allowed.status_code == 200 and allowed.json()["messages"][0]["content"] == expected)
+        before = client.get(f"/api/stories/{story['id']}").json()["messages"]
+        client.put(f"/api/characters/{char['id']}", json={**override, "description": char["description"] + "!"})
+        rejected = client.get(debug_url)
+        check("api: debug rejects oversized template expansion", rejected.status_code == 400)
+        chat = client.post("/api/chat", json={"story_id": story["id"], "action": "send", "user_message": "Hello."})
+        check("api: chat reports oversized template as a stream error",
+              chat.status_code == 200 and chat.text.startswith("data: ")
+              and json.loads(chat.text[6:]) == {"error": rejected.json().get("detail")})
+        after = client.get(f"/api/stories/{story['id']}").json()["messages"]
+        check("api: template rejection leaves story messages intact", after == before)
+    client.put(f"/api/characters/{char['id']}", json=char)
+
     # import a PNG card
     png = _make_png_with_card({"spec": "chara_card_v2", "data": {"name": "Imported", "first_mes": "hi", "description": "d"}})
     imp = client.post("/api/characters/import", json={"filename": "x.png",
