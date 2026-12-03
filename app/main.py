@@ -1899,4 +1899,14 @@ app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 @app.get("/")
 async def index():
-    return FileResponse(STATIC / "index.html")
+    # Serve index.html with a cache-buster stamped onto the app's JS/CSS, so a
+    # browser never runs a stale cached script against a freshly deployed page
+    # (a mismatch crashes the app). The stamp changes whenever either file does.
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    try:
+        ver = max(int((STATIC / n).stat().st_mtime) for n in ("app.js", "style.css"))
+    except OSError:
+        ver = 0
+    html = (html.replace("/static/app.js", f"/static/app.js?v={ver}")
+                .replace("/static/style.css", f"/static/style.css?v={ver}"))
+    return Response(html, media_type="text/html; charset=utf-8")
