@@ -355,9 +355,8 @@ def main():
         check("UI: home button returns to the hub",
               page.locator("#hub:not(.hidden)").count() == 1 and page.locator("#messages.hidden").count() == 1)
         check("UI: hub lists the story to continue", page.locator("#hub .story-card").count() >= 1)
-        check("UI: hub hero banner with image slot",
-              page.locator("#hub .hub-hero").count() == 1 and page.locator("#hub .hero-edit").count() == 1
-              and page.locator("#hero-file").count() == 1)
+        check("UI: hub hero shows the built-in banner",
+              page.locator("#hub .hub-hero.has-img").count() == 1)
         page.locator("#hub .story-card").first.click()
         page.wait_for_selector("#composer:not(.hidden)", timeout=3000)
         check("UI: resume from a hub card reopens the chat", page.locator("#hub.hidden").count() == 1)

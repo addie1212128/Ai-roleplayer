@@ -76,9 +76,6 @@ const api = {
   relationship: (id) => jget(`/api/stories/${id}/relationship`),
   setRelationship: (id, patch) => jsend(`/api/stories/${id}/relationship`, "PUT", patch),
   saveChapter: (id, label) => jsend(`/api/stories/${id}/chapter`, "POST", { label: label || "" }),
-  hero: () => jget("/api/hero"),
-  setHero: (data_b64, ext) => jsend("/api/hero", "POST", { data_b64, ext }),
-  clearHero: () => fetch("/api/hero", { method: "DELETE", headers: authH() }),
   vault: () => jget("/api/vault"),
   reindexVault: () => jsend("/api/vault/reindex", "POST"),
   exportWorld: (body) => jsend("/api/vault/export-world", "POST", body || {}),
@@ -808,9 +805,9 @@ function renderHub() {
 
   const fmt = (n) => (n || 0).toLocaleString();
   const hero = document.createElement("div");
-  hero.className = "hub-hero" + (state.hero ? " has-img" : "");
-  if (state.hero) hero.style.backgroundImage =
-    `linear-gradient(rgba(14,10,23,.5), rgba(14,10,23,.86)), url("${encodeURI(state.hero)}")`;
+  hero.className = "hub-hero has-img";   // built-in banner, shipped with the app
+  hero.style.backgroundImage =
+    `linear-gradient(rgba(14,10,23,.5), rgba(14,10,23,.86)), url("/static/banner.jpg")`;
   hero.innerHTML =
     `<div class="hub-title">LANTERN</div>` +
     `<div class="hub-sub">Stories that remember you</div>` +
@@ -820,10 +817,6 @@ function renderHub() {
       `<div class="stat"><span class="si">🏰</span><b>${fmt((state.lorebooks || []).length)}</b><span>Worlds</span></div>` +
       `<div class="stat"><span class="si">💬</span><b>${fmt(totalTurns)}</b><span>Messages</span></div>` +
     `</div>`;
-  const edit = document.createElement("button");
-  edit.className = "hero-edit"; edit.title = "Set a banner image"; edit.textContent = "🖼";
-  edit.onclick = (e) => { e.stopPropagation(); $("#hero-file").click(); };
-  hero.appendChild(edit);
   hub.appendChild(hero);
 
   if (stories.length) {
@@ -1834,20 +1827,6 @@ function init() {
   });
   $("#stop-btn").onclick = () => { if (state.abort) state.abort.abort(); };
 
-  // hub banner image
-  $("#hero-file").addEventListener("change", (e) => {
-    const f = e.target.files[0]; e.target.value = "";
-    if (!f) return;
-    const reader = new FileReader();
-    reader.onload = async () => {
-      const b64 = String(reader.result).split(",").pop();
-      const ext = (f.name.split(".").pop() || "png").toLowerCase();
-      try { const r = await api.setHero(b64, ext); state.hero = r.hero_image; renderHub(); showToast("🖼 Banner set"); }
-      catch (err) { showToast("⚠️ " + err.message); }
-    };
-    reader.readAsDataURL(f);
-  });
-
   bindShortcuts();
 
   // auth form wiring (no-op visually unless accounts mode is on)
@@ -1869,7 +1848,7 @@ function init() {
 async function loadInitialData() {
   await refreshModels();
   await Promise.all([refreshCharacters(), refreshStories(), refreshPersonas(), refreshLorebooks()]);
-  try { state.hero = (await api.hero()).hero_image; renderHub(); } catch {}
+  renderHub();
 }
 
 // ---------- accounts (dormant unless the server has LANTERN_ACCOUNTS on) ----------

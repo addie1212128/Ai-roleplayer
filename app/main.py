@@ -1411,51 +1411,9 @@ async def clear_background(sid: str):
         return _story_response(storage.save_story(story))
 
 
-# --- hub hero/banner image (app-global) ---------------------------------------
-
-def _hero_path() -> Optional[str]:
-    for p in storage.scoped_dir(storage.BG_DIR).glob("_hero.*"):
-        return f"/backgrounds/{p.name}"
-    return None
-
-
-@app.get("/api/hero")
-async def get_hero():
-    return {"hero_image": _hero_path()}
-
-
-@app.post("/api/hero")
-async def set_hero(req: AvatarReq):
-    ext = (req.ext or "png").lower().lstrip(".")
-    if ext == "jpeg":
-        ext = "jpg"
-    if ext not in _IMG_EXTS:
-        raise HTTPException(400, "Unsupported image type")
-    try:
-        raw = base64.b64decode(req.data_b64)
-    except Exception:
-        raise HTTPException(400, "Could not decode the image.")
-    if len(raw) > MAX_BG_BYTES:
-        raise HTTPException(400, "Image too large (max 12 MB).")
-    d = storage.scoped_dir(storage.BG_DIR)
-    d.mkdir(parents=True, exist_ok=True)
-    for p in d.glob("_hero.*"):
-        try:
-            p.unlink()
-        except OSError:
-            pass
-    (d / f"_hero.{ext}").write_bytes(raw)
-    return {"ok": True, "hero_image": f"/backgrounds/_hero.{ext}"}
-
-
-@app.delete("/api/hero")
-async def clear_hero():
-    for p in storage.scoped_dir(storage.BG_DIR).glob("_hero.*"):
-        try:
-            p.unlink()
-        except OSError:
-            pass
-    return {"ok": True, "hero_image": None}
+# --- hub hero/banner image ----------------------------------------------------
+# The hub banner is a fixed asset shipped with the app (static/banner.jpg) and
+# rendered by the frontend. There is no per-user upload, so nothing to serve here.
 
 
 # --- media serving (scope-aware; replaces the old static mounts) --------------
