@@ -15,7 +15,7 @@ self-hosted vLLM works too:
     RP_OPENAI_API_KEY
     RP_EMBED_BACKEND     (default: follow the chat backend; set 'ollama' to keep
                           embeddings local while chat is in the cloud — the hybrid)
-    RP_MONTHLY_TOKEN_CAP (0 = unlimited; a hard monthly token ceiling so a hosted
+    RP_MONTHLY_TOKEN_CAP (0 = unlimited; an approximate monthly cutoff so a hosted
                           test round can't run up a surprise bill)
 
 The Ollama path reproduces the app's original wire behaviour byte-for-byte, so
@@ -33,6 +33,7 @@ from typing import AsyncIterator, Optional
 import httpx
 
 from . import storage
+from .samplers import DEFAULTS
 
 
 class LLMError(Exception):
@@ -96,13 +97,13 @@ def _month_key() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m")
 
 
-def _record(prompt_tokens, completion_tokens) -> None:
+def _record(prompt_tokens, completion_tokens, *, month=None) -> bool:
     p, c = int(prompt_tokens or 0), int(completion_tokens or 0)
-    if p <= 0 and c <= 0:
-        return
+    if p == 0 and c == 0:
+        return True
     try:
         data = _load_usage()
-        mk = _month_key()
+        mk = month or _month_key()
         m = data.get(mk) or {"prompt": 0, "completion": 0}
         m["prompt"] = int(m.get("prompt", 0)) + p
         m["completion"] = int(m.get("completion", 0)) + c
@@ -111,8 +112,9 @@ def _record(prompt_tokens, completion_tokens) -> None:
         tmp = _usage_path().with_suffix(".json.tmp")
         tmp.write_text(json.dumps(data), encoding="utf-8")
         os.replace(tmp, _usage_path())
+        return True
     except Exception:
-        pass  # usage accounting must never break a generation
+        return False  # usage accounting must never break a generation
 
 
 def usage_this_month() -> tuple[int, int]:
@@ -261,33 +263,56 @@ async def _openai_stream(messages, options, model, keep_alive) -> AsyncIterator[
     _check_cap()
     body = {"model": model, "messages": messages, "stream": True,
             "stream_options": {"include_usage": True}, **_openai_options(options)}
+    # A dropped stream may never report usage. Persist an estimate before the
+    # first await so disconnects (including while sending a token downstream)
+    # cannot skip the charge. UTF-8 size is a conservative prompt estimate
+    # for arbitrary text, not an exact count for every provider's chat template.
+    body.setdefault("max_tokens", DEFAULTS["num_predict"])
+    prompt_allowance = len(json.dumps(messages, ensure_ascii=False).encode("utf-8"))
+    completion_allowance = body["max_tokens"]
+    month = _month_key()
+    reserved = _record(prompt_allowance, completion_allowance, month=month)
     pt = et = None
-    async with httpx.AsyncClient(timeout=_STREAM_TIMEOUT) as client:
-        async with client.stream("POST", f"{_openai_base()}/chat/completions",
-                                 json=body, headers=_openai_headers()) as r:
-            if r.status_code != 200:
-                b = await r.aread()
-                raise LLMError(f"Model API returned {r.status_code}: {b.decode('utf-8', 'ignore')[:300]}")
-            async for line in r.aiter_lines():
-                line = line.strip()
-                if not line or not line.startswith("data:"):
-                    continue
-                data = line[5:].strip()
-                if data == "[DONE]":
-                    break
-                try:
-                    obj = json.loads(data)
-                except json.JSONDecodeError:
-                    continue
-                choices = obj.get("choices") or []
-                if choices:
-                    tok = (choices[0].get("delta") or {}).get("content")
-                    if tok:
-                        yield {"token": tok}
-                if obj.get("usage"):
-                    pt = obj["usage"].get("prompt_tokens")
-                    et = obj["usage"].get("completion_tokens")
-    _record(pt, et)
+    rejected = False
+    try:
+        async with httpx.AsyncClient(timeout=_STREAM_TIMEOUT) as client:
+            async with client.stream("POST", f"{_openai_base()}/chat/completions",
+                                     json=body, headers=_openai_headers()) as r:
+                if r.status_code != 200:
+                    # These validation, auth, credit, and rate-limit responses
+                    # reject the request before generation. A timeout or upstream
+                    # error is ambiguous, so leave its provisional charge intact.
+                    rejected = r.status_code in (400, 401, 402, 403, 404, 422, 429)
+                    b = await r.aread()
+                    raise LLMError(f"Model API returned {r.status_code}: {b.decode('utf-8', 'ignore')[:300]}")
+                async for line in r.aiter_lines():
+                    line = line.strip()
+                    if not line or not line.startswith("data:"):
+                        continue
+                    data = line[5:].strip()
+                    if data == "[DONE]":
+                        break
+                    try:
+                        obj = json.loads(data)
+                    except json.JSONDecodeError:
+                        continue
+                    usage = obj.get("usage")
+                    if isinstance(usage, dict):
+                        p, c = usage.get("prompt_tokens"), usage.get("completion_tokens")
+                        if type(p) is int and type(c) is int and p >= 0 and c >= 0 and p + c > 0:
+                            pt, et = p, c
+                    choices = obj.get("choices") or []
+                    if choices:
+                        tok = (choices[0].get("delta") or {}).get("content")
+                        if tok:
+                            yield {"token": tok}
+    finally:
+        if rejected and reserved:
+            _record(-prompt_allowance, -completion_allowance, month=month)
+        elif pt is not None:
+            # Settle in the month of the reservation, even across UTC rollover.
+            _record(pt - (prompt_allowance if reserved else 0),
+                    et - (completion_allowance if reserved else 0), month=month)
     yield {"done": True, "prompt_tokens": pt, "eval_tokens": et}
 
 

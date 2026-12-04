@@ -174,9 +174,11 @@ at any OpenAI-compatible endpoint ([OpenRouter](https://openrouter.ai), vanilla
 OpenAI, or your own vLLM). `RP_EMBED_BACKEND=ollama` keeps embeddings on your model
 while chat is elsewhere; `RP_MONTHLY_TOKEN_CAP` is an **approximate** monthly cutoff
 — once this month's *recorded* usage reaches it, new chat **and** embedding requests
-are refused (usage is tallied after each call, so a request already in flight can
-nudge slightly past it); `RP_OPENAI_SEND_EXTRA_SAMPLERS=0` drops `top_k`/`min_p` for
-strict OpenAI.
+are refused (a call admitted below the cutoff can still take usage past it).
+Streaming chat records an estimated prompt allowance and the requested output
+limit up front, then replaces them with the provider's final counts. If the provider
+does not report usage, the estimate stays charged unless the provider clearly
+rejected the request. `RP_OPENAI_SEND_EXTRA_SAMPLERS=0` drops `top_k`/`min_p` for strict OpenAI.
 
 `GET /api/llm_status` shows the live backend and this month's token usage. When a
 cloud backend is used, what leaves your server is the **prompt** (and, if the embed
