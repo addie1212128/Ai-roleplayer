@@ -956,7 +956,7 @@ function renderPersonas() {
 
 function renderLorebooks() {
   const box = $("#lore-list"); box.innerHTML = "";
-  if (!state.lorebooks.length) { box.innerHTML = `<div class="hint">None. World facts that surface on keywords.</div>`; return; }
+  if (!state.lorebooks.length) { box.innerHTML = `<div class="hint">No worlds yet. A world holds the setting, rules &amp; NPCs your characters share.</div>`; return; }
   for (const b of state.lorebooks) {
     box.appendChild(listItem({ emoji: "📚", title: b.name, sub: `${(b.entries || []).length} entries`, onClick: () => openLoreModal(b) }));
   }
@@ -984,7 +984,7 @@ function openCharModal(char) {
   lbSel.innerHTML = `<option value="">None</option>` + state.lorebooks.map((b) => `<option value="${b.id}">${escapeHtml(b.name)}</option>`).join("");
   lbSel.value = g("lorebook_id");
   const pf = { "c-age": "age", "c-gender": "gender", "c-career": "career", "c-aspiration": "aspiration", "c-traits": "traits", "c-skills": "skills", "c-speech": "speech_style", "c-relationships": "relationships", "c-living": "living",
-    "c-setting": "setting", "c-about-user": "about_user", "c-rules": "rules", "c-intimate": "intimate", "c-npcs": "npcs", "c-extra-notes": "extra_notes", "c-world": "world" };
+    "c-about-user": "about_user", "c-intimate": "intimate", "c-extra-notes": "extra_notes", "c-world": "world" };
   for (const [id, key] of Object.entries(pf)) $("#" + id).value = g(key);
   if (!char && state.activeWorld) $("#c-world").value = state.activeWorld;   // new character inherits the active world
   const ds = (char && char.default_settings) || {};
@@ -1034,9 +1034,8 @@ async function saveCharFromModal() {
     traits: $("#c-traits").value.trim(), skills: $("#c-skills").value.trim(),
     speech_style: $("#c-speech").value.trim(), relationships: $("#c-relationships").value.trim(),
     living: $("#c-living").value.trim(),
-    setting: $("#c-setting").value.trim(), about_user: $("#c-about-user").value.trim(),
-    rules: $("#c-rules").value.trim(), intimate: $("#c-intimate").value.trim(),
-    npcs: $("#c-npcs").value.trim(), extra_notes: $("#c-extra-notes").value.trim(),
+    about_user: $("#c-about-user").value.trim(), intimate: $("#c-intimate").value.trim(),
+    extra_notes: $("#c-extra-notes").value.trim(),
     world: $("#c-world").value.trim(),
     default_settings: Object.keys(ds).length ? ds : null,
   };
@@ -1068,8 +1067,11 @@ function openLoreModal(book) {
   state.editingLoreId = book ? book.id : null;
   state.loreDraft = book ? JSON.parse(JSON.stringify(book)) : { name: "", entries: [] };
   if (!state.loreDraft.entries) state.loreDraft.entries = [];
-  $("#lore-modal-title").textContent = book ? `Edit ${book.name}` : "New Lorebook";
+  $("#lore-modal-title").textContent = book ? `Edit ${book.name}` : "New World";
   $("#l-name").value = state.loreDraft.name || "";
+  $("#l-setting").value = state.loreDraft.setting || "";
+  $("#l-rules").value = state.loreDraft.rules || "";
+  $("#l-npcs").value = state.loreDraft.npcs || "";
   $("#lore-delete").classList.toggle("hidden", !book);
   renderLoreEntries();
   $("#lore-modal").classList.remove("hidden");
@@ -1111,8 +1113,11 @@ function renderLoreEntries() {
 }
 async function saveLoreFromModal() {
   const name = $("#l-name").value.trim();
-  if (!name) { alert("Name your lorebook."); return; }
+  if (!name) { alert("Name your world."); return; }
   state.loreDraft.name = name;
+  state.loreDraft.setting = $("#l-setting").value.trim();
+  state.loreDraft.rules = $("#l-rules").value.trim();
+  state.loreDraft.npcs = $("#l-npcs").value.trim();
   await api.saveLorebook({ id: state.editingLoreId, ...state.loreDraft });
   $("#lore-modal").classList.add("hidden");
   await refreshLorebooks();

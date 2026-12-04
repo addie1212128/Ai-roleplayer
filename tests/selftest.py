@@ -452,6 +452,27 @@ def test_card_sections():
           "[SETTING]" not in plain["messages"][0]["content"] and "[RULES]" not in plain["messages"][0]["content"])
 
 
+def test_world_sections():
+    # Worldbuilding now lives on the World (lorebook) and is shared by any
+    # character attached to it, injected into the system prompt.
+    character = {"name": "Mara", "description": "an innkeeper"}
+    world = {"name": "The Reach", "entries": [],
+             "setting": "The Reach — a storm-wracked archipelago where {{char}} keeps an inn.",
+             "rules": "No gunpowder. Debts are sacred.",
+             "npcs": "The Harbormaster; the Tide-Witch."}
+    built = context.assemble_prompt({"messages": [{"role": "user", "content": "hi"}]},
+                                    character, None, world, {"num_ctx": 8192})
+    sysmsg = built["messages"][0]["content"]
+    check("world: setting injected + {{char}} resolved",
+          "[SETTING]" in sysmsg and "where Mara keeps an inn" in sysmsg, sysmsg[-400:])
+    check("world: rules injected", "[RULES]" in sysmsg and "Debts are sacred" in sysmsg)
+    check("world: NPCs injected", "[OTHER CHARACTERS]" in sysmsg and "Tide-Witch" in sysmsg)
+    bare = context.assemble_prompt({"messages": []}, character, None,
+                                   {"name": "Empty", "entries": []}, {"num_ctx": 8192})
+    check("world: no labels when world defines none",
+          "[SETTING]" not in bare["messages"][0]["content"] and "[RULES]" not in bare["messages"][0]["content"])
+
+
 def test_gm_preset():
     p = ROOT / "presets" / "characters" / "gm-valen.json"
     check("preset: gm-valen bundled", p.exists())
@@ -1767,7 +1788,7 @@ def main():
                test_cards, test_rag, test_paper_features, test_ban_phrases,
                test_storage_atomic, test_storage_id_safety, test_memory_logic,
                test_relationship_logic, test_objectives_logic, test_writing_quality,
-               test_card_sections, test_gm_preset, test_chapters, test_vault_logic,
+               test_card_sections, test_world_sections, test_gm_preset, test_chapters, test_vault_logic,
                test_worldvault_logic, test_llm_backend, test_storage_scope,
                test_integration, test_accounts]:
         try:

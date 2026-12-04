@@ -243,6 +243,10 @@ class Lorebook(BaseModel):
     scanDepth: int = 4
     tokenBudget: Optional[int] = None
     entries: List[dict] = []
+    # World-level setting, shared by every character/story attached to this world.
+    setting: str = ""
+    rules: str = ""
+    npcs: str = ""
 
 
 class Persona(BaseModel):

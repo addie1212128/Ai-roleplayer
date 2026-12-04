@@ -166,6 +166,9 @@ def _profile_block(character: dict) -> str:
 # Longer, free-form card sections (GM / worldbuilding style). Each renders as a
 # labelled [SECTION] block appended to the system prompt, only when filled in.
 # Macros ({{char}}/{{user}}) inside the values resolve with the rest of the block.
+# Character-level sections. Worldbuilding (SETTING/RULES/OTHER CHARACTERS) is now
+# authored on a World (lorebook) and injected via world_sections(), but these are
+# kept so imported cards / presets that bundle their own worldbuilding still work.
 _CARD_SECTIONS = [
     ("SETTING", "setting"),
     ("ABOUT {{user}}", "about_user"),
@@ -186,6 +189,23 @@ def character_sections(character: dict, allow_intimate: bool = True) -> str:
         if key == "intimate" and not allow_intimate:
             continue
         val = str(character.get(key) or "").strip()
+        if val:
+            blocks.append(f"[{label}]\n{val}")
+    return ("\n\n" + "\n\n".join(blocks)) if blocks else ""
+
+
+# World-level sections, defined once on the world (lorebook) and shared by every
+# character in it. Rendered as the same labelled [SECTION] blocks.
+_WORLD_SECTIONS = [("SETTING", "setting"), ("RULES", "rules"), ("OTHER CHARACTERS", "npcs")]
+
+
+def world_sections(lorebook: Optional[dict]) -> str:
+    """Render a world's setting/rules/NPCs as labelled [SECTION] blocks."""
+    if not lorebook:
+        return ""
+    blocks = []
+    for label, key in _WORLD_SECTIONS:
+        val = str(lorebook.get(key) or "").strip()
         if val:
             blocks.append(f"[{label}]\n{val}")
     return ("\n\n" + "\n\n".join(blocks)) if blocks else ""
@@ -617,7 +637,8 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
     budget = max(512, num_ctx - num_predict - reserve)
 
     # --- fixed (stable-ish) head ---
-    system_block = substitute(build_system_block(character, persona, settings.get("content_allowed", True)),
+    system_block = substitute(build_system_block(character, persona, settings.get("content_allowed", True))
+                              + world_sections(lorebook),
                               char_name, user_name)
     if settings.get("inner_monologue"):
         system_block += (

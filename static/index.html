@@ -94,7 +94,7 @@
       <div id="persona-list" class="list"></div>
 
       <div class="section-label">
-        Lorebooks <button id="new-lore-btn" class="mini" title="Create lorebook">+</button>
+        Worlds <button id="new-lore-btn" class="mini" title="Create a world">+</button>
       </div>
       <div id="lore-list" class="list"></div>
 
@@ -252,7 +252,7 @@
             </select>
           </label>
           <label class="field" style="flex:1">
-            <span>Lorebook</span>
+            <span>World <em>(the shared setting this character lives in)</em></span>
             <select id="c-lorebook"><option value="">None</option></select>
           </label>
         </div>
@@ -274,13 +274,10 @@
         <label class="field"><span>Living situation</span><input id="c-living" type="text" /></label>
       </details>
       <details>
-        <summary>Worldbuilding &amp; GM sections (optional) — setting, rules, NPCs</summary>
-        <p class="hint">Longer free-form sections, added to the prompt as labelled <code>[SECTION]</code> blocks (great for a Game-Master / sandbox-RPG character). You can use <code>{{char}}</code> and <code>{{user}}</code> in any of these.</p>
-        <label class="field"><span>Setting <em>(time period, world type, genre rules)</em></span><textarea id="c-setting" rows="3"></textarea></label>
-        <label class="field"><span>About {{user}} <em>(how the character sees you, shared history, what you pick at the start)</em></span><textarea id="c-about-user" rows="3"></textarea></label>
-        <label class="field"><span>Rules <em>(GM constraints — e.g. “no modern tech”, “introduce every NPC”)</em></span><textarea id="c-rules" rows="3"></textarea></label>
-        <label class="field"><span>Other characters / NPCs <em>(secondary characters the bot can bring in)</em></span><textarea id="c-npcs" rows="2"></textarea></label>
-        <label class="field"><span>Additional context <em>(anything else — extra worldbuilding or notes)</em></span><textarea id="c-extra-notes" rows="2"></textarea></label>
+        <summary>About the player &amp; notes (optional)</summary>
+        <p class="hint">Context specific to <i>this character</i>. The <b>world's</b> setting, rules &amp; NPCs live on a <b>World</b> (sidebar) — make one and attach it under <b>World</b> above, and it's shared by every character in that world. You can use <code>{{char}}</code> and <code>{{user}}</code> here.</p>
+        <label class="field"><span>About {{user}} <em>(how this character sees you, shared history, what you pick at the start)</em></span><textarea id="c-about-user" rows="3"></textarea></label>
+        <label class="field"><span>Additional context <em>(anything else specific to this character)</em></span><textarea id="c-extra-notes" rows="2"></textarea></label>
       </details>
       <details>
         <summary>Intimate / NSFW (optional) — 18+</summary>
@@ -545,13 +542,17 @@
   <!-- Lorebook editor -->
   <div id="lore-modal" class="modal hidden">
     <div class="modal-card wide">
-      <h3 id="lore-modal-title">New Lorebook</h3>
-      <label class="field"><span>Name</span><input id="l-name" type="text" placeholder="e.g. My World" /></label>
-      <p class="hint">Entries inject their text only when a keyword appears in recent messages — so the bot "knows" a whole world without it filling the context every turn.</p>
+      <h3 id="lore-modal-title">New World</h3>
+      <label class="field"><span>Name</span><input id="l-name" type="text" placeholder="e.g. The Reach" /></label>
+      <p class="hint">A <b>World</b> holds the setting your characters share. Its <b>setting, rules &amp; NPCs</b> go to the AI for every scene in this world; <b>lore entries</b> below surface only when their keyword comes up. Use <code>{{char}}</code> / <code>{{user}}</code> anywhere.</p>
+      <label class="field"><span>Setting <em>(time period, world type, genre, tone)</em></span><textarea id="l-setting" rows="3"></textarea></label>
+      <label class="field"><span>Rules <em>(GM constraints — e.g. “no modern tech”, “magic has a cost”)</em></span><textarea id="l-rules" rows="3"></textarea></label>
+      <label class="field"><span>NPCs <em>(recurring characters the bot can bring in)</em></span><textarea id="l-npcs" rows="2"></textarea></label>
+      <div class="field"><span>Lore entries <em>(keyword-triggered facts — people, places, history)</em></span></div>
       <div id="lore-entries"></div>
       <button id="lore-add-entry" class="ghost">+ Add entry</button>
       <div class="modal-actions">
-        <button id="lore-delete" class="danger hidden">Delete book</button>
+        <button id="lore-delete" class="danger hidden">Delete world</button>
         <span class="spacer"></span>
         <button id="lore-cancel" class="ghost">Cancel</button>
         <button id="lore-save" class="primary">Save</button>
