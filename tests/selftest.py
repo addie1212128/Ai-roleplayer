@@ -1208,6 +1208,32 @@ def test_integration():
     check("api: background set", bgset.get("background_image") == f"/backgrounds/{tstory['id']}.png",
           str(bgset.get("background_image")))
     check("api: background served", client.get(bgset["background_image"]).status_code == 200)
+    with TestClient(main.app) as browser:
+        main.API_TOKEN = "media-test-token"
+        header = {"X-RP-Token": main.API_TOKEN}
+        media_urls = (av["avatar_image"], bgset["background_image"])
+        try:
+            for url in media_urls:
+                check(f"media: anonymous read denied for {url}", browser.get(url).status_code == 404)
+                check(f"media: valid header serves PNG for {url}", browser.get(url, headers=header).content == png)
+            query_me = browser.get("/api/me", params={"token": main.API_TOKEN})
+            check("media: query token does not mint browser cookies",
+                  query_me.status_code == 200 and not query_me.headers.get_list("set-cookie"))
+            me = browser.get("/api/me", headers=header)
+            cookies = me.headers.get_list("set-cookie")
+            check("media: cookie flags and scope",
+                  len(cookies) == 2 and all("HttpOnly" in c and "SameSite=strict" in c for c in cookies)
+                  and {c.split("Path=")[1].split(";")[0] for c in cookies} == {"/avatars/", "/backgrounds/"})
+            for url in media_urls:
+                image = browser.get(url, params={"v": 1})
+                check(f"media: browser cookie serves PNG for {url}",
+                      image.content == png and image.headers.get("cache-control") == "private, no-store")
+            check("media: cookie cannot authorize API requests", browser.get("/api/stories").status_code == 401)
+            main.API_TOKEN = "rotated-test-token"
+            for url in media_urls:
+                check(f"media: token rotation revokes cookie for {url}", browser.get(url).status_code == 404)
+        finally:
+            main.API_TOKEN = ""
     check("api: background surfaces in story list (for hub cards)",
           next((s for s in client.get("/api/stories").json() if s["id"] == tstory["id"]), {}).get("background_image")
           == bgset["background_image"])
