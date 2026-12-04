@@ -555,10 +555,12 @@ def test_worldvault_logic():
     ch = storage.save_character({"name": "Rowan Vex", "description": "A fen-witch.",
                                  "setting": "The Fenwood, where {{char}} keeps the old pacts.",
                                  "rules": "{{char}} never lies outright.", "npcs": "The Toll-Keeper."})
+    member = storage.save_character({"name": "Mira"})
     book = storage.save_lorebook({"name": "Fen lore", "entries": [
         {"keys": ["The Covenant"], "content": "An old pact binds the fen."},
         {"keys": [], "content": ""}]})   # the empty entry must be skipped
     st = storage.save_story({"title": "The Fenwood Hunt", "character_id": ch["id"],
+                             "member_ids": [ch["id"], {"invalid": True}, "missing", member["id"], member["id"]],
                              "character_name": "Rowan Vex", "lorebook_id": book["id"],
                              "memories": [{"text": "Rowan is demon-touched.", "pinned": True}],
                              "objectives": [{"text": "Slay the fen-beast", "status": "done"},
@@ -569,7 +571,7 @@ def test_worldvault_logic():
     summary = worldvault.export_world(d, "Rowan's Reach", story_ids=[st["id"]])
     wdir = d / "Worlds" / "Rowan's Reach"
     check("world: summary counts",
-          summary["characters"] == 1 and summary["chapters"] == 1 and summary["lore"] == 1, str(summary))
+          summary["characters"] == 2 and summary["chapters"] == 1 and summary["lore"] == 1, str(summary))
     check("world: folder structure written",
           (wdir / "_World.md").exists() and (wdir / "Characters" / "Rowan Vex.md").exists()
           and (wdir / "Lore" / "The Covenant.md").exists())
@@ -577,6 +579,9 @@ def test_worldvault_logic():
     check("world: one chapter note written", len(chapter_files) == 1, str(chapter_files))
 
     hub = (wdir / "_World.md").read_text(encoding="utf-8")
+    check("world: legacy roster skips invalid and missing IDs, dedupes in order",
+          0 <= hub.find("Characters/Rowan Vex|") < hub.find("Characters/Mira|")
+          and hub.count("Characters/Mira|") == 1)
     check("world: hub links character (path-qualified)",
           "[[Worlds/Rowan's Reach/Characters/Rowan Vex|Rowan Vex]]" in hub, hub)
     check("world: hub links lore", "Lore/The Covenant|The Covenant]]" in hub, hub)
@@ -1036,6 +1041,16 @@ def test_integration():
         "messages": [{"role": "assistant", "content": "Hi, I'm Bob.", "char_id": bob["id"], "name": "Bob", "swipes": ["Hi, I'm Bob."], "swipe_id": 0}],
     }).json()
     check("api: group story keeps members", gstory.get("member_ids") == [char["id"], bob["id"]])
+    meta_url = f"/api/stories/{gstory['id']}/meta"
+    for members in ("not-a-list", [{"invalid": True}], ["bad/id"], ["missing"] * 257):
+        payload = {"member_ids": members}
+        imported = base64.b64encode(json.dumps({**payload, "messages": []}).encode()).decode()
+        check("api: invalid roster rejected on create, update and import",
+              [client.post("/api/stories", json=payload).status_code,
+               client.put(meta_url, json=payload).status_code,
+               client.post("/api/stories/import", json={"data_b64": imported}).status_code] == [400, 400, 400])
+    check("api: rejected roster changes leave the story intact",
+          client.get(f"/api/stories/{gstory['id']}").json()["member_ids"] == [char["id"], bob["id"]])
     client.post("/api/chat", json={"story_id": gstory["id"], "action": "send", "user_message": "Hey Bob, what's your tale?"})
     last = client.get(f"/api/stories/{gstory['id']}").json()["messages"][-1]
     check("api: group mention routes to named member", last.get("char_id") == bob["id"] and last.get("name") == "Bob", str(last.get("name")))
@@ -1681,6 +1696,10 @@ def test_accounts():
                   (Path(wvdir) / "Worlds" / "alice - Reach" / "_World.md").exists())
             aw = admin.post("/api/vault/export-world", json={"world": "Pulled", "uid": aliceid}).json()
             check("export: admin can export a user's world", aw.get("ok") and aw.get("world") == "alice - Pulled", str(aw))
+            for result in (we, aw):
+                hub = (Path(result["dir"]) / "_World.md").read_text(encoding="utf-8")
+                check("export: worker uses the target user's story and character stores",
+                      result["characters"] == 1 and "Characters/Spicy|" in hub)
             check("export: non-admin can't target another uid",
                   alice.post("/api/vault/export-world", json={"world": "x", "uid": bossid}).status_code == 403)
             gx = (Path(wvdir) / "_Galaxy.md").read_text(encoding="utf-8")

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
+from itertools import chain
 from pathlib import Path
 from typing import Optional
 
@@ -147,15 +148,18 @@ def _gather(story_ids):
     stories = [storage.get_story(s.get("id")) for s in summaries]
     stories = [s for s in stories if s]
 
-    char_ids, characters = [], []
+    seen_ids, characters = set(), []
     for s in stories:
-        for cid in [s.get("character_id")] + list(s.get("member_ids") or []):
-            if cid and cid not in char_ids:
-                char_ids.append(cid)
-    for cid in char_ids:
-        c = storage.get_character(cid)
-        if c:
-            characters.append(c)
+        members = s.get("member_ids")
+        # Older saves may contain malformed rosters. Ignore invalid references
+        # and keep the first-seen order of the valid ones.
+        for cid in chain((s.get("character_id"),), members if isinstance(members, list) else ()):
+            if not storage.is_safe_id(cid) or cid in seen_ids:
+                continue
+            seen_ids.add(cid)
+            c = storage.get_character(cid)
+            if c:
+                characters.append(c)
 
     lore_entries, seen_books = [], set()
     for s in stories:
@@ -220,7 +224,7 @@ def export_world(vault_dir, world: str, story_ids: Optional[list] = None,
         base = f"{title} - {stamp}-{s.get('id') or ''}"
         (wdir / "Chapters" / f"{base}.md").write_text(
             chapters.chapter_markdown(s, character, world=world,
-                                      char_link=base_by_cid.get(cid)), encoding="utf-8")
+                                      char_link=base_by_cid.get(cid) if character else None), encoding="utf-8")
         chapter_bases.append(base)
         for m in s.get("memories", []):
             f = (m.get("text") or "").strip()

@@ -24,6 +24,7 @@ from typing import List, Optional
 from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
@@ -108,6 +109,8 @@ def _set_session_cookie(response: Response, sid: str) -> None:
 # One lock per story serializes read-modify-write (incl. the whole generation),
 # so two turns on the same story can't interleave. Different stories run free.
 _story_locks: dict[str, asyncio.Lock] = {}
+# World exports share vault files, including the top-level galaxy index.
+_world_export_lock = asyncio.Lock()
 
 
 def _lock(sid: str) -> asyncio.Lock:
@@ -116,6 +119,18 @@ def _lock(sid: str) -> asyncio.Lock:
         lock = asyncio.Lock()
         _story_locks[sid] = lock
     return lock
+
+
+_MAX_STORY_MEMBERS = 256
+
+
+def _validate_member_ids(data: dict) -> None:
+    members = data.get("member_ids")
+    if members is None:  # omitted or explicitly cleared
+        return
+    if (not isinstance(members, list) or len(members) > _MAX_STORY_MEMBERS
+            or not all(storage.is_safe_id(cid) for cid in members)):
+        raise HTTPException(400, f"member_ids must be a list of at most {_MAX_STORY_MEMBERS} valid character IDs.")
 
 
 # --- schemas (extra='allow' so forward-compatible fields survive) -------------
@@ -1198,7 +1213,8 @@ async def export_world(req: WorldExportReq, request: Request):
         else:
             me = auth.get_user(storage.get_scope())
             namespace = me.get("username") if me else None
-    try:
+
+    def write_world() -> dict:
         if req.story_id:
             story = storage.get_story(req.story_id)
             if not story:
@@ -1210,8 +1226,12 @@ async def export_world(req: WorldExportReq, request: Request):
         else:
             world = (req.world or "My World").strip()[:60]
             story_ids = None
+        return worldvault.export_world(dest, world, story_ids=story_ids, namespace=namespace)
+
+    try:
         try:
-            summary = worldvault.export_world(dest, world, story_ids=story_ids, namespace=namespace)
+            async with _world_export_lock:
+                summary = await run_in_threadpool(write_world)
         except OSError as e:
             raise HTTPException(500, f"Couldn't write the world files ({e}).")
         # Multi-tenant: refresh this player's world memory so their next story
@@ -1241,6 +1261,7 @@ async def import_story(req: ImportReq):
         raise HTTPException(400, "Could not read the story file.")
     if not isinstance(obj, dict) or not isinstance(obj.get("messages"), list):
         raise HTTPException(400, "Not a valid story export.")
+    _validate_member_ids(obj)
     msgs = obj["messages"]
     if not all(isinstance(m, dict) and m.get("role") in ("user", "assistant", "system") for m in msgs):
         raise HTTPException(400, "Story file has malformed messages.")
@@ -1277,6 +1298,7 @@ async def backup():
 @app.post("/api/stories")
 async def create_story(story: StoryCreate):
     data = story.model_dump()
+    _validate_member_ids(data)
     # Normalize the seeded greeting into the swipe-aware message shape.
     for m in data.get("messages", []):
         if m.get("role") == "assistant" and "swipes" not in m:
@@ -1304,6 +1326,7 @@ async def update_story_meta(sid: str, meta: StoryMeta):
         # exclude_unset so a client can explicitly clear persona_id/lorebook_id
         # (sent as null) while omitted fields stay untouched.
         patch = meta.model_dump(exclude_unset=True)
+        _validate_member_ids(patch)
         story.update(patch)
         return _story_response(storage.save_story(story))
 
