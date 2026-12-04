@@ -11,7 +11,7 @@ const state = {
   streaming: false, abort: null,
   editingCharId: null, editingPersonaId: null, editingLoreId: null,
   editingCharImage: null, loreDraft: null, tts: false,
-  storyQuery: "", storyTag: "",
+  storyQuery: "", storyTag: "", activeWorld: "",
 };
 
 const prefs = {
@@ -664,7 +664,7 @@ async function createStoryWithGreeting(char, greeting) {
   if (greeting && greeting.trim()) messages.push({ role: "assistant", content: greeting });
   const created = await api.createStory({
     title: char.name, character_id: char.id, character_name: char.name,
-    model: state.model, messages,
+    model: state.model, messages, world: char.world || state.activeWorld || "",
   });
   state.story = created;
   await refreshStories();
@@ -711,7 +711,7 @@ async function createGroupStory() {
       messages.push({ role: "assistant", content: c.greeting, char_id: c.id, name: c.name, swipes: [c.greeting], swipe_id: 0 });
   }
   const title = "Group: " + members.map((c) => c.name).join(" & ");
-  const created = await api.createStory({ title, member_ids: ids, character_name: title, model: state.model, messages });
+  const created = await api.createStory({ title, member_ids: ids, character_name: title, model: state.model, messages, world: state.activeWorld || "" });
   $("#group-modal").classList.add("hidden");
   state.story = created;
   await refreshStories();
@@ -864,8 +864,32 @@ function renderTagBar() {
   for (const t of tags) bar.appendChild(mk(t, t, state.storyTag === t));
 }
 
+// The "world" picker: a light grouping where stories/characters carry an
+// optional `world` label; picking one shows just that world in the sidebar.
+// Hidden until at least one world exists. Also fills the editors' autocomplete.
+function worldsInUse() {
+  const set = new Set();
+  for (const s of (state.stories || [])) if (s.world) set.add(s.world);
+  for (const c of (state.characters || [])) if (c.world) set.add(c.world);
+  return [...set].sort((a, b) => a.localeCompare(b));
+}
+function renderWorldPicker() {
+  const worlds = worldsInUse();
+  if (state.activeWorld && !worlds.includes(state.activeWorld)) state.activeWorld = "";
+  const dl = $("#world-options");
+  if (dl) dl.innerHTML = worlds.map((w) => `<option value="${escapeHtml(w)}"></option>`).join("");
+  const wrap = $("#world-switch");
+  if (wrap) wrap.classList.toggle("hidden", worlds.length === 0);
+  const sel = $("#world-select");
+  if (!sel) return;
+  sel.innerHTML = `<option value="">🌍 All worlds</option>` +
+    worlds.map((w) => `<option value="${escapeHtml(w)}">${escapeHtml(w)}</option>`).join("");
+  sel.value = state.activeWorld || "";
+}
+
 function renderStories() {
   renderTagBar();
+  renderWorldPicker();
   const box = $("#story-list"); box.innerHTML = "";
   if (!state.stories.length) { box.innerHTML = `<div class="hint">No saved stories yet.</div>`; return; }
   const q = (state.storyQuery || "").trim().toLowerCase();
@@ -874,8 +898,9 @@ function renderStories() {
   if (q) list = list.filter((s) =>
     (s.title || "").toLowerCase().includes(q) || (s.character_name || "").toLowerCase().includes(q));
   if (tag) list = list.filter((s) => (s.tags || []).includes(tag));
+  if (state.activeWorld) list = list.filter((s) => (s.world || "") === state.activeWorld);
   if (!list.length) {
-    const why = tag ? `tagged “${escapeHtml(tag)}”` : `match “${escapeHtml(q)}”`;
+    const why = state.activeWorld ? `in “${escapeHtml(state.activeWorld)}”` : tag ? `tagged “${escapeHtml(tag)}”` : `match “${escapeHtml(q)}”`;
     box.innerHTML = `<div class="hint">No stories ${why}.</div>`; return;
   }
   for (const s of list) {
@@ -902,9 +927,13 @@ function renderStories() {
 }
 
 function renderCharacters() {
+  renderWorldPicker();
   const box = $("#character-list"); box.innerHTML = "";
   if (!state.characters.length) { box.innerHTML = `<div class="hint">No characters yet.</div>`; return; }
-  for (const c of state.characters) {
+  let list = state.characters;
+  if (state.activeWorld) list = list.filter((c) => (c.world || "") === state.activeWorld);
+  if (!list.length) { box.innerHTML = `<div class="hint">No characters in “${escapeHtml(state.activeWorld)}”.</div>`; return; }
+  for (const c of list) {
     box.appendChild(listItem({
       emojiHtml: avatarHtml(c), title: c.name, sub: c.description || "",
       onClick: () => startStoryWith(c),
@@ -955,8 +984,9 @@ function openCharModal(char) {
   lbSel.innerHTML = `<option value="">None</option>` + state.lorebooks.map((b) => `<option value="${b.id}">${escapeHtml(b.name)}</option>`).join("");
   lbSel.value = g("lorebook_id");
   const pf = { "c-age": "age", "c-gender": "gender", "c-career": "career", "c-aspiration": "aspiration", "c-traits": "traits", "c-skills": "skills", "c-speech": "speech_style", "c-relationships": "relationships", "c-living": "living",
-    "c-setting": "setting", "c-about-user": "about_user", "c-rules": "rules", "c-intimate": "intimate", "c-npcs": "npcs", "c-extra-notes": "extra_notes" };
+    "c-setting": "setting", "c-about-user": "about_user", "c-rules": "rules", "c-intimate": "intimate", "c-npcs": "npcs", "c-extra-notes": "extra_notes", "c-world": "world" };
   for (const [id, key] of Object.entries(pf)) $("#" + id).value = g(key);
+  if (!char && state.activeWorld) $("#c-world").value = state.activeWorld;   // new character inherits the active world
   const ds = (char && char.default_settings) || {};
   $("#c-def-temp").value = ds.temperature != null ? ds.temperature : "";
   $("#c-def-pred").value = ds.num_predict != null ? ds.num_predict : "";
@@ -1007,6 +1037,7 @@ async function saveCharFromModal() {
     setting: $("#c-setting").value.trim(), about_user: $("#c-about-user").value.trim(),
     rules: $("#c-rules").value.trim(), intimate: $("#c-intimate").value.trim(),
     npcs: $("#c-npcs").value.trim(), extra_notes: $("#c-extra-notes").value.trim(),
+    world: $("#c-world").value.trim(),
     default_settings: Object.keys(ds).length ? ds : null,
   };
   await api.saveCharacter(char);
@@ -1422,6 +1453,7 @@ async function openSettings() {
   $("#s-varyopenings").checked = s.vary_openings !== false; // default on
   $("#s-scene").value = state.story.scene || "";
   $("#s-tags").value = (state.story.tags || []).join(", ");
+  $("#s-world").value = state.story.world || "";
   renderBgPreview();
   $("#s-ban").value = s.ban_phrases || "";
   $("#s-preset-name").value = "";
@@ -1475,7 +1507,7 @@ async function saveSettings() {
     style: $("#s-style").value, length: $("#s-length").value, vary_openings: $("#s-varyopenings").checked,
   };
   const tags = [...new Set($("#s-tags").value.split(",").map((t) => t.trim()).filter(Boolean))];
-  const patch = { model: $("#s-model").value, persona_id: $("#s-persona").value || null, settings, scene: $("#s-scene").value, tags };
+  const patch = { model: $("#s-model").value, persona_id: $("#s-persona").value || null, settings, scene: $("#s-scene").value, tags, world: $("#s-world").value.trim() };
   state.story = await api.storyMeta(state.story.id, patch);
   $("#settings-modal").classList.add("hidden");
   updateHeader();
@@ -1570,6 +1602,12 @@ function init() {
   });
   $("#backup-btn").onclick = () => window.open("/api/backup" + tokenQ(), "_blank");
   $("#story-search").addEventListener("input", (e) => { state.storyQuery = e.target.value; renderStories(); });
+  try { state.activeWorld = localStorage.getItem("rp-world") || ""; } catch {}
+  { const wsel = $("#world-select"); if (wsel) wsel.addEventListener("change", () => {
+    state.activeWorld = wsel.value;
+    try { localStorage.setItem("rp-world", wsel.value); } catch {}
+    renderStories(); renderCharacters();
+  }); }
   $("#theme-btn").addEventListener("click", cycleTheme);
   $("#shortcuts-btn").addEventListener("click", showShortcuts);
   applyTheme(_theme());

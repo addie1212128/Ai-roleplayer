@@ -153,6 +153,7 @@ class Character(BaseModel):
     intimate: str = ""
     npcs: str = ""
     extra_notes: str = ""
+    world: str = ""          # optional "world" label for the light world-switcher
 
 
 class StoryCreate(BaseModel):
@@ -178,6 +179,7 @@ class StoryMeta(BaseModel):
     scene: Optional[str] = None
     tags: Optional[List[str]] = None
     pinned: Optional[bool] = None
+    world: Optional[str] = None   # "world" label for the light world-switcher
 
 
 class ChapterReq(BaseModel):
@@ -1910,3 +1912,21 @@ async def index():
     html = (html.replace("/static/app.js", f"/static/app.js?v={ver}")
                 .replace("/static/style.css", f"/static/style.css?v={ver}"))
     return Response(html, media_type="text/html; charset=utf-8")
+
+
+@app.get("/help")
+async def help_page():
+    # Standalone, self-contained guide for testers (how to set up & play).
+    return FileResponse(STATIC / "help.html")
+
+
+@app.get("/donate")
+async def donate_page():
+    # Standalone "support LANTERN" page (PayPal tip links).
+    return FileResponse(STATIC / "donate.html")
+
+
+@app.get("/terms")
+async def terms_page():
+    # Standalone user agreement, linked from the signup checkbox.
+    return FileResponse(STATIC / "terms.html")

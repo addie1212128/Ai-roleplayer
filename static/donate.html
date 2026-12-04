@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark light" />
+  <title>LANTERN — Support</title>
+  <meta name="description" content="Help keep LANTERN running — tip toward the hosting and GPU costs." />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' fill='none'><path d='M13 4h6M16 4v3M9 25h14' stroke='%239a6cf5' stroke-width='2' stroke-linecap='round'/><path d='M10 10c0-1.5 2.7-3 6-3s6 1.5 6 3v12c0 1.5-2.7 3-6 3s-6-1.5-6-3V10z' stroke='%239a6cf5' stroke-width='2'/><path d='M16 11c2.2 1.6 2.2 5.4 0 7-2.2-1.6-2.2-5.4 0-7z' fill='%23e8b06a'/></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&display=swap" rel="stylesheet" />
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("rp-theme");
+        if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
+      } catch (e) {}
+    })();
+  </script>
+  <style>
+    :root{
+      --bg:#0e0a17; --panel:#191224; --panel-2:#241a35; --border:#302647;
+      --text:#ece8f6; --muted:#9f96bb; --accent:#9a6cf5; --accent-2:#7a5cf0;
+      --gold:#e8b06a; --radius:14px; --brand-font:"Cinzel",Georgia,"Times New Roman",serif;
+    }
+    :root[data-theme="light"]{
+      --bg:#f3f0fa; --panel:#fff; --panel-2:#ece7f6; --border:#d9d1ea;
+      --text:#241c33; --muted:#6a6286; --accent:#7a52e0; --accent-2:#6a4de0; --gold:#b9842f;
+    }
+    @media (prefers-color-scheme: light){
+      :root:not([data-theme="dark"]):not([data-theme="light"]){
+        --bg:#f3f0fa; --panel:#fff; --panel-2:#ece7f6; --border:#d9d1ea;
+        --text:#241c33; --muted:#6a6286; --accent:#7a52e0; --accent-2:#6a4de0; --gold:#b9842f;
+      }
+    }
+    *{box-sizing:border-box}
+    body{margin:0; background:var(--bg); color:var(--text);
+      font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; line-height:1.65}
+    a{color:var(--accent); text-decoration:none}
+    a:hover{text-decoration:underline}
+    .site{position:sticky; top:0; z-index:10; display:flex; align-items:center; justify-content:space-between;
+      gap:12px; padding:12px 16px; background:color-mix(in srgb,var(--panel) 92%,transparent);
+      backdrop-filter:blur(8px); border-bottom:1px solid var(--border)}
+    .brand{font-family:var(--brand-font); font-weight:700; letter-spacing:.12em; font-size:19px; color:var(--text)}
+    .brand:hover{text-decoration:none}
+    .back{font-size:14px; color:var(--muted)}
+    .wrap{max-width:640px; margin:0 auto; padding:40px 16px 64px; text-align:center}
+    .flame{font-size:52px; line-height:1; filter:drop-shadow(0 0 18px rgba(232,176,106,.5))}
+    h1{font-family:var(--brand-font); letter-spacing:.05em; font-size:30px; margin:14px 0 6px}
+    .lede{color:var(--muted); font-size:17px; margin:0 auto 26px; max-width:30em}
+    .card{background:var(--panel); border:1px solid var(--border); border-radius:var(--radius);
+      padding:22px 22px 26px; margin:0 0 20px; text-align:left}
+    .card p{margin:10px 0}
+    .amounts{display:flex; flex-wrap:wrap; gap:10px; justify-content:center; margin:22px 0 6px}
+    .amt{flex:1 1 120px; max-width:150px; padding:16px 10px; border-radius:12px;
+      border:1px solid var(--border); background:var(--panel-2); color:var(--text);
+      font-size:20px; font-weight:700; text-align:center; transition:.12s}
+    .amt:hover{border-color:var(--accent); text-decoration:none; transform:translateY(-1px)}
+    .amt.lead{background:linear-gradient(135deg,var(--accent),var(--accent-2)); color:#fff; border-color:transparent}
+    .amt small{display:block; font-weight:500; font-size:12px; opacity:.8; margin-top:2px}
+    .pill{display:inline-block; margin-top:4px; padding:10px 20px; border-radius:12px;
+      background:transparent; border:1px solid var(--border); color:var(--text); font-weight:600}
+    .pill:hover{border-color:var(--accent); text-decoration:none}
+    .muted{color:var(--muted); font-size:14px}
+    .thanks{font-family:var(--brand-font); letter-spacing:.03em; font-size:18px; margin-top:28px}
+    footer{color:var(--muted); font-size:14px; text-align:center; padding:28px 16px 8px;
+      border-top:1px solid var(--border); margin-top:34px}
+    .gold{color:var(--gold)}
+  </style>
+</head>
+<body>
+  <header class="site">
+    <a class="brand" href="/">🏮 LANTERN</a>
+    <a class="back" href="/">← Back to the app</a>
+  </header>
+
+  <div class="wrap">
+    <div class="flame">🏮</div>
+    <h1>Keep the lantern lit</h1>
+    <p class="lede">LANTERN is free to play — and always will be. If it's given you some good
+      stories and you'd like to help it keep running, here's how.</p>
+
+    <div class="card">
+      <p>Behind the scenes, LANTERN runs a large, custom-trained AI model on <b>rented GPUs</b> —
+        which costs real money for every hour it's switched on, on top of the server and the domain.</p>
+      <p>A tip goes straight toward that: keeping the model online and the stories flowing. It's
+        <b>completely optional</b> — nothing is locked behind it, no feature is paywalled, and no one
+        is ever expected to chip in. Only if you want to. 💜</p>
+    </div>
+
+    <!-- PayPal: replace YOURHANDLE with your paypal.me handle. The /amount suffix pre-fills the tip. -->
+    <div class="amounts">
+      <a class="amt" href="https://paypal.me/YOURHANDLE/3" target="_blank" rel="noopener">$3 <small>a warm candle</small></a>
+      <a class="amt lead" href="https://paypal.me/YOURHANDLE/5" target="_blank" rel="noopener">$5 <small>keeps a light on</small></a>
+      <a class="amt" href="https://paypal.me/YOURHANDLE/10" target="_blank" rel="noopener">$10 <small>fuels the fire</small></a>
+    </div>
+    <p><a class="pill" href="https://paypal.me/YOURHANDLE" target="_blank" rel="noopener">Choose your own amount →</a></p>
+    <p class="muted">Payments are handled securely by PayPal — you'll finish on their site. LANTERN never sees your card details.</p>
+
+    <p class="thanks"><span class="gold">🏮</span> Thank you — truly. Every bit helps keep the stories going.</p>
+  </div>
+
+  <footer>
+    <p><span class="gold">🏮</span> LANTERN · <a href="/">Back to the app</a> · <a href="/help">Guide</a> · <a href="/terms">Terms</a></p>
+  </footer>
+</body>
+</html>

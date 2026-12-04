@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark light" />
+  <title>LANTERN — User Agreement</title>
+  <meta name="description" content="The terms for using LANTERN during its private testing phase." />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' fill='none'><path d='M13 4h6M16 4v3M9 25h14' stroke='%239a6cf5' stroke-width='2' stroke-linecap='round'/><path d='M10 10c0-1.5 2.7-3 6-3s6 1.5 6 3v12c0 1.5-2.7 3-6 3s-6-1.5-6-3V10z' stroke='%239a6cf5' stroke-width='2'/><path d='M16 11c2.2 1.6 2.2 5.4 0 7-2.2-1.6-2.2-5.4 0-7z' fill='%23e8b06a'/></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&display=swap" rel="stylesheet" />
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("rp-theme");
+        if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
+      } catch (e) {}
+    })();
+  </script>
+  <style>
+    :root{
+      --bg:#0e0a17; --panel:#191224; --panel-2:#241a35; --border:#302647;
+      --text:#ece8f6; --muted:#9f96bb; --accent:#9a6cf5; --accent-2:#7a5cf0;
+      --gold:#e8b06a; --danger:#e5577a; --radius:14px; --brand-font:"Cinzel",Georgia,"Times New Roman",serif;
+    }
+    :root[data-theme="light"]{
+      --bg:#f3f0fa; --panel:#fff; --panel-2:#ece7f6; --border:#d9d1ea;
+      --text:#241c33; --muted:#6a6286; --accent:#7a52e0; --accent-2:#6a4de0; --gold:#b9842f; --danger:#d23a63;
+    }
+    @media (prefers-color-scheme: light){
+      :root:not([data-theme="dark"]):not([data-theme="light"]){
+        --bg:#f3f0fa; --panel:#fff; --panel-2:#ece7f6; --border:#d9d1ea;
+        --text:#241c33; --muted:#6a6286; --accent:#7a52e0; --accent-2:#6a4de0; --gold:#b9842f; --danger:#d23a63;
+      }
+    }
+    *{box-sizing:border-box}
+    html{scroll-behavior:smooth}
+    body{margin:0; background:var(--bg); color:var(--text);
+      font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; line-height:1.65; font-size:16px}
+    a{color:var(--accent); text-decoration:none}
+    a:hover{text-decoration:underline}
+    code{background:var(--panel-2); padding:1px 6px; border-radius:6px; font-size:.9em}
+    .site{position:sticky; top:0; z-index:10; display:flex; align-items:center; justify-content:space-between;
+      gap:12px; padding:12px 16px; background:color-mix(in srgb,var(--panel) 92%,transparent);
+      backdrop-filter:blur(8px); border-bottom:1px solid var(--border)}
+    .brand{font-family:var(--brand-font); font-weight:700; letter-spacing:.12em; font-size:19px; color:var(--text)}
+    .brand:hover{text-decoration:none}
+    .back{font-size:14px; color:var(--muted)}
+    .wrap{max-width:780px; margin:0 auto; padding:28px 16px 64px}
+    h1{font-family:var(--brand-font); letter-spacing:.05em; font-size:28px; margin:.2em 0 .1em}
+    .updated{color:var(--muted); font-size:14px; margin:0 0 24px}
+    h2{font-family:var(--brand-font); letter-spacing:.03em; font-size:19px; margin:30px 0 8px;
+      padding-top:14px; border-top:1px solid var(--border); scroll-margin-top:70px}
+    p,ul{margin:9px 0}
+    ul{padding-left:22px}
+    li{margin:5px 0}
+    .lede{color:var(--muted); font-size:16.5px; margin:0 0 22px}
+    .card{background:var(--panel); border:1px solid var(--border); border-radius:var(--radius); padding:12px 18px; margin:14px 0}
+    .card.warn{border-left:3px solid var(--danger); background:color-mix(in srgb,var(--danger) 8%,var(--panel))}
+    .muted{color:var(--muted)}
+    footer{color:var(--muted); font-size:14px; text-align:center; padding:26px 16px 8px; border-top:1px solid var(--border); margin-top:38px}
+    .gold{color:var(--gold)}
+  </style>
+</head>
+<body>
+  <header class="site">
+    <a class="brand" href="/">🏮 LANTERN</a>
+    <a class="back" href="/">← Back to the app</a>
+  </header>
+
+  <div class="wrap">
+    <h1>User Agreement</h1>
+    <p class="updated">Last updated: 4 December 2026 · Private testing phase</p>
+
+    <p class="lede">This is the agreement between you and the person who runs LANTERN
+      ("we" / "us"). By creating an account or using LANTERN, you agree to it. If you don't
+      agree, please don't use LANTERN.</p>
+
+    <h2>1 · You must be 18 or older</h2>
+    <p>LANTERN is for adults only. By using it you confirm that you are at least 18 years old (or the
+      age of majority where you live, if that's higher). If you are not, you may not use LANTERN.</p>
+
+    <h2>2 · What LANTERN is</h2>
+    <p>LANTERN is a private, invite-only tool for interactive storytelling and roleplay with AI
+      characters. It is <b>experimental software in active testing</b>: it may change, have bugs, lose
+      data, or go offline without notice. It's offered as-is, as a labor of love, with no guarantees.</p>
+
+    <h2>3 · Your account</h2>
+    <ul>
+      <li>Access is by <b>invite only</b>. Keep your invite and login to yourself — don't share, sell, or publicly post them.</li>
+      <li>You're responsible for what happens under your account. Use a password you don't use elsewhere.</li>
+      <li>Your characters, worlds, and stories are private from other testers.</li>
+    </ul>
+
+    <h2>4 · Your content</h2>
+    <ul>
+      <li><b>You own what you create</b> — your characters, worlds, and stories are yours.</li>
+      <li>To run the service, we store your content on our servers. As part of how LANTERN works,
+        the <b>worlds you create may be exported into our private story vault</b>, where we may read
+        them and draw on their ideas to curate and develop LANTERN's larger shared world. By using
+        LANTERN you give us permission to do this.</li>
+      <li>You are responsible for the content you create and submit, and you confirm you have the right to submit it.</li>
+    </ul>
+
+    <h2>5 · The rules — what's not allowed</h2>
+    <div class="card warn">
+      <p><b>Zero tolerance:</b> Absolutely no content that sexualizes, or depicts in a sexual way, any
+        person under 18 — real or fictional, in any form. Accounts that create such content are removed
+        immediately and may be reported to the authorities.</p>
+    </div>
+    <p>You also agree not to:</p>
+    <ul>
+      <li>Use LANTERN for anything illegal, or to create content that is illegal where you live.</li>
+      <li>Target, harass, defame, or sexualize real, identifiable people without their consent.</li>
+      <li>Try to use LANTERN to produce real-world harmful instructions (weapons, serious wrongdoing, etc.).</li>
+      <li>Attempt to hack, overload, scrape, reverse-engineer, or disrupt the service, or get around its limits or security.</li>
+      <li>Resell or commercialize access, or use LANTERN to build a competing dataset or service.</li>
+    </ul>
+
+    <h2>6 · About the AI's replies</h2>
+    <p>LANTERN's characters are fiction, generated by an AI model. Their words are <b>made up</b> — they
+      don't represent our views, they can be inaccurate, offensive, or unexpected, and they are not advice
+      (medical, legal, financial, or otherwise). You decide what to do with what you read. Roleplay stays fiction.</p>
+
+    <h2>7 · Privacy &amp; data</h2>
+    <ul>
+      <li>We collect only what's needed to run LANTERN: your username, the content you make, and basic technical logs.</li>
+      <li>We use it to operate and improve LANTERN (including as described in section 4). We don't sell your data.</li>
+      <li>This is a small, personal project — treat anything you put in as visible to the operator. Don't enter real
+        secrets, passwords, or sensitive personal information you wouldn't want stored.</li>
+    </ul>
+
+    <h2>8 · No warranty, and limits</h2>
+    <p>LANTERN is provided <b>"as is," without warranties of any kind</b>. We don't promise it will be
+      available, error-free, or that your content won't be lost. To the fullest extent allowed by law, we
+      are not liable for any damages or losses arising from your use of LANTERN. Keep your own backups of
+      anything you care about (there's a 💾 Backup button in the app).</p>
+
+    <h2>9 · Suspending or ending access</h2>
+    <p>Because this is a private test, we may suspend or remove any account at any time — especially for
+      breaking these rules. You can stop using LANTERN whenever you like.</p>
+
+    <h2>10 · Changes to this agreement</h2>
+    <p>We may update these terms as LANTERN grows. If we make a significant change we'll do our best to let
+      testers know. Continuing to use LANTERN after a change means you accept the updated terms.</p>
+
+    <h2>11 · Contact</h2>
+    <p>Questions, concerns, or something to report? Reach out to whoever gave you your invite — that's the
+      person who runs LANTERN.</p>
+
+    <p class="muted" style="margin-top:26px">Thanks for helping test LANTERN, and for keeping it a good place to play. <span class="gold">🏮</span></p>
+  </div>
+
+  <footer>
+    <p><span class="gold">🏮</span> LANTERN · <a href="/">Back to the app</a> · <a href="/help">Guide</a> · <a href="/donate">Support</a></p>
+  </footer>
+</body>
+</html>

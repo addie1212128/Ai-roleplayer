@@ -78,6 +78,9 @@ html, body {
   background: var(--panel-2); color: var(--text);
   border: 1px solid var(--border); border-radius: 8px; font-size: 13px;
 }
+/* World switcher (light world grouping) — a small picker above the stories. */
+.world-switch { margin: 2px 0 10px; }
+.world-switch select { width: 100%; border-color: var(--accent); }
 .gen-row { display: flex; gap: 8px; margin: 0 0 12px; }
 .gen-row input {
   flex: 1; padding: 8px 10px; background: var(--panel-2); color: var(--text);

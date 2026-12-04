@@ -32,11 +32,12 @@
       <input id="auth-pass" type="password" placeholder="Password" autocomplete="current-password" />
       <div id="auth-signup-only" style="display:none">
         <input id="auth-invite" type="text" placeholder="Invite code" autocomplete="off" />
-        <label class="auth-age"><input id="auth-age" type="checkbox" /> I confirm I am 18 or older</label>
+        <label class="auth-age"><input id="auth-age" type="checkbox" /> I am 18 or older and agree to the <a href="/terms" target="_blank" rel="noopener">Terms</a></label>
       </div>
       <div id="auth-error" class="auth-error"></div>
       <button id="auth-submit" type="submit" class="auth-submit">Log in</button>
       <a href="#" id="auth-toggle" class="auth-toggle">Have an invite? Create an account</a>
+      <a href="/help" target="_blank" rel="noopener" class="auth-toggle" style="margin-top:2px">New here? Read the guide →</a>
     </form>
   </div>
 
@@ -60,6 +61,10 @@
           <button id="invite-btn" class="mini" title="Create an invite code for a tester">🎟️</button>
           <button id="logout-btn" class="mini" title="Log out">⎋</button>
         </span>
+      </div>
+
+      <div id="world-switch" class="world-switch hidden">
+        <select id="world-select" title="Switch worlds — show one world at a time"></select>
       </div>
 
       <div class="section-label">
@@ -108,6 +113,7 @@
       <input id="import-story-file" type="file" accept=".json" class="hidden" />
       <input id="avatar-file" type="file" accept="image/*" class="hidden" />
       <input id="s-bg-file" type="file" accept="image/*" class="hidden" />
+      <datalist id="world-options"></datalist>
     </aside>
 
     <!-- Main chat area -->
@@ -124,6 +130,8 @@
           <button id="home-btn" class="ghost hidden" title="Home — back to the hub">🏠</button>
           <span id="ctx-meter" class="ctx-meter hidden" title="Prompt tokens used of context window">ctx —</span>
           <button id="theme-btn" class="ghost" title="Theme: system / dark / light">🌗 Auto</button>
+          <button id="help-btn" class="ghost" title="Help &amp; guide" onclick="window.open('/help','_blank','noopener')">❓ Help</button>
+          <button id="support-btn" class="ghost" title="Support LANTERN" onclick="window.open('/donate','_blank','noopener')">💜 Support</button>
           <button id="shortcuts-btn" class="ghost" title="Keyboard shortcuts">⌨️</button>
           <button id="tts-btn" class="ghost" title="Read replies aloud">🔈 Off</button>
           <button id="memory-btn" class="ghost hidden" title="Memories — what the bot remembers">🧠</button>
@@ -197,6 +205,10 @@
         </label>
       </div>
       <label class="field">
+        <span>World <em>(optional — group this character into one of your worlds)</em></span>
+        <input id="c-world" type="text" list="world-options" placeholder="e.g. The Reach" />
+      </label>
+      <label class="field">
         <span>Description <em>(who they are)</em> <output id="perm-tokens" class="token-badge"></output></span>
         <textarea id="c-description" rows="3"></textarea>
       </label>
@@ -262,14 +274,18 @@
         <label class="field"><span>Living situation</span><input id="c-living" type="text" /></label>
       </details>
       <details>
-        <summary>Worldbuilding &amp; GM sections (optional) — setting, rules, NPCs, intimate</summary>
+        <summary>Worldbuilding &amp; GM sections (optional) — setting, rules, NPCs</summary>
         <p class="hint">Longer free-form sections, added to the prompt as labelled <code>[SECTION]</code> blocks (great for a Game-Master / sandbox-RPG character). You can use <code>{{char}}</code> and <code>{{user}}</code> in any of these.</p>
         <label class="field"><span>Setting <em>(time period, world type, genre rules)</em></span><textarea id="c-setting" rows="3"></textarea></label>
         <label class="field"><span>About {{user}} <em>(how the character sees you, shared history, what you pick at the start)</em></span><textarea id="c-about-user" rows="3"></textarea></label>
         <label class="field"><span>Rules <em>(GM constraints — e.g. “no modern tech”, “introduce every NPC”)</em></span><textarea id="c-rules" rows="3"></textarea></label>
         <label class="field"><span>Other characters / NPCs <em>(secondary characters the bot can bring in)</em></span><textarea id="c-npcs" rows="2"></textarea></label>
-        <label class="field"><span>Intimate profile <em>(NSFW — orientation, experience, turn-ons/offs, boundaries; leave blank if N/A)</em></span><textarea id="c-intimate" rows="2"></textarea></label>
         <label class="field"><span>Additional context <em>(anything else — extra worldbuilding or notes)</em></span><textarea id="c-extra-notes" rows="2"></textarea></label>
+      </details>
+      <details>
+        <summary>Intimate / NSFW (optional) — 18+</summary>
+        <p class="hint">18+ only, and used only when a scene calls for it. Leave blank if not applicable.</p>
+        <label class="field"><span>Intimate profile <em>(orientation, experience, turn-ons / turn-offs, boundaries)</em></span><textarea id="c-intimate" rows="3"></textarea></label>
       </details>
       <details>
         <summary>Default generation settings (optional) — this character's own creativity &amp; length</summary>
@@ -306,6 +322,10 @@
       <label class="field">
         <span>Tags <em>(comma-separated — group &amp; filter your stories in the sidebar)</em></span>
         <input id="s-tags" type="text" placeholder="e.g. fantasy, slow-burn, canon" />
+      </label>
+      <label class="field">
+        <span>World <em>(group this story into one of your worlds — switch between them in the sidebar)</em></span>
+        <input id="s-world" type="text" list="world-options" placeholder="e.g. The Reach" />
       </label>
       <div class="row" style="align-items:flex-end">
         <label class="field" style="flex:1">

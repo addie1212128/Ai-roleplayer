@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark light" />
+  <title>LANTERN — Guide</title>
+  <meta name="description" content="How to set up and play with LANTERN — your AI roleplay companion." />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' fill='none'><path d='M13 4h6M16 4v3M9 25h14' stroke='%239a6cf5' stroke-width='2' stroke-linecap='round'/><path d='M10 10c0-1.5 2.7-3 6-3s6 1.5 6 3v12c0 1.5-2.7 3-6 3s-6-1.5-6-3V10z' stroke='%239a6cf5' stroke-width='2'/><path d='M16 11c2.2 1.6 2.2 5.4 0 7-2.2-1.6-2.2-5.4 0-7z' fill='%23e8b06a'/></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&display=swap" rel="stylesheet" />
+  <script>
+    // Match the app's saved theme (set on the main page) before first paint.
+    (function () {
+      try {
+        var t = localStorage.getItem("rp-theme");
+        if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
+      } catch (e) {}
+    })();
+  </script>
+  <style>
+    :root{
+      --bg:#0e0a17; --panel:#191224; --panel-2:#241a35; --border:#302647;
+      --text:#ece8f6; --muted:#9f96bb; --accent:#9a6cf5; --accent-2:#7a5cf0;
+      --gold:#e8b06a; --danger:#e5577a; --radius:14px;
+      --brand-font:"Cinzel",Georgia,"Times New Roman",serif;
+    }
+    :root[data-theme="light"]{
+      --bg:#f3f0fa; --panel:#fff; --panel-2:#ece7f6; --border:#d9d1ea;
+      --text:#241c33; --muted:#6a6286; --accent:#7a52e0; --accent-2:#6a4de0;
+      --gold:#b9842f; --danger:#d23a63;
+    }
+    @media (prefers-color-scheme: light){
+      :root:not([data-theme="dark"]):not([data-theme="light"]){
+        --bg:#f3f0fa; --panel:#fff; --panel-2:#ece7f6; --border:#d9d1ea;
+        --text:#241c33; --muted:#6a6286; --accent:#7a52e0; --accent-2:#6a4de0;
+        --gold:#b9842f; --danger:#d23a63;
+      }
+    }
+    *{box-sizing:border-box}
+    html{scroll-behavior:smooth}
+    body{
+      margin:0; background:var(--bg); color:var(--text);
+      font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+      line-height:1.65; font-size:16px;
+    }
+    a{color:var(--accent); text-decoration:none}
+    a:hover{text-decoration:underline}
+    code{background:var(--panel-2); padding:1px 6px; border-radius:6px; font-size:.9em}
+    kbd{
+      background:var(--panel-2); border:1px solid var(--border); border-bottom-width:2px;
+      border-radius:6px; padding:1px 7px; font-size:.82em; font-family:inherit; white-space:nowrap;
+    }
+    .site{
+      position:sticky; top:0; z-index:10; display:flex; align-items:center;
+      justify-content:space-between; gap:12px; padding:12px 16px;
+      background:color-mix(in srgb, var(--panel) 92%, transparent);
+      backdrop-filter:blur(8px); border-bottom:1px solid var(--border);
+    }
+    .brand{font-family:var(--brand-font); font-weight:700; letter-spacing:.12em; font-size:19px; color:var(--text)}
+    .brand:hover{text-decoration:none}
+    .back{font-size:14px; color:var(--muted)}
+    .wrap{max-width:860px; margin:0 auto; padding:28px 16px 64px}
+    h1{font-family:var(--brand-font); letter-spacing:.06em; font-size:30px; margin:.2em 0 .1em}
+    .lede{color:var(--muted); font-size:17px; margin:0 0 26px}
+    h2{
+      font-family:var(--brand-font); letter-spacing:.04em; font-size:22px;
+      margin:38px 0 10px; padding-top:14px; border-top:1px solid var(--border); scroll-margin-top:70px;
+    }
+    h3{font-size:16.5px; margin:20px 0 6px}
+    p,ul,ol{margin:10px 0}
+    ul,ol{padding-left:22px}
+    li{margin:5px 0}
+    .toc{
+      background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 14%,var(--panel)),var(--panel));
+      border:1px solid var(--border); border-radius:var(--radius); padding:16px 18px; margin:0 0 10px;
+    }
+    .toc h2{border:0; margin:0 0 8px; padding:0; font-size:15px; color:var(--muted); letter-spacing:.12em; text-transform:uppercase}
+    .toc ol{columns:2; column-gap:26px; margin:0; padding-left:20px}
+    @media (max-width:560px){ .toc ol{columns:1} }
+    .card{background:var(--panel); border:1px solid var(--border); border-radius:var(--radius); padding:14px 18px; margin:14px 0}
+    .card.tip{border-left:3px solid var(--gold)}
+    .card.note{border-left:3px solid var(--accent)}
+    .card.warn{border-left:3px solid var(--danger)}
+    .k{display:inline-block; min-width:1.6em; text-align:center; margin-right:4px}
+    .steps{counter-reset:s; list-style:none; padding-left:0}
+    .steps>li{position:relative; padding-left:40px; margin:12px 0}
+    .steps>li::before{
+      counter-increment:s; content:counter(s); position:absolute; left:0; top:-1px;
+      width:26px; height:26px; border-radius:50%; display:grid; place-items:center;
+      background:linear-gradient(135deg,var(--accent),var(--accent-2)); color:#fff; font-weight:700; font-size:14px;
+    }
+    .muted{color:var(--muted)}
+    footer{color:var(--muted); font-size:14px; text-align:center; padding:28px 16px 8px; border-top:1px solid var(--border); margin-top:40px}
+    .lantern{color:var(--gold)}
+  </style>
+</head>
+<body>
+  <header class="site">
+    <a class="brand" href="/">🏮 LANTERN</a>
+    <a class="back" href="/">← Back to the app</a>
+  </header>
+
+  <div class="wrap">
+    <h1>Playing with LANTERN</h1>
+    <p class="lede">LANTERN is your private AI roleplay companion. You create characters,
+      step into a story with them, and play it out together in writing — and it remembers
+      what happened. Here's everything you need to get going.</p>
+
+    <nav class="toc">
+      <h2>In this guide</h2>
+      <ol>
+        <li><a href="#in">Getting in</a></li>
+        <li><a href="#first">Your first story</a></li>
+        <li><a href="#writing">Writing in character</a></li>
+        <li><a href="#characters">Making characters</a></li>
+        <li><a href="#personas">Personas — who you are</a></li>
+        <li><a href="#worlds">Worlds &amp; lore</a></li>
+        <li><a href="#memory">Memory</a></li>
+        <li><a href="#scene">Shaping the scene</a></li>
+        <li><a href="#group">Group scenes &amp; branches</a></li>
+        <li><a href="#saving">Saving &amp; shortcuts</a></li>
+        <li><a href="#tips">Tips for great roleplay</a></li>
+        <li><a href="#safety">Safety &amp; etiquette</a></li>
+      </ol>
+    </nav>
+
+    <h2 id="in">1 · Getting in</h2>
+    <p>LANTERN is invite-only while it's in testing.</p>
+    <ol class="steps">
+      <li>Open the app and click <b>"Have an invite? Create an account."</b></li>
+      <li>Pick a <b>username</b> and <b>password</b>, paste your <b>invite code</b>, and tick <b>"I am 18 or older."</b></li>
+      <li>You're in. Next time, just log in with the same username and password.</li>
+    </ol>
+    <div class="card note"><span class="k">🔒</span> Your characters, stories, and worlds are
+      <b>yours alone</b> — other testers can't see them. Everyone plays in their own private space.</div>
+
+    <h2 id="first">2 · Your first story (60 seconds)</h2>
+    <ol class="steps">
+      <li>In the left sidebar under <b>Characters</b>, click <b>＋</b> to make one — or try the quick route below.</li>
+      <li>Click the character. They open the scene with a <b>greeting</b>.</li>
+      <li>Type what <b>you</b> do or say in the box at the bottom and press <kbd>Enter</kbd>. They reply in character.</li>
+      <li>Keep going — the story <b>saves itself</b> and appears under <b>Your Stories</b>.</li>
+    </ol>
+    <div class="card tip"><span class="k">✨</span> <b>Fastest start:</b> when creating a character, type a
+      one-line idea into the box at the top of the editor (e.g. <i>"a weary starship captain with a dry wit"</i>)
+      and hit <b>✨ Generate</b> — LANTERN drafts the whole character for you. Tweak and save.</div>
+
+    <h2 id="writing">3 · Writing in character</h2>
+    <ul>
+      <li>Wrap <b>actions &amp; narration</b> in asterisks: <code>*I lean against the railing, watching the storm.*</code></li>
+      <li>Put <b>speech</b> in plain text or quotes: <code>"You're late," I say.</code></li>
+      <li><kbd>Enter</kbd> sends · <kbd>Shift</kbd>+<kbd>Enter</kbd> makes a new line.</li>
+      <li>Stuck for a line? Press <b>🪄</b> and LANTERN suggests <i>your</i> next reply — edit it or send as-is.</li>
+      <li>Reply running long or off? Hit <b>Stop</b>, then guide it and send again.</li>
+    </ul>
+
+    <h2 id="characters">4 · Making characters</h2>
+    <p>Open a character with <b>＋</b> (new) or click an existing one and <b>Edit character</b>. The fields that matter most:</p>
+    <ul>
+      <li><b>Name</b> &amp; <b>Description</b> — who they are.</li>
+      <li><b>Personality</b> — 4–6 concrete traits for how they act and speak.</li>
+      <li><b>Scenario</b> — the setting &amp; situation in a sentence or two.</li>
+      <li><b>Greeting</b> — their opening message. This sets the <i>voice and length</i> of the whole story, so make it good.</li>
+    </ul>
+    <p>Open <b>Advanced</b>, <b>Profile details</b>, and <b>Worldbuilding &amp; GM sections</b> for deeper, more consistent
+      characters — example dialogue, alternate openings, a narrative voice, NPCs, world rules, and more. All optional.</p>
+    <div class="card note"><span class="k">⬇</span> Already have a character card from another app? Use <b>Import</b>
+      (the ⬇ by <b>Characters</b>) — LANTERN reads standard <code>.json</code> and <code>.png</code> character cards.</div>
+
+    <h2 id="personas">5 · Personas — who <i>you</i> are</h2>
+    <p>A <b>Persona</b> tells the character who they're talking to. Create one under <b>Personas</b> (＋) with your name
+      and a short description of who you're playing, then attach it to a story in <b>⚙ Settings → Persona</b>. The
+      character will react to <i>you</i> specifically.</p>
+
+    <h2 id="worlds">6 · Worlds &amp; lore</h2>
+    <p>A <b>Lorebook</b> is your world's memory. Add entries (people, places, history) with <b>keywords</b> — the entry's
+      text is slipped into the scene only when a keyword comes up. That way the bot can "know" a whole world without
+      stuffing it into every message.</p>
+    <ol class="steps">
+      <li>Under <b>Lorebooks</b>, click <b>＋</b> and name your world.</li>
+      <li>Add entries, each with trigger keywords and the lore text.</li>
+      <li>Attach the lorebook to a character (in the character editor → <b>Advanced → Lorebook</b>).</li>
+    </ol>
+
+    <h2 id="memory">7 · Memory — stories that remember you</h2>
+    <p>LANTERN keeps track of your story in a few ways:</p>
+    <ul>
+      <li><b>Automatic long-term recall</b> is always on. As a scene gets long, the bot quietly resurfaces the
+        <i>relevant</i> earlier moments, so it doesn't forget what happened an hour ago.</li>
+      <li><b>🧠 Memories</b> (header) — durable facts the bot keeps. <b>Story</b> memories stay in this story;
+        <b>character</b> memories follow that character everywhere. <b>📌 Pin</b> the important ones to always include them.</li>
+      <li>Turn on <b>Auto-memory</b> in <b>⚙ Settings</b> and the bot writes key facts into 🧠 for you as you play.</li>
+    </ul>
+
+    <h2 id="scene">8 · Shaping the scene</h2>
+    <p>Open <b>⚙ Settings</b> (top-right while in a story) for the tools that make scenes sing:</p>
+    <ul>
+      <li><b>Scene</b> — set where/when/who's present once, up front.</li>
+      <li><b>Writing style</b> &amp; <b>Reply length</b> — cinematic, noir, terse, literary… and how long replies run.</li>
+      <li><b>Creativity</b> — higher = more surprising, lower = more grounded.</li>
+      <li><b>Scene background</b> — drop in a backdrop image behind the chat.</li>
+      <li><b>Banned words</b> — kill clichés you're tired of; the AI writes around them.</li>
+      <li><b>Author's note</b> (the box above the composer) — a <i>private</i> nudge about tone, pacing, or what should happen next.</li>
+      <li><b>Mood</b> — set the character's current mood for a scene.</li>
+    </ul>
+    <p>Three systems can run themselves (toggle each in Settings):</p>
+    <ul>
+      <li><b>💗 Relationship</b> — how the character feels about you; it drifts as you play, or set it by hand.</li>
+      <li><b>🎯 Objectives</b> — goals the story drives toward; the bot marks them done or failed as they resolve.</li>
+      <li><b>Inner monologue</b> — characters show private <code>((thoughts))</code>.</li>
+    </ul>
+
+    <h2 id="group">9 · Group scenes &amp; branches</h2>
+    <ul>
+      <li><b>👥 Group scene</b> — put two or more characters in one scene. On your turn someone replies automatically;
+        mention a name to direct it, or tap a character below the chat to make them speak.</li>
+      <li><b>🌿 Branches</b> — save the story as a branch, keep playing, then restore any branch to explore a different
+        path. Restoring is safe — your live timeline is auto-saved first.</li>
+    </ul>
+
+    <h2 id="saving">10 · Saving &amp; shortcuts</h2>
+    <ul>
+      <li>Everything <b>autosaves</b> as you play — no save button needed.</li>
+      <li><b>📓 Save chapter</b> exports the session as a tidy note (great for keeping a record of the story).</li>
+      <li><b>💾 Backup</b> (top of the sidebar) downloads a copy of everything you've made.</li>
+      <li>Press <kbd>?</kbd> any time for the full list of <b>keyboard shortcuts</b>.</li>
+    </ul>
+
+    <h2 id="tips">11 · Tips for great roleplay</h2>
+    <ul>
+      <li><b>Give the character a strong greeting and personality.</b> The opening message sets the whole tone.</li>
+      <li><b>Write actions <i>and</i> dialogue.</b> Give the bot something to react to, not just "ok" — describe what you do.</li>
+      <li><b>Set the scene</b> in Settings so everyone knows where they are.</li>
+      <li><b>Steer gently</b> with the Author's note instead of breaking character in the chat.</li>
+      <li><b>Give it a beat.</b> LANTERN runs a large model for quality — replies take a few seconds. Worth the wait.</li>
+      <li>If a reply drifts, <b>Stop</b>, nudge it (author's note or a quick in-scene cue), and continue.</li>
+    </ul>
+
+    <h2 id="safety">12 · Safety &amp; etiquette</h2>
+    <div class="card warn"><span class="k">⚠️</span> LANTERN is for ages <b>18+</b>. It's a fiction sandbox — stories are
+      make-believe between you and the AI. Play what you enjoy, keep it to your own private space, and have fun.</div>
+    <p class="muted">Found a bug or have feedback during testing? Pass it along to whoever gave you your invite — that
+      feedback is exactly what this phase is for. Thanks for helping light the way. 🏮</p>
+  </div>
+
+  <footer>
+    <p><span class="lantern">🏮</span> LANTERN · <a href="/">Back to the app</a> · <a href="/donate">Support</a> · <a href="/terms">Terms</a></p>
+  </footer>
+</body>
+</html>
