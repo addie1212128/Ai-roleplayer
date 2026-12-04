@@ -13,7 +13,9 @@ import tempfile
 import threading
 import time
 import zlib
+from collections import OrderedDict
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -1753,6 +1755,46 @@ def test_accounts():
         os.environ.pop("LANTERN_ACCOUNTS", None)
 
 
+def test_login_throttle_capacity():
+    from app import auth
+
+    now = 1000.0
+    capacity = auth._LOGIN_PRUNE_BATCH + 3
+    with patch.multiple(auth, monotonic=lambda: now, _LOGIN_MAXKEYS=capacity,
+                        _LOGIN_FAILS=OrderedDict(), _LOGIN_OVERFLOW=[[] for _ in range(4)]):
+        for _ in range(auth._LOGIN_MAX):
+            auth.note_login_failure(" Alice ")
+        for i in range(capacity - 1):
+            auth.note_login_failure(f"fixture-{i}")
+
+        overflow = "overflow"
+        for _ in range(auth._LOGIN_MAX):
+            auth.note_login_failure(overflow)
+        check("login throttle: tracking stays at capacity",
+              len(auth._LOGIN_FAILS) == capacity and overflow not in auth._LOGIN_FAILS)
+        check("login throttle: overflow preserves normalized account lockout",
+              auth.login_blocked("ALICE"))
+        check("login throttle: overflow failures are throttled", auth.login_blocked(overflow))
+        auth.note_login_success("fixture-0")
+        check("login throttle: opening a slot does not reset overflow", auth.login_blocked(overflow))
+
+        # Refresh the oldest remaining fixture so it must survive cleanup.
+        now += 1
+        auth.note_login_failure("fixture-1")
+        before = len(auth._LOGIN_FAILS)
+        now += auth._LOGIN_WINDOW - 1
+        check("login throttle: overflow expires at the window boundary",
+              not auth.login_blocked(overflow))
+        check("login throttle: expiration is incremental",
+              before - len(auth._LOGIN_FAILS) == auth._LOGIN_PRUNE_BATCH)
+        check("login throttle: refreshed entry survives expiry", "fixture-1" in auth._LOGIN_FAILS)
+        check("login throttle: later requests free the remaining expired slot",
+              not auth.login_blocked("alice") and list(auth._LOGIN_FAILS) == ["fixture-1"])
+        auth.note_login_failure(overflow)
+        check("login throttle: expired overflow can get a primary slot",
+              overflow in auth._LOGIN_FAILS)
+
+
 def auth_find_uid(username):
     from app import auth as _auth
     u = _auth.find_user_by_username(username)
@@ -1769,7 +1811,7 @@ def main():
                test_relationship_logic, test_objectives_logic, test_writing_quality,
                test_card_sections, test_gm_preset, test_chapters, test_vault_logic,
                test_worldvault_logic, test_llm_backend, test_storage_scope,
-               test_integration, test_accounts]:
+               test_integration, test_accounts, test_login_throttle_capacity]:
         try:
             fn()
         except Exception as e:
