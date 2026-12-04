@@ -307,6 +307,31 @@ def test_cards_hardening():
     check("cards: zip-bomb defused (no card, fast)", got is None and (_t.time() - t0) < 2.0)
 
 
+    # Small fixtures exercise the same limits without inflating large payloads.
+    from unittest.mock import patch
+
+    def png_with(*chunks):
+        return cards.PNG_SIG + b"".join(chunks) + chunk(b"IEND", b"")
+
+    v2 = base64.b64encode(b'{"name":"V2"}')
+    v3 = base64.b64encode(b'{"name":"V3"}')
+    zcard = chunk(b"zTXt", b"ChArA\x00\x00" + zlib.compress(v2))
+    icard = chunk(b"iTXt", b"ccv3\x00\x01\x00en\x00Card\x00" + zlib.compress(v3))
+    other = chunk(b"zTXt", b"other\x00\x00" + zlib.compress(b"unrelated metadata"))
+    with patch.object(cards, "MAX_PNG_EXPANDED_BYTES", len(v2) + len(v3)):
+        check("cards: skip unrelated metadata and prefer V3 at exact budget",
+              cards.extract_png_card(png_with(other, zcard, icard)) == {"name": "V3"})
+    with patch.object(cards, "MAX_PNG_EXPANDED_BYTES", len(v2) + len(v3) - 1):
+        check("cards: mixed compressed chunks share one budget",
+              cards.extract_png_card(png_with(zcard, icard)) is None)
+    with patch.object(cards, "MAX_PNG_CHUNKS", 2):
+        check("cards: reject PNG above chunk limit",
+              cards.extract_png_card(png_with(zcard, other, icard)) is None)
+    truncated = chunk(b"zTXt", b"chara\x00\x00" + zlib.compress(v2)[:-1])
+    check("cards: reject incomplete zlib stream",
+          cards.extract_png_card(png_with(truncated)) is None)
+
+
 def test_rag():
     import asyncio
     vocab = ["dragon", "castle", "ship", "forest", "king", "market"]
@@ -986,6 +1011,38 @@ def test_integration():
                                                       "data_b64": base64.b64encode(png).decode()}).json()
     check("api: import PNG card", imp["name"] == "Imported" and imp["greeting"] == "hi")
     check("api: import sets avatar from PNG", imp.get("avatar_image") == f"/avatars/{imp['id']}.png")
+
+    from unittest.mock import patch
+    from concurrent.futures import ThreadPoolExecutor
+
+    import_req = {"filename": "x.png", "data_b64": base64.b64encode(png).decode()}
+    worker_ready = threading.Barrier(3)
+    release_workers = threading.Event()
+    real_parse = cards.parse_card_bytes
+
+    def paused_parse(raw):
+        worker_ready.wait(timeout=5)
+        if not release_workers.wait(timeout=5):
+            raise RuntimeError("Timed out waiting to finish import")
+        return real_parse(raw)
+
+    # Use one TestClient event loop so the third request can complete only
+    # while the first two parsing calls are off that loop.
+    with TestClient(main.app) as shared_client, ThreadPoolExecutor(2) as pool:
+        with patch.object(cards, "parse_card_bytes", paused_parse):
+            pending = [pool.submit(shared_client.post, "/api/characters/import", json=import_req)
+                       for _ in range(2)]
+            try:
+                worker_ready.wait(timeout=5)
+                busy = shared_client.post("/api/characters/import", json=import_req)
+                check("api: reject import when both parsing workers are busy", busy.status_code == 503)
+            finally:
+                release_workers.set()
+            check("api: imports finish after worker capacity is released",
+                  all(r.result().status_code == 200 for r in pending))
+    with patch.object(cards, "MAX_PNG_CHUNKS", 1):
+        rejected = client.post("/api/characters/import", json=import_req)
+        check("api: PNG parser limit returns 400", rejected.status_code == 400)
 
     # avatar upload + serve
     av = client.post(f"/api/characters/{char['id']}/avatar",

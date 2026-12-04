@@ -17,6 +17,7 @@ import io
 import json
 import os
 import re
+import threading
 import time
 import zipfile
 from pathlib import Path
@@ -27,6 +28,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
+from starlette.concurrency import run_in_threadpool
 
 from . import auth, cards, chapters, context, llm, memory, objectives, rag, relationship, storage, vault, worldvault
 from .samplers import DEFAULTS, build_options, pick_sampler_fields, preset_for
@@ -1031,14 +1033,29 @@ async def remove_character(cid: str):
     return {"ok": True}
 
 
+_card_import_slots = threading.BoundedSemaphore(2)
+
+
+def _decode_card_upload(data_b64: str) -> tuple[bytes, dict]:
+    # Hold the slot in the worker until parsing actually finishes.
+    if not _card_import_slots.acquire(blocking=False):
+        raise HTTPException(503, "Character imports are busy. Please try again.")
+    try:
+        if len(data_b64) > 4 * ((cards.MAX_CARD_BYTES + 2) // 3):
+            raise ValueError("Card file is too large.")
+        try:
+            raw = base64.b64decode(data_b64)
+        except ValueError:
+            raise ValueError("Could not decode the uploaded file.") from None
+        return raw, cards.parse_card_bytes(raw)
+    finally:
+        _card_import_slots.release()
+
+
 @app.post("/api/characters/import")
 async def import_character(req: ImportReq):
     try:
-        raw = base64.b64decode(req.data_b64)
-    except Exception:
-        raise HTTPException(400, "Could not decode the uploaded file.")
-    try:
-        parsed = cards.parse_card_bytes(raw)
+        raw, parsed = await run_in_threadpool(_decode_card_upload, req.data_b64)
     except ValueError as e:
         raise HTTPException(400, str(e))
     char = parsed["character"]
