@@ -24,6 +24,7 @@ from typing import List, Optional
 from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
@@ -1177,6 +1178,24 @@ async def save_chapter(sid: str, req: ChapterReq):
     return {"ok": True, "filename": path.name, "dir": str(path.parent), "path": str(path)}
 
 
+_world_export_lock = asyncio.Lock()
+
+
+def _write_world_export(dest: Path, req: WorldExportReq, namespace: Optional[str]) -> dict:
+    if req.story_id:
+        story = storage.get_story(req.story_id)
+        if not story:
+            raise HTTPException(404, "Story not found")
+        if not any(m.get("role") in ("user", "assistant") for m in story.get("messages", [])):
+            raise HTTPException(400, "Nothing to export yet — play a turn first.")
+        world = (req.world or story.get("title") or "My World").strip()[:60]
+        story_ids = [req.story_id]
+    else:
+        world = (req.world or "My World").strip()[:60]
+        story_ids = None
+    return worldvault.export_world(dest, world, story_ids=story_ids, namespace=namespace)
+
+
 @app.post("/api/vault/export-world")
 async def export_world(req: WorldExportReq, request: Request):
     """Export a *world* into the vault as a Galaxy-ready solar system:
@@ -1199,28 +1218,22 @@ async def export_world(req: WorldExportReq, request: Request):
             me = auth.get_user(storage.get_scope())
             namespace = me.get("username") if me else None
     try:
-        if req.story_id:
-            story = storage.get_story(req.story_id)
-            if not story:
-                raise HTTPException(404, "Story not found")
-            if not [m for m in story.get("messages", []) if m.get("role") in ("user", "assistant")]:
-                raise HTTPException(400, "Nothing to export yet — play a turn first.")
-            world = (req.world or story.get("title") or "My World").strip()[:60]
-            story_ids = [req.story_id]
-        else:
-            world = (req.world or "My World").strip()[:60]
-            story_ids = None
-        try:
-            summary = worldvault.export_world(dest, world, story_ids=story_ids, namespace=namespace)
-        except OSError as e:
-            raise HTTPException(500, f"Couldn't write the world files ({e}).")
-        # Multi-tenant: refresh this player's world memory so their next story
-        # draws from what they just exported (best-effort; never fails the export).
-        if namespace and _vault_dir():
+        # Exports share the Galaxy index. Refuse overlap instead of queuing work.
+        if _world_export_lock.locked():
+            raise HTTPException(429, "A world export is in progress. Try again shortly.")
+        async with _world_export_lock:
             try:
-                await vault.reindex(_vault_dir(), _embed_model(), OLLAMA_URL, world_prefix=f"{namespace} - ")
-            except Exception:
-                pass
+                summary = await run_in_threadpool(_write_world_export, dest, req, namespace)
+            except worldvault.LoreExportLimitError as e:
+                raise HTTPException(413, str(e)) from e
+            except OSError as e:
+                raise HTTPException(500, f"Couldn't write the world files ({e}).") from e
+            # Refresh this player's world memory after exporting, when configured.
+            if namespace and _vault_dir():
+                try:
+                    await vault.reindex(_vault_dir(), _embed_model(), OLLAMA_URL, world_prefix=f"{namespace} - ")
+                except Exception:
+                    pass
     finally:
         if tok is not None:
             storage.reset_scope(tok)
