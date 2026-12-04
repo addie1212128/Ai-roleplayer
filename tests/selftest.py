@@ -14,6 +14,7 @@ import threading
 import time
 import zlib
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -159,6 +160,46 @@ def test_lorebook():
     lb2 = {"entries": [{"keys": ["cat"], "content": "meow", "matchWholeWords": True}]}
     res2 = context.scan_lorebook(lb2, [{"role": "user", "content": "I like category theory"}], 1000)
     check("lore whole-word guard", res2["fired"] == [])
+
+
+def test_lorebook_scan_limits():
+    recent = [{"content": "shipyard"}, {"content": "SHIP at the harbor"}]
+    imported = cards.lorebook_from_character_book({"entries": [
+        {"keys": [" Ship ", "SHIP"], "content": "first"},
+        {"keys": ["ship"], "content": "second"},
+    ]}, "Harbor")
+    with patch.object(context.re, "search", wraps=context.re.search) as search:
+        result = context.scan_lorebook(imported, recent, 100)
+    check("lore reuses normalized comparisons across imported entries",
+          result["fired"] == ["first", "second"] and search.call_count == 1)
+
+    lb = {"scanDepth": 1, "entries": [
+        {"keys": ["ship"], "content": "primary"},
+        {"keys": ["ship"], "keysecondary": ["missing"], "selective": True,
+         "selectiveLogic": "NOT_ANY", "matchWholeWords": False, "content": "negated"},
+        {"keys": ["harbor"], "content": "later"},
+        {"constant": True, "enabled": False, "content": "disabled"},
+        {"constant": True, "content": "constant", "order": 200},
+    ]}
+    check("lore complete scan evaluates selective negative matches and order",
+          context.scan_lorebook(lb, recent, 100)["fired"] ==
+          ["constant", "primary", "negated", "later"])
+    with patch.object(context, "_LORE_SCAN_WORK", 180):
+        result = context.scan_lorebook(lb, recent, 100)
+    check("lore shares work across whole-word, substring, and secondary searches",
+          result["fired"] == ["constant", "primary"])
+
+    with patch.object(context, "_LORE_SCAN_KEYS", 1):
+        result = context.scan_lorebook(imported, recent, 100)
+    check("lore counts cached keys toward the visit limit", result["fired"] == ["first"])
+
+    with patch.object(context, "_LORE_SCAN_CHARS", len(recent[-1]["content"])):
+        result = context.scan_lorebook(lb, recent, 100)
+        check("lore size limit applies only to the selected history",
+              result["fired"] == ["constant", "primary", "negated", "later"])
+        result = context.scan_lorebook({**lb, "scanDepth": 0}, recent, 100)
+        check("lore oversized full history keeps constants and skips keyword entries",
+              result["fired"] == ["constant"])
 
 
 def test_assemble_order_and_budget():
@@ -1762,7 +1803,7 @@ def auth_find_uid(username):
 def main():
     print("Running AI Roleplayer backend self-test...\n")
     for fn in [test_samplers, test_strip_think, test_substitute, test_examples,
-               test_lorebook, test_assemble_order_and_budget, test_splice_depth,
+               test_lorebook, test_lorebook_scan_limits, test_assemble_order_and_budget, test_splice_depth,
                test_macro_resolution, test_depth_zero_and_est, test_cards_hardening,
                test_cards, test_rag, test_paper_features, test_ban_phrases,
                test_storage_atomic, test_storage_id_safety, test_memory_logic,

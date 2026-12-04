@@ -283,41 +283,78 @@ def examples_block_text(mes_example: str, char_name: str, user_name: str) -> str
 # lorebook / world info scanning
 # ---------------------------------------------------------------------------
 
-def _key_matches(text_lower: str, key: str, whole_words: bool) -> bool:
-    key = (key or "").strip().lower()
-    if not key:
-        return False
-    # Whole-word matching only makes sense for ASCII word-ish keys. For CJK
-    # (no spaces between words) or keys bounded by punctuation, \b never fires,
-    # so fall back to substring matching.
-    if whole_words and key.isascii() and key[0].isalnum() and key[-1].isalnum():
-        return re.search(r"\b" + re.escape(key) + r"\b", text_lower) is not None
-    return key in text_lower
+_LORE_SCAN_CHARS = 1_000_000
+_LORE_SCAN_KEYS = 32_768
+_LORE_SCAN_WORK = 32_000_000
 
 
-def _entry_fires(entry: dict, text_lower: str) -> bool:
-    if not entry.get("enabled", True):
-        return False
-    if entry.get("constant"):
-        return True
+class _LoreScanExhausted(Exception):
+    pass
+
+
+def _lore_scan_text(recent_msgs: list[dict], scan_depth: int) -> Optional[str]:
+    start = max(0, len(recent_msgs) - scan_depth) if scan_depth > 0 else 0
+    # Check size before joining or lowercasing. Keep the selected window intact:
+    # truncation could invent a word boundary or turn a NOT condition true.
+    remaining = _LORE_SCAN_CHARS - max(0, len(recent_msgs) - start - 1)
+    for i in range(start, len(recent_msgs)):
+        remaining -= len(recent_msgs[i].get("content", ""))
+        if remaining < 0:
+            return None
+    return "\n".join(recent_msgs[i].get("content", "")
+                     for i in range(start, len(recent_msgs))).lower()
+
+
+class _LoreMatcher:
+    def __init__(self, text: str):
+        self.text = text
+        self.remaining = _LORE_SCAN_WORK
+        self.keys_left = _LORE_SCAN_KEYS
+        self.cache: dict[tuple[str, bool], bool] = {}
+
+    def _spend(self, cost: int) -> None:
+        self.remaining -= cost
+        if self.remaining < 0:
+            raise _LoreScanExhausted
+
+    def matches(self, raw_key: str, whole_words: bool) -> bool:
+        raw_key = raw_key or ""
+        # Bound visits and cache size even when the history is very short.
+        if not self.keys_left:
+            raise _LoreScanExhausted
+        self.keys_left -= 1
+        self._spend(len(raw_key))
+        key = raw_key.strip().lower()
+        if not key or len(key) > len(self.text):
+            return False
+        # Keep substring matching for non-ASCII keys and punctuation at the ends.
+        whole = bool(whole_words and key.isascii() and key[0].isalnum() and key[-1].isalnum())
+        comparison = (key, whole)
+        if comparison not in self.cache:
+            # Charge before searching. A literal can compare up to its length
+            # at each position, including near misses and rejected boundaries.
+            self._spend(len(self.text) * len(key))
+            self.cache[comparison] = (
+                re.search(r"\b" + re.escape(key) + r"\b", self.text) is not None
+                if whole else key in self.text
+            )
+        return self.cache[comparison]
+
+
+def _entry_fires(entry: dict, matcher: _LoreMatcher) -> bool:
     whole = entry.get("matchWholeWords", True)
     keys = entry.get("keys", []) or []
-    primary = any(_key_matches(text_lower, k, whole) for k in keys)
-    if not primary:
+    if not any(matcher.matches(k, whole) for k in keys):
         return False
     if entry.get("selective") and (entry.get("keysecondary") or []):
         sec = entry["keysecondary"]
         logic = (entry.get("selectiveLogic") or "AND_ANY").upper()
-        sec_any = any(_key_matches(text_lower, k, whole) for k in sec)
-        sec_all = all(_key_matches(text_lower, k, whole) for k in sec)
-        if logic == "AND_ANY":
-            return sec_any
-        if logic == "AND_ALL":
-            return sec_all
-        if logic == "NOT_ANY":
-            return not sec_any
-        if logic == "NOT_ALL":
-            return not sec_all
+        if logic in ("AND_ANY", "NOT_ANY"):
+            found = any(matcher.matches(k, whole) for k in sec)
+            return found if logic == "AND_ANY" else not found
+        if logic in ("AND_ALL", "NOT_ALL"):
+            found = all(matcher.matches(k, whole) for k in sec)
+            return found if logic == "AND_ALL" else not found
     return True
 
 
@@ -326,7 +363,10 @@ def scan_lorebook(lorebook: Optional[dict], recent_msgs: list[dict], budget_toke
 
     Scans the last `scanDepth` messages for keys; fires matching + constant
     entries, sorts by descending `order`, and includes within `budget_tokens`,
-    dropping lowest-order first. Logs what overflowed in 'dropped'.
+    dropping lowest-order first. Logs token overflow in 'dropped'. Keyword
+    matching has its own limits on history size and work. An oversized window
+    skips keyword matching; if work runs out, only completed matches and
+    constant entries can fire.
     """
     result = {"before": "", "at_depth": [], "fired": [], "dropped": []}
     if not lorebook:
@@ -337,10 +377,22 @@ def scan_lorebook(lorebook: Optional[dict], recent_msgs: list[dict], budget_toke
 
     sd = lorebook.get("scanDepth")
     scan_depth = 4 if sd is None else int(sd)
-    scanned = recent_msgs[-scan_depth:] if scan_depth > 0 else recent_msgs
-    text_lower = "\n".join(m.get("content", "") for m in scanned).lower()
+    text_lower = _lore_scan_text(recent_msgs, scan_depth)
+    matcher = _LoreMatcher(text_lower) if text_lower else None
 
-    fired = [e for e in entries if _entry_fires(e, text_lower)]
+    fired = []
+    for entry in entries:
+        if not entry.get("enabled", True):
+            continue
+        if entry.get("constant"):
+            fired.append(entry)
+        elif matcher is not None:
+            try:
+                if _entry_fires(entry, matcher):
+                    fired.append(entry)
+            except _LoreScanExhausted:
+                # An incomplete search is not a nonmatch (especially for NOT).
+                matcher = None
     # Higher order = more influence = kept first when budget is tight.
     fired.sort(key=lambda e: e.get("order", 100), reverse=True)
 
