@@ -131,7 +131,11 @@ exchanges personalize the model more than any public set.
 replies, drops slop and duplicates, and prints the real token balance. Pass
 `--char-name "<your character>"` so the teaching data stays in-character. Toggle
 any source with `--no-pippa`, `--no-coser`, etc., and cap sizes with
-`--max-pippa N`. Your imported stories are folded in automatically.
+`--max-pippa N`. Your imported stories are folded in automatically. Exact near
+dedup stops the build before writing output if it exhausts its work budget. Use
+`--near-dedup-cap 0` with `datasketch` installed to select approximate MinHash-LSH
+instead. If MinHash-LSH is selected and `datasketch` is unavailable, the exact
+fallback accepts at most 2,000 rows and uses the same work budget.
 
 **Train SFT** (`train_sft.py`) — do the 8B `--smoke` run first (60 steps, proves
 the whole pipeline cheaply), then the keeper. It auto-masks everything but
