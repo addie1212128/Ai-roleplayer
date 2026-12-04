@@ -59,9 +59,12 @@
     .amt:hover{border-color:var(--accent); text-decoration:none; transform:translateY(-1px)}
     .amt.lead{background:linear-gradient(135deg,var(--accent),var(--accent-2)); color:#fff; border-color:transparent}
     .amt small{display:block; font-weight:500; font-size:12px; opacity:.8; margin-top:2px}
-    .pill{display:inline-block; margin-top:4px; padding:10px 20px; border-radius:12px;
+    .pill{display:inline-block; margin:2px 0 18px; padding:10px 20px; border-radius:12px;
       background:transparent; border:1px solid var(--border); color:var(--text); font-weight:600}
     .pill:hover{border-color:var(--accent); text-decoration:none}
+    .qr-card{display:inline-block; background:#fff; border-radius:16px; padding:14px 14px 9px; margin:4px 0 18px}
+    .qr{display:block; width:172px; height:172px; border-radius:6px}
+    .qr-cap{color:#555; font-size:13px; margin-top:7px}
     .muted{color:var(--muted); font-size:14px}
     .thanks{font-family:var(--brand-font); letter-spacing:.03em; font-size:18px; margin-top:28px}
     footer{color:var(--muted); font-size:14px; text-align:center; padding:28px 16px 8px;
@@ -89,14 +92,18 @@
         is ever expected to chip in. Only if you want to. 💜</p>
     </div>
 
-    <!-- PayPal: replace YOURHANDLE with your paypal.me handle. The /amount suffix pre-fills the tip. -->
+    <!-- PayPal.me (owner-provided). The /amount suffix pre-fills the tip. -->
     <div class="amounts">
-      <a class="amt" href="https://paypal.me/YOURHANDLE/3" target="_blank" rel="noopener">$3 <small>a warm candle</small></a>
-      <a class="amt lead" href="https://paypal.me/YOURHANDLE/5" target="_blank" rel="noopener">$5 <small>keeps a light on</small></a>
-      <a class="amt" href="https://paypal.me/YOURHANDLE/10" target="_blank" rel="noopener">$10 <small>fuels the fire</small></a>
+      <a class="amt" href="https://www.paypal.me/addisonrupert/3" target="_blank" rel="noopener">$3 <small>a warm candle</small></a>
+      <a class="amt lead" href="https://www.paypal.me/addisonrupert/5" target="_blank" rel="noopener">$5 <small>keeps a light on</small></a>
+      <a class="amt" href="https://www.paypal.me/addisonrupert/10" target="_blank" rel="noopener">$10 <small>fuels the fire</small></a>
     </div>
-    <p><a class="pill" href="https://paypal.me/YOURHANDLE" target="_blank" rel="noopener">Choose your own amount →</a></p>
-    <p class="muted">Payments are handled securely by PayPal — you'll finish on their site. LANTERN never sees your card details.</p>
+    <p><a class="pill" href="https://www.paypal.me/addisonrupert" target="_blank" rel="noopener">Or choose your own amount →</a></p>
+    <div class="qr-card">
+      <img class="qr" src="/static/paypal-qr.png" alt="Scan to donate via PayPal" width="172" height="172" />
+      <div class="qr-cap">On your phone? Scan to pay.</div>
+    </div>
+    <p class="muted">Payments are handled securely by PayPal — you finish on their site. LANTERN never sees your card details.</p>
 
     <p class="thanks"><span class="gold">🏮</span> Thank you — truly. Every bit helps keep the stories going.</p>
   </div>
