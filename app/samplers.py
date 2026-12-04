@@ -90,10 +90,13 @@ def pick_sampler_fields(settings: dict) -> dict:
     return out
 
 
+MAX_CONTEXT_TOKENS = 131072
+
+
 # Hard ceilings so a hand-crafted /api/chat body can't ask Ollama for a
 # giant KV cache (num_ctx) or runaway decode and OOM/hang the machine.
 _CLAMPS = {
-    "num_ctx": (256, 131072),
+    "num_ctx": (256, MAX_CONTEXT_TOKENS),
     "num_predict": (16, 8192),
     "top_k": (0, 1000),
     "repeat_last_n": (0, 8192),
