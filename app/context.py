@@ -19,6 +19,8 @@ from __future__ import annotations
 import re
 from typing import Optional
 
+from .samplers import normalize_num_predict
+
 # ---------------------------------------------------------------------------
 # token estimation (pre-call). Ground-truth counts come back from Ollama as
 # prompt_eval_count and are used for the UI meter; budgeting uses this estimate.
@@ -612,7 +614,7 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
     user_name = (persona or {}).get("name") or settings.get("user_name") or "You"
 
     num_ctx = int(settings.get("num_ctx") or 16384)
-    num_predict = int(settings.get("num_predict") or 512)
+    num_predict = normalize_num_predict(settings.get("num_predict"))
     reserve = 256  # headroom for template/role tokens we can't see
     budget = max(512, num_ctx - num_predict - reserve)
 
