@@ -24,10 +24,16 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from itertools import groupby
 from pathlib import Path
+from typing import Iterator
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # allow `import rp_common` from any cwd
 import rp_common as rp  # noqa: E402
+
+# A single budget across all stories: prompt repetition must not turn this
+# personal training dataset into an arbitrarily large file.
+MAX_DPO_BYTES = 256 * 1024 * 1024
 
 
 def _load_dir(d: Path) -> dict[str, dict]:
@@ -69,12 +75,8 @@ def _normalize_prompt(msgs: list[dict]) -> list[dict] | None:
     if first_user is None:
         return None
     rest = rest[first_user:]
-    merged: list[dict] = []
-    for m in rest:
-        if merged and merged[-1]["role"] == m["role"]:   # collapse consecutive same-role
-            merged[-1]["content"] = merged[-1]["content"] + "\n\n" + m["content"]
-        else:
-            merged.append(dict(m))
+    merged = [{"role": role, "content": "\n\n".join(m["content"] for m in turns)}
+              for role, turns in groupby(rest, key=lambda m: m["role"])]
     while merged and merged[-1]["role"] == "assistant":   # end on a user turn
         merged.pop()
     if not merged:
@@ -102,34 +104,44 @@ def _assistant_content(m: dict, group: bool) -> str:
     return text
 
 
-def _swipe_texts(m: dict, group: bool) -> tuple[str, list[str]]:
+def _swipe_texts(m: dict, group: bool) -> tuple[str, Iterator[str]]:
     """(chosen, [rejected...]) from an assistant turn's swipes; name-prefixed in groups."""
     swipes = m.get("swipes")
     if not isinstance(swipes, list) or len(swipes) < 2:
-        return "", []
+        return "", iter(())
     sid = m.get("swipe_id", 0)
     if not isinstance(sid, int) or not (0 <= sid < len(swipes)):
         sid = 0
     prefix = f"{str(m['name']).strip()}: " if (group and m.get("name")) else ""
-    chosen = prefix + str(swipes[sid]).strip()
-    rejected = []
-    seen = {chosen}
-    for j, sw in enumerate(swipes):
-        if j == sid:
-            continue
-        txt = prefix + str(sw).strip()
-        if txt and txt not in seen:   # skip blanks and dups of chosen/each other
-            rejected.append(txt)
-            seen.add(txt)
-    return chosen, rejected
+    chosen = str(swipes[sid]).strip()
+
+    def rejected() -> Iterator[str]:
+        seen = {chosen}
+        for j, sw in enumerate(swipes):
+            if j == sid:
+                continue
+            txt = str(sw).strip()
+            if (txt or prefix) and txt not in seen:
+                seen.add(txt)
+                yield prefix + txt
+
+    return prefix + chosen, rejected()
 
 
 def convert_story(story: dict, characters: dict, personas: dict,
                   min_turns: int = 1) -> tuple[list[dict], list[dict]]:
     """Return (sft_records, dpo_records) for one story."""
+    sft: list[dict] = []
+    dpo = list(_story_dpo_rows(story, characters, personas, min_turns, sft))
+    return sft, dpo
+
+
+def _story_dpo_rows(story: dict, characters: dict, personas: dict,
+                    min_turns: int, sft: list[dict]) -> Iterator[dict]:
+    """Stream preference rows; append the SFT row when the story is complete."""
     raw = story.get("messages")
     if not isinstance(raw, list) or not raw:
-        return [], []
+        return
 
     char = characters.get(str(story.get("character_id")))
     if not char:
@@ -140,8 +152,10 @@ def convert_story(story: dict, characters: dict, personas: dict,
     char_name = (char.get("name") or "Character")
 
     convo: list[dict] = [{"role": "system", "content": system}] if system else []
-    dpo: list[dict] = []
     assistant_turns = 0
+    first_user = None
+    prompt_end = cached_end = 0
+    prompt_msgs = None
 
     for m in raw:
         if not isinstance(m, dict):
@@ -150,18 +164,24 @@ def convert_story(story: dict, characters: dict, personas: dict,
         if role == "assistant":
             # DPO pair(s) from this turn's swipes, using the conversation SO FAR
             # as the prompt. Needs at least one user turn in the prompt.
-            chosen, rejected = _swipe_texts(m, group)
-            if chosen and rejected:
-                prompt_msgs = _normalize_prompt(rp.clean_messages(convo))
-                if prompt_msgs:   # None if there is no user turn to anchor the prompt
+            if first_user is not None:
+                chosen, rejected = _swipe_texts(m, group)
+                if chosen:
                     for rej in rejected:
-                        dpo.append({
+                        if cached_end != prompt_end:
+                            # The normalizer drops the greeting and trailing assistant
+                            # turns. Avoid rescanning them for each applicable swipe.
+                            head = convo[:1] if convo[0]["role"] == "system" else []
+                            prompt_msgs = _normalize_prompt(
+                                rp.clean_messages(head + convo[first_user:prompt_end]))
+                            cached_end = prompt_end
+                        yield {
                             "prompt": prompt_msgs,
                             "chosen": [{"role": "assistant", "content": chosen}],
                             "rejected": [{"role": "assistant", "content": rej}],
                             "source": "my_stories_swipes",
                             "story_id": story.get("id"),
-                        })
+                        }
             content = _assistant_content(m, group)
             if content:
                 convo.append({"role": "assistant", "content": content})
@@ -169,10 +189,12 @@ def convert_story(story: dict, characters: dict, personas: dict,
         elif role in ("user", "system"):
             content = str(m.get("content", "")).strip()
             if content:
+                if role == "user" and first_user is None:
+                    first_user = len(convo)
                 convo.append({"role": role, "content": content})
+                prompt_end = len(convo)
 
     convo = rp.clean_messages(convo)
-    sft: list[dict] = []
     if rp.messages_valid(convo) and assistant_turns >= min_turns:
         sft.append({
             "messages": convo,
@@ -182,13 +204,14 @@ def convert_story(story: dict, characters: dict, personas: dict,
             "title": story.get("title", "Untitled"),
             "character": char_name,
         })
-    return sft, dpo
 
 
 def main() -> int:
     rp.safe_stdout()
     repo_root = Path(__file__).resolve().parent.parent
-    ap = argparse.ArgumentParser(description="Convert AI Roleplayer stories into SFT + DPO data.")
+    ap = argparse.ArgumentParser(
+        description="Convert AI Roleplayer stories into SFT + DPO data.",
+        epilog=f"DPO exports are limited to {MAX_DPO_BYTES // (1024 * 1024)} MiB.")
     ap.add_argument("--data-dir", default=str(repo_root / "data"),
                     help="App data directory (contains stories/, characters/, personas/).")
     ap.add_argument("--out-sft", default=str(repo_root / "training" / "data" / "my_stories_sft.jsonl"))
@@ -208,17 +231,21 @@ def main() -> int:
         return 1
 
     all_sft: list[dict] = []
-    all_dpo: list[dict] = []
-    for story in stories.values():
-        sft, dpo = convert_story(story, characters, personas, args.min_turns)
-        all_sft.extend(sft)
-        all_dpo.extend(dpo)
+
+    def dpo_rows() -> Iterator[dict]:
+        for story in stories.values():
+            yield from _story_dpo_rows(story, characters, personas, args.min_turns, all_sft)
+
+    try:
+        n_dpo = rp.write_jsonl(args.out_dpo, dpo_rows(), max_bytes=MAX_DPO_BYTES)
+    except rp.JsonlSizeLimitError as exc:
+        print(f"DPO export stopped: {exc} Export fewer or shorter stories.", file=sys.stderr)
+        return 1
 
     # SFT is small and personal — exact-dedup only (keep near-dup variety).
     all_sft = rp.dedup_exact(all_sft)
 
     n_sft = rp.write_jsonl(args.out_sft, all_sft)
-    n_dpo = rp.write_jsonl(args.out_dpo, all_dpo)
 
     print(f"Read {len(stories)} stories, {len(characters)} characters, {len(personas)} personas.")
     print(f"  SFT conversations : {n_sft:>5}  -> {args.out_sft}")
