@@ -1,51 +1,47 @@
 """Launch the AI Roleplayer web app locally.
 
 Run with:  python run.py
-Then open: http://localhost:8000
+Then open: http://127.0.0.1:8000
 
-By default it binds to 127.0.0.1 (this machine only). If you set HOST to a
-non-loopback address (e.g. HOST=0.0.0.0 to reach it from your phone), the app
-would otherwise be reachable with NO authentication — so a one-time access
-token is generated and required. The token is printed below and included in
-the URL this script opens.
+The HTTP listener is local only. For remote access, use an HTTPS proxy
+or an encrypted tunnel to the loopback listener.
 """
 import os
-import secrets
 import webbrowser
 from threading import Timer
+from urllib.parse import urlencode
 
 import uvicorn
 
-HOST = os.environ.get("HOST", "127.0.0.1")
-PORT = int(os.environ.get("PORT", "8000"))
-_LOOPBACK = {"127.0.0.1", "localhost", "::1", ""}
 
-# Non-loopback bind with no token set -> mint one so the API isn't wide open.
-if HOST not in _LOOPBACK and not os.environ.get("RP_TOKEN"):
-    os.environ["RP_TOKEN"] = secrets.token_urlsafe(16)
-
-
-def _token_query():
-    t = os.environ.get("RP_TOKEN")
-    return f"?token={t}" if t else ""
-
-
-def _open_browser():
+def _open_browser(url):
     try:
-        webbrowser.open(f"http://localhost:{PORT}/{_token_query()}")
+        webbrowser.open(url)
     except Exception:
         pass
 
 
 if __name__ == "__main__":
-    print("\n🎭  AI Roleplayer")
-    token = os.environ.get("RP_TOKEN")
+    host = os.environ.get("HOST", "127.0.0.1")
+    if host == "localhost":
+        host = "127.0.0.1"
+    if host not in {"127.0.0.1", "::1"}:
+        raise SystemExit(
+            "HOST must be a loopback address (127.0.0.1, localhost, or ::1). "
+            "For remote access, use an HTTPS proxy or encrypted tunnel; see README.md."
+        )
+
+    port = int(os.environ.get("PORT", "8000"))
+    url_host = "[::1]" if host == "::1" else host
+    url = f"http://{url_host}:{port}/"
+    token = os.environ.get("RP_TOKEN", "").strip()
     if token:
-        print("    ⚠️  Bound beyond loopback — an access token is required.")
-        print(f"    Open this exact URL (keep the token private):")
-        print(f"      http://localhost:{PORT}/?token={token}")
-    else:
-        print(f"    Open your browser at:  http://localhost:{PORT}")
+        url += "?" + urlencode({"token": token})
+
+    print("\n🎭  AI Roleplayer")
+    if token:
+        print("    Keep the access token in this URL private.")
+    print(f"    Open your browser at:  {url}")
     print("    Press Ctrl+C to stop.\n")
-    Timer(1.2, _open_browser).start()
-    uvicorn.run("app.main:app", host=HOST, port=PORT, reload=False)
+    Timer(1.2, _open_browser, args=(url,)).start()
+    uvicorn.run("app.main:app", host=host, port=port, reload=False)

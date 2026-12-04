@@ -131,15 +131,15 @@ Windows, tick **"Add Python to PATH"** during install.
 **macOS / Linux:** `./start.sh`
 **Manual (any OS):** `pip install -r requirements.txt && python run.py`
 
-Your browser opens at **<http://localhost:8000>**. Pick a character and play.
+Your browser opens at **<http://127.0.0.1:8000>**. Pick a character and play.
 
-> **Playing from another device (phone, couch)?** By default the app binds to
-> `127.0.0.1` (this machine only). If you set `HOST=0.0.0.0` to reach it over
-> your Wi-Fi, the API would otherwise be open to everyone on the network with
-> **no login** — so `run.py` automatically generates a one-time access **token**
-> and prints a URL with it. Open that exact URL; keep the token private. (If you
-> launch `uvicorn` directly instead of `run.py`, set `RP_TOKEN=<something>`
-> yourself before binding beyond loopback.)
+> **Playing from another device?** The launcher accepts only loopback binds.
+> Keep Uvicorn on loopback and connect through an encrypted tunnel or the
+> [Caddy HTTPS proxy](deploy/README.md#4-https-with-caddy). Configure accounts
+> mode or set `RP_TOKEN` explicitly before sharing access. For a shared token,
+> use a URL on the protected connection with `?token=…`; when using Caddy,
+> start with `https://` before adding the token. If you previously used a token
+> over direct HTTP, replace it before enabling remote access again.
 
 ### Model backend — your own model (default), local or hosted
 LANTERN runs **your own model via Ollama** — that's the default, nothing to
