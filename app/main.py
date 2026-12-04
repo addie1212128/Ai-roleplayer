@@ -22,6 +22,7 @@ import zipfile
 from pathlib import Path
 from typing import List, Optional
 from urllib.parse import quote
+from weakref import WeakValueDictionary
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
@@ -105,16 +106,17 @@ def _set_session_cookie(response: Response, sid: str) -> None:
     response.set_cookie(auth.COOKIE, sid, max_age=auth.SESSION_TTL, httponly=True,
                         samesite="lax", secure=auth.secure_cookies(), path="/")
 
-# One lock per story serializes read-modify-write (incl. the whole generation),
-# so two turns on the same story can't interleave. Different stories run free.
-_story_locks: dict[str, asyncio.Lock] = {}
+# Match the story store's account scope. Holders and waiters keep the lock
+# alive; the registry drops it only after the last user releases its reference.
+_story_locks: WeakValueDictionary[tuple[Optional[str], str], asyncio.Lock] = WeakValueDictionary()
 
 
 def _lock(sid: str) -> asyncio.Lock:
-    lock = _story_locks.get(sid)
+    key = (storage.get_scope(), sid)
+    lock = _story_locks.get(key)
     if lock is None:
         lock = asyncio.Lock()
-        _story_locks[sid] = lock
+        _story_locks[key] = lock
     return lock
 
 
@@ -1284,14 +1286,19 @@ async def create_story(story: StoryCreate):
             m["swipe_id"] = 0
     data.setdefault("summaries", [])
     data.setdefault("authors_note", {"text": "", "depth": 4, "role": "system"})
+    # An explicit ID can replace an existing story, so serialize that save too.
+    sid = data.get("id")
+    if storage.is_safe_id(sid):
+        async with _lock(sid):
+            return _story_response(storage.save_story(data))
     return _story_response(storage.save_story(data))
 
 
 @app.delete("/api/stories/{sid}")
 async def remove_story(sid: str):
-    if not storage.delete_story(sid):
-        raise HTTPException(404, "Story not found")
-    _story_locks.pop(sid, None)  # don't leak the per-story lock
+    async with _lock(sid):
+        if not storage.delete_story(sid):
+            raise HTTPException(404, "Story not found")
     return {"ok": True}
 
 
