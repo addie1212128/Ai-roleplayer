@@ -987,6 +987,35 @@ def test_integration():
     check("api: import PNG card", imp["name"] == "Imported" and imp["greeting"] == "hi")
     check("api: import sets avatar from PNG", imp.get("avatar_image") == f"/avatars/{imp['id']}.png")
 
+    card = {"name": "Imported JSON", "greeting": "Hello", "tags": ["fantasy"],
+            "alternate_greetings": ["Welcome"],
+            "character_book": {"entries": [{"keys": ["gate"], "content": "The gate is open."}]}}
+    valid = client.post("/api/characters/import", json={
+        "data_b64": base64.b64encode(json.dumps(card).encode()).decode()})
+    saved = storage.get_character(valid.json().get("id")) or {}
+    lore = storage.get_lorebook(saved.get("lorebook_id")) or {}
+    check("api: JSON card preserves greetings, tags and linked lore",
+          valid.status_code == 200 and saved.get("greeting") == "Hello"
+          and saved.get("tags") == ["fantasy"] and saved.get("alternate_greetings") == ["Welcome"]
+          and lore.get("entries", [{}])[0].get("content") == "The gate is open.")
+
+    def stored_imports():
+        return [sorted(folder.glob("*")) for folder in (storage.CHAR_DIR, storage.LORE_DIR, storage.AVATAR_DIR)]
+
+    before = stored_imports()
+    for label, invalid in [
+        ("JSON text field object", json.dumps({**card, "description": {"text": "not a string"}}).encode()),
+        ("PNG mixed string list", _make_png_with_card({
+            "spec": "chara_card_v3", "data": {**card, "alternate_greetings": ["Hi", ["Bye"]]}},
+            keyword=b"ccv3")),
+        ("oversized tag list", json.dumps({**card, "tags": ["x"] * (cards.MAX_CARD_ITEMS + 1)}).encode()),
+        ("oversized embedded lorebook", json.dumps({**card, "character_book": {
+            "entries": [{}] * (cards.MAX_CARD_ITEMS + 1)}}).encode()),
+    ]:
+        rejected = client.post("/api/characters/import", json={"data_b64": base64.b64encode(invalid).decode()})
+        check(f"api: rejects {label} without writing files",
+              rejected.status_code == 400 and stored_imports() == before)
+
     # avatar upload + serve
     av = client.post(f"/api/characters/{char['id']}/avatar",
                      json={"data_b64": base64.b64encode(png).decode(), "ext": "png"}).json()

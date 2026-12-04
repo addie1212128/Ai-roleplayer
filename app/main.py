@@ -1039,15 +1039,15 @@ async def import_character(req: ImportReq):
         raise HTTPException(400, "Could not decode the uploaded file.")
     try:
         parsed = cards.parse_card_bytes(raw)
+        char = parsed["character"]
+        lb = cards.lorebook_from_character_book(parsed["character_book"], f"{char['name']} — lorebook")
     except ValueError as e:
         raise HTTPException(400, str(e))
-    char = parsed["character"]
-    book = parsed.get("character_book")
-    if book:
-        lb = cards.lorebook_from_character_book(book, f"{char['name']} — lorebook")
-        if lb and lb.get("entries"):
-            saved_book = storage.save_lorebook(lb)
-            char["lorebook_id"] = saved_book["id"]
+    except RecursionError:
+        raise HTTPException(400, "Card JSON is nested too deeply.")
+    if lb and lb.get("entries"):
+        saved_book = storage.save_lorebook(lb)
+        char["lorebook_id"] = saved_book["id"]
     saved = storage.save_character(char)
     # The card PNG itself is the character art — use it as the avatar.
     if raw[:8] == cards.PNG_SIG:
