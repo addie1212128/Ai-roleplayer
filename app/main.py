@@ -34,7 +34,7 @@ from .samplers import DEFAULTS, build_options, pick_sampler_fields, preset_for
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
 # When set (run.py sets it automatically if bound beyond loopback), every /api/
 # request must carry this token — so a non-loopback bind can't expose all data.
-API_TOKEN = os.environ.get("RP_TOKEN", "").strip()
+API_TOKEN = auth.shared_api_token()
 ROOT = Path(__file__).resolve().parent.parent
 STATIC = ROOT / "static"
 
