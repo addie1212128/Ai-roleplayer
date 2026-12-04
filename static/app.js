@@ -104,9 +104,28 @@ const api = {
 // ---------- helpers ----------
 function escapeHtml(s) { return (s || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
 function formatContent(s) {
-  return escapeHtml(s)
-    .replace(/\(\(\s*([\s\S]+?)\s*\)\)/g, '<span class="thought">($1)</span>')  // ((inner thoughts))
-    .replace(/\*([^*]+)\*/g, "<em>$1</em>");                                       // *actions*
+  const escaped = escapeHtml(s);
+  const parts = [];
+  let start = 0;
+  for (let open; (open = escaped.indexOf("((", start)) !== -1;) {
+    let body = open + 2;
+    while (body < escaped.length && /\s/.test(escaped[body])) body++;
+    // Prefer a nonempty body after the leading padding, just as the old
+    // formatter did. If the padding is the entire body, keep its last character.
+    let close = escaped.indexOf("))", body + 1);
+    if (close === -1 && body > open + 2 && escaped.startsWith("))", body)) {
+      close = body;
+      body--;
+    }
+    // A later opener can't have a close if none remains for this one.
+    if (close === -1) break;
+    const thought = escaped.slice(body, close);
+    parts.push(escaped.slice(start, open), '<span class="thought">(',
+      thought.trimEnd() || thought, ")</span>");
+    start = close + 2;
+  }
+  parts.push(escaped.slice(start));
+  return parts.join("").replace(/\*([^*]+)\*/g, "<em>$1</em>"); // *actions*
 }
 function stripThink(s) {
   s = (s || "").replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, "");
