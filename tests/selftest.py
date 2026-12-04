@@ -66,6 +66,10 @@ def test_strip_think():
     check("strip closed think", context.strip_think("<think>plan</think>Hello") == "Hello")
     check("strip unclosed think", context.strip_think("Hi <think>oops no close") == "Hi")
     check("no think untouched", context.strip_think("Just text") == "Just text")
+    check("strip mixed-case and mixed-spelling blocks through the first closer",
+          context.strip_think(" A<ThInKiNg>plan\n<think>detail</THINK>B<think>more</thinking>C ") == "ABC")
+    check("strip opener formed by joining visible fragments",
+          context.strip_think("A <th<think>plan</think>ink>private") == "A")
 
 
 def test_substitute():
@@ -897,6 +901,15 @@ def test_integration():
                                               "character_name": "Aria", "model": "mistral-nemo:12b",
                                               "messages": [{"role": "assistant", "content": "Welcome in."}]}).json()
     check("api: story seeds greeting swipe", story["messages"][0].get("swipes") == ["Welcome in."])
+
+    seeded = client.post("/api/stories", json={"character_id": char["id"], "messages": [
+        {"role": "assistant", "content": "<thinking>Draft greeting</thinking>Welcome in."},
+        {"role": "user", "content": "Hello, {{char}}. <think>Unfinished thought"},
+    ]}).json()
+    preview = client.get("/api/debug/prompt", params={"story_id": seeded["id"]}).json()
+    check("api: prompt preview strips reasoning from stored history",
+          [m["content"] for m in preview["messages"] if m["role"] in ("assistant", "user")]
+          == ["Welcome in.", "Hello, Aria."])
 
     # chat send (streaming)
     r = client.post("/api/chat", json={"story_id": story["id"], "action": "send",
