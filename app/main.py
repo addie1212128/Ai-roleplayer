@@ -71,7 +71,7 @@ storage.seed_presets()
 
 # Endpoints reachable without a session (they establish or report one). Everything
 # else under /api/ requires a logged-in user when accounts mode is on.
-_OPEN_API = {"/api/me", "/api/signup", "/api/login", "/api/logout"}
+_OPEN_API = {"/api/me", "/api/signup", "/api/login", "/api/logout", "/api/contact"}
 
 
 @app.middleware("http")
@@ -199,6 +199,14 @@ class SignupReq(BaseModel):
     invite: str = ""
     age_confirm: bool = False
     agree_terms: bool = False
+
+
+class ContactReq(BaseModel):
+    name: str = ""          # optional — who's writing
+    email: str = ""         # optional — so the operator can reply
+    topic: str = ""         # optional — bug / idea / help / other
+    message: str = ""       # required
+    hp: str = ""            # honeypot: real people leave this blank; bots fill it
 
 
 class LoginReq(BaseModel):
@@ -400,6 +408,35 @@ def _rate_limited(uid: Optional[str]) -> bool:
         return True
     hits.append(now)
     _rate_hits[uid] = hits
+    return False
+
+
+# Separate, always-on sliding-window limiter for the public contact form so an
+# anonymous visitor (or a bot) can't flood it. Keyed by client IP; map is capped.
+_contact_hits: dict = {}
+_CONTACT_MAX = 5           # submissions allowed per window, per IP
+_CONTACT_WINDOW = 600.0    # 10 minutes
+_CONTACT_MAXKEYS = 4096
+
+
+def _client_ip(request: Request) -> str:
+    """Best-effort client IP, trusting the reverse proxy's X-Forwarded-For."""
+    xff = request.headers.get("x-forwarded-for", "")
+    if xff:
+        return xff.split(",")[0].strip()
+    return (request.client.host if request.client else "") or "?"
+
+
+def _contact_rate_limited(ip: str) -> bool:
+    now = time.time()
+    if len(_contact_hits) > _CONTACT_MAXKEYS:
+        _contact_hits.clear()
+    hits = [t for t in _contact_hits.get(ip, []) if t > now - _CONTACT_WINDOW]
+    if len(hits) >= _CONTACT_MAX:
+        _contact_hits[ip] = hits
+        return True
+    hits.append(now)
+    _contact_hits[ip] = hits
     return False
 
 
@@ -611,6 +648,36 @@ async def api_logout(request: Request, response: Response):
     return {"ok": True}
 
 
+@app.post("/api/contact")
+async def api_contact(req: ContactReq, request: Request):
+    """Public contact form — open to anyone (even logged out), rate-limited per
+    IP, with a honeypot. Messages land in the global store for the operator to
+    read in the admin dashboard."""
+    # Honeypot: bots fill the hidden field. Pretend success so they don't retry.
+    if (req.hp or "").strip():
+        return {"ok": True}
+    message = (req.message or "").strip()
+    if len(message) < 2:
+        raise HTTPException(400, "Please write a message.")
+    if len(message) > 5000:
+        raise HTTPException(400, "Message is too long (max 5000 characters).")
+    if _contact_rate_limited(_client_ip(request)):
+        raise HTTPException(429, "You've sent a few messages already — please try again later.")
+    user = auth.user_for_request(request)
+    mid = storage.new_id()
+    storage.account_save("contacts", mid, {
+        "id": mid,
+        "name": (req.name or "").strip()[:120],
+        "email": (req.email or "").strip()[:200],
+        "topic": (req.topic or "").strip()[:60],
+        "message": message,
+        "from_user": user.get("username") if user else None,
+        "created": time.time(),
+        "read": False,
+    })
+    return {"ok": True}
+
+
 def _require_admin(request: Request) -> dict:
     user = auth.user_for_request(request)
     if not user or user.get("role") != "admin":
@@ -686,6 +753,34 @@ async def api_admin_peek(uid: str, request: Request):
         stories = storage.list_stories()
         characters = [{"id": c.get("id"), "name": c.get("name")} for c in storage.list_characters()]
     return {"uid": uid, "stories": stories, "characters": characters}
+
+
+@app.get("/api/admin/contacts")
+async def api_admin_contacts(request: Request):
+    """Contact-form messages, newest first, with an unread count (admin only)."""
+    _require_admin(request)
+    msgs = sorted(storage.account_list("contacts"),
+                  key=lambda m: m.get("created", 0), reverse=True)
+    return {"messages": msgs, "unread": sum(1 for m in msgs if not m.get("read"))}
+
+
+@app.post("/api/admin/contacts/{mid}/read")
+async def api_admin_contact_read(mid: str, request: Request):
+    _require_admin(request)
+    m = storage.account_get("contacts", mid)
+    if not m:
+        raise HTTPException(404, "Message not found.")
+    m["read"] = True
+    storage.account_save("contacts", mid, m)
+    return {"ok": True}
+
+
+@app.delete("/api/admin/contacts/{mid}")
+async def api_admin_contact_delete(mid: str, request: Request):
+    _require_admin(request)
+    if not storage.account_delete("contacts", mid):
+        raise HTTPException(404, "Message not found.")
+    return {"ok": True}
 
 
 @app.get("/api/presets")
@@ -1936,3 +2031,9 @@ async def donate_page():
 async def terms_page():
     # Standalone user agreement, linked from the signup checkbox.
     return FileResponse(STATIC / "terms.html")
+
+
+@app.get("/contact")
+async def contact_page():
+    # Standalone contact form; posts to /api/contact.
+    return FileResponse(STATIC / "contact.html")

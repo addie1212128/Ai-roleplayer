@@ -491,6 +491,11 @@ body {
 .admin-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px;
   background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; }
 .admin-row.suspended { opacity: .6; }
+.admin-row.msg { align-items: flex-start; }
+.admin-row.msg .admin-row-main { min-width: 0; flex: 1 1 auto; }
+.admin-row.unread { border-color: var(--accent); }
+.admin-msg-body { margin-top: 5px; font-size: 13px; color: var(--text); white-space: pre-wrap;
+  word-break: break-word; overflow-wrap: anywhere; line-height: 1.45; }
 .admin-row-main b { font-size: 14px; }
 .admin-row-sub { color: var(--muted); font-size: 12px; }
 .admin-row-acts { display: flex; gap: 4px; flex: 0 0 auto; }

@@ -52,6 +52,9 @@ const api = {
   suspendUser: (id, suspended) => jsend(`/api/admin/users/${id}/suspend`, "POST", { suspended }),
   setContent: (id, allowed) => jsend(`/api/admin/users/${id}/content`, "POST", { allowed }),
   peekWorld: (id) => jget(`/api/admin/users/${id}/world`),
+  adminContacts: () => jget("/api/admin/contacts"),
+  markContactRead: (id) => jsend(`/api/admin/contacts/${encodeURIComponent(id)}/read`, "POST"),
+  deleteContact: (id) => jsend(`/api/admin/contacts/${encodeURIComponent(id)}`, "DELETE"),
   characters: () => jget("/api/characters"),
   saveCharacter: (c) => jsend(c.id ? `/api/characters/${c.id}` : "/api/characters", c.id ? "PUT" : "POST", c),
   deleteCharacter: (id) => fetch(`/api/characters/${id}`, { method: "DELETE", headers: authH() }),
@@ -1982,7 +1985,7 @@ async function createInviteFlow() {
 async function openAdmin() {
   $("#admin-peek").classList.add("hidden");
   $("#admin-modal").classList.remove("hidden");
-  await Promise.all([renderAdminUsers(), renderAdminInvites()]);
+  await Promise.all([renderAdminUsers(), renderAdminInvites(), renderAdminContacts()]);
 }
 
 async function renderAdminUsers() {
@@ -2046,6 +2049,51 @@ async function renderAdminInvites() {
         rev.onclick = async () => { try { await api.revokeInvite(i.code); await renderAdminInvites(); } catch (e) { showToast("⚠️ " + e.message); } };
         acts.append(copy, rev);
       }
+      row.appendChild(acts);
+      box.appendChild(row);
+    });
+  } catch (e) { box.textContent = "⚠️ " + e.message; }
+}
+
+async function renderAdminContacts() {
+  const box = $("#admin-messages"); const head = $("#admin-messages-head");
+  box.textContent = "Loading…";
+  try {
+    const res = await api.adminContacts();
+    const msgs = res.messages || [];
+    if (head) head.textContent = "Messages" + (res.unread ? ` · ${res.unread} new` : "");
+    box.innerHTML = msgs.length ? "" : "No messages yet.";
+    msgs.forEach((m) => {
+      const row = document.createElement("div");
+      row.className = "admin-row msg" + (m.read ? "" : " unread");
+      const when = m.created ? new Date(m.created * 1000).toLocaleString() : "";
+      const who = [m.name, m.email].filter(Boolean).map(escapeHtml).join(" · ")
+        || (m.from_user ? "@" + escapeHtml(m.from_user) : "anonymous");
+      row.innerHTML =
+        `<div class="admin-row-main"><b>${escapeHtml(m.topic || "Message")}</b>` +
+        (m.read ? "" : ' <span class="tag warn">new</span>') +
+        `<div class="admin-row-sub">${who}${when ? " · " + escapeHtml(when) : ""}</div>` +
+        `<div class="admin-msg-body">${escapeHtml(m.message || "")}</div></div>`;
+      const acts = document.createElement("div"); acts.className = "admin-row-acts";
+      if (!m.read) {
+        const rd = document.createElement("button");
+        rd.className = "mini"; rd.textContent = "✓"; rd.title = "Mark read";
+        rd.onclick = async () => { try { await api.markContactRead(m.id); await renderAdminContacts(); } catch (e) { showToast("⚠️ " + e.message); } };
+        acts.appendChild(rd);
+      }
+      if (m.email) {
+        const rep = document.createElement("button");
+        rep.className = "mini"; rep.textContent = "✉"; rep.title = "Reply by email";
+        rep.onclick = () => {
+          window.location.href = "mailto:" + encodeURIComponent(m.email) +
+            "?subject=" + encodeURIComponent("Re: LANTERN — " + (m.topic || "your message"));
+        };
+        acts.appendChild(rep);
+      }
+      const del = document.createElement("button");
+      del.className = "mini"; del.textContent = "🗑"; del.title = "Delete";
+      del.onclick = async () => { try { await api.deleteContact(m.id); await renderAdminContacts(); } catch (e) { showToast("⚠️ " + e.message); } };
+      acts.appendChild(del);
       row.appendChild(acts);
       box.appendChild(row);
     });

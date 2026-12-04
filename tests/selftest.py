@@ -1669,6 +1669,28 @@ def test_accounts():
                   json={"username": "late", "password": "latepass1", "invite": rcode,
                         "age_confirm": True, "agree_terms": True}).status_code == 400)
 
+        # --- contact form (public submit -> admin inbox) ---------------------
+        anon = TestClient(main.app)
+        check("contact: empty message rejected",
+              anon.post("/api/contact", json={"message": " "}).status_code == 400)
+        check("contact: honeypot submit silently dropped (200, not stored)",
+              anon.post("/api/contact", json={"message": "spammy", "hp": "i-am-a-bot"}).status_code == 200)
+        check("contact: anonymous submit accepted",
+              anon.post("/api/contact", json={"topic": "Bug report", "email": "t@example.com",
+                                              "message": "Found a bug in the Worlds box."}).status_code == 200)
+        clist = admin.get("/api/admin/contacts").json()
+        check("contact: admin inbox has the real message only (honeypot not stored)",
+              clist.get("unread") == 1 and len(clist.get("messages", [])) == 1
+              and clist["messages"][0]["message"].startswith("Found a bug"), str(clist.get("unread")))
+        acli = TestClient(main.app); acli.post("/api/login", json={"username": "alice", "password": "wonderland"})
+        check("contact: non-admin can't read the inbox", acli.get("/api/admin/contacts").status_code == 403)
+        cmid = clist["messages"][0]["id"]
+        check("contact: mark read ok", admin.post(f"/api/admin/contacts/{cmid}/read").status_code == 200)
+        check("contact: unread clears after read", admin.get("/api/admin/contacts").json().get("unread") == 0)
+        check("contact: delete ok", admin.delete(f"/api/admin/contacts/{cmid}").status_code == 200)
+        check("contact: inbox empty after delete",
+              len(admin.get("/api/admin/contacts").json().get("messages", [])) == 0)
+
         # --- M3: per-user media isolation ------------------------------------
         alice = TestClient(main.app)   # M2 suspend/unsuspend killed her old session
         alice.post("/api/login", json={"username": "alice", "password": "wonderland"})

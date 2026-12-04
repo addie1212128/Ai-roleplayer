@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark light" />
+  <title>LANTERN — Contact</title>
+  <meta name="description" content="Get in touch with the person who makes LANTERN." />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' fill='none'><path d='M13 4h6M16 4v3M9 25h14' stroke='%239a6cf5' stroke-width='2' stroke-linecap='round'/><path d='M10 10c0-1.5 2.7-3 6-3s6 1.5 6 3v12c0 1.5-2.7 3-6 3s-6-1.5-6-3V10z' stroke='%239a6cf5' stroke-width='2'/><path d='M16 11c2.2 1.6 2.2 5.4 0 7-2.2-1.6-2.2-5.4 0-7z' fill='%23e8b06a'/></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&display=swap" rel="stylesheet" />
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("rp-theme");
+        if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
+      } catch (e) {}
+    })();
+  </script>
+  <style>
+    :root{
+      --bg:#0e0a17; --panel:#191224; --panel-2:#241a35; --border:#302647;
+      --text:#ece8f6; --muted:#9f96bb; --accent:#9a6cf5; --accent-2:#7a5cf0;
+      --gold:#e8b06a; --danger:#e5577a; --ok:#5fcf8e; --radius:14px; --brand-font:"Cinzel",Georgia,"Times New Roman",serif;
+    }
+    :root[data-theme="light"]{
+      --bg:#f3f0fa; --panel:#fff; --panel-2:#ece7f6; --border:#d9d1ea;
+      --text:#241c33; --muted:#6a6286; --accent:#7a52e0; --accent-2:#6a4de0; --gold:#b9842f; --danger:#d23a63; --ok:#2f9e63;
+    }
+    @media (prefers-color-scheme: light){
+      :root:not([data-theme="dark"]):not([data-theme="light"]){
+        --bg:#f3f0fa; --panel:#fff; --panel-2:#ece7f6; --border:#d9d1ea;
+        --text:#241c33; --muted:#6a6286; --accent:#7a52e0; --accent-2:#6a4de0; --gold:#b9842f; --danger:#d23a63; --ok:#2f9e63;
+      }
+    }
+    *{box-sizing:border-box}
+    html{scroll-behavior:smooth}
+    body{margin:0; background:var(--bg); color:var(--text);
+      font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; line-height:1.6; font-size:16px}
+    a{color:var(--accent); text-decoration:none}
+    a:hover{text-decoration:underline}
+    .site{position:sticky; top:0; z-index:10; display:flex; align-items:center; justify-content:space-between;
+      gap:12px; padding:12px 16px; background:color-mix(in srgb,var(--panel) 92%,transparent);
+      backdrop-filter:blur(8px); border-bottom:1px solid var(--border)}
+    .brand{font-family:var(--brand-font); font-weight:700; letter-spacing:.12em; font-size:19px; color:var(--text)}
+    .brand:hover{text-decoration:none}
+    .back{font-size:14px; color:var(--muted)}
+    .wrap{max-width:640px; margin:0 auto; padding:28px 16px 64px}
+    h1{font-family:var(--brand-font); letter-spacing:.05em; font-size:28px; margin:.2em 0 .1em}
+    .lede{color:var(--muted); font-size:16.5px; margin:0 0 22px}
+    form{background:var(--panel); border:1px solid var(--border); border-radius:var(--radius); padding:18px 18px 20px}
+    label{display:block; font-size:14px; color:var(--muted); margin:14px 0 5px}
+    label:first-child{margin-top:0}
+    input,select,textarea{width:100%; background:var(--panel-2); color:var(--text); border:1px solid var(--border);
+      border-radius:10px; padding:10px 12px; font-size:15px; font-family:inherit}
+    input:focus,select:focus,textarea:focus{outline:none; border-color:var(--accent)}
+    textarea{min-height:140px; resize:vertical; line-height:1.55}
+    /* honeypot: visually and semantically hidden from real users; bots still fill it */
+    .hp{position:absolute; left:-9999px; width:1px; height:1px; overflow:hidden}
+    .btn{margin-top:18px; width:100%; border:none; cursor:pointer; background:linear-gradient(180deg,var(--accent),var(--accent-2));
+      color:#fff; font-weight:700; font-size:16px; border-radius:11px; padding:12px 16px; letter-spacing:.02em}
+    .btn:disabled{opacity:.6; cursor:default}
+    .hint{color:var(--muted); font-size:13px; margin-top:10px}
+    .status{margin-top:14px; font-size:15px; border-radius:11px; padding:0; max-height:0; overflow:hidden; transition:max-height .2s, padding .2s}
+    .status.show{padding:12px 14px; max-height:240px}
+    .status.ok{background:color-mix(in srgb,var(--ok) 14%,var(--panel)); border:1px solid color-mix(in srgb,var(--ok) 50%,var(--border)); color:var(--text)}
+    .status.err{background:color-mix(in srgb,var(--danger) 10%,var(--panel)); border:1px solid color-mix(in srgb,var(--danger) 45%,var(--border)); color:var(--text)}
+    footer{color:var(--muted); font-size:14px; text-align:center; padding:26px 16px 8px; border-top:1px solid var(--border); margin-top:38px}
+    .gold{color:var(--gold)}
+  </style>
+</head>
+<body>
+  <header class="site">
+    <a class="brand" href="/">🏮 LANTERN</a>
+    <a class="back" href="/">← Back to the app</a>
+  </header>
+
+  <div class="wrap">
+    <h1>Get in touch</h1>
+    <p class="lede">Found a bug, have an idea, or need a hand? Send a note straight to the person who
+      makes LANTERN. Leave an email if you'd like a reply.</p>
+
+    <form id="contact-form" autocomplete="off" novalidate>
+      <label for="cf-topic">What's this about?</label>
+      <select id="cf-topic">
+        <option value="Bug report">🐞 Bug report</option>
+        <option value="Idea or request">💡 Idea or request</option>
+        <option value="Need help">🙋 Need help</option>
+        <option value="Something else" selected>✉️ Something else</option>
+      </select>
+
+      <label for="cf-name">Your name or handle <span style="opacity:.7">(optional)</span></label>
+      <input id="cf-name" type="text" maxlength="120" placeholder="What should I call you?" />
+
+      <label for="cf-email">Email <span style="opacity:.7">(optional — so I can write back)</span></label>
+      <input id="cf-email" type="email" maxlength="200" placeholder="you@example.com" />
+
+      <!-- honeypot: real people never see or fill this -->
+      <div class="hp" aria-hidden="true">
+        <label for="cf-company">Company</label>
+        <input id="cf-company" type="text" tabindex="-1" autocomplete="off" />
+      </div>
+
+      <label for="cf-message">Message</label>
+      <textarea id="cf-message" maxlength="5000" placeholder="Tell me what's on your mind…"></textarea>
+
+      <button id="cf-send" class="btn" type="submit">Send message</button>
+      <div class="hint">Your note goes only to the LANTERN operator. Please don't include passwords or sensitive personal info.</div>
+      <div id="cf-status" class="status"></div>
+    </form>
+  </div>
+
+  <footer>
+    <p><span class="gold">🏮</span> LANTERN · <a href="/">Back to the app</a> · <a href="/help">Guide</a> · <a href="/terms">Terms</a> · <a href="/donate">Support</a></p>
+  </footer>
+
+  <script>
+    (function () {
+      var form = document.getElementById("contact-form");
+      var btn = document.getElementById("cf-send");
+      var statusEl = document.getElementById("cf-status");
+
+      function setStatus(kind, text) {
+        statusEl.className = "status show " + kind;
+        statusEl.textContent = text;
+      }
+
+      form.addEventListener("submit", async function (e) {
+        e.preventDefault();
+        var message = document.getElementById("cf-message").value.trim();
+        if (message.length < 2) { setStatus("err", "Please write a message first."); return; }
+
+        var body = {
+          topic: document.getElementById("cf-topic").value,
+          name: document.getElementById("cf-name").value.trim(),
+          email: document.getElementById("cf-email").value.trim(),
+          message: message,
+          hp: document.getElementById("cf-company").value   // honeypot
+        };
+
+        btn.disabled = true; btn.textContent = "Sending…";
+        try {
+          var r = await fetch("/api/contact", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body)
+          });
+          if (!r.ok) {
+            var detail = "Something went wrong. Please try again.";
+            try { var j = await r.json(); if (j && j.detail) detail = j.detail; } catch (e2) {}
+            setStatus("err", detail);
+            btn.disabled = false; btn.textContent = "Send message";
+            return;
+          }
+          form.querySelectorAll("input, select, textarea, .btn, .hint").forEach(function (el) { el.style.display = "none"; });
+          setStatus("ok", "Thanks — your message is on its way. 🏮 If you left an email, I'll get back to you when I can.");
+        } catch (e3) {
+          setStatus("err", "Couldn't reach the server. Please check your connection and try again.");
+          btn.disabled = false; btn.textContent = "Send message";
+        }
+      });
+    })();
+  </script>
+</body>
+</html>
