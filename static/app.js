@@ -1875,6 +1875,7 @@ function init() {
   // auth form wiring (no-op visually unless accounts mode is on)
   $("#auth-form").addEventListener("submit", (e) => { e.preventDefault(); submitAuth(); });
   $("#auth-toggle").onclick = (e) => { e.preventDefault(); setAuthMode(state.authMode === "login" ? "signup" : "login"); };
+  ["#auth-age", "#auth-terms"].forEach((sel) => { const el = $(sel); if (el) el.onchange = syncSignupGate; });
   const lo = $("#logout-btn"); if (lo) lo.onclick = async () => { try { await api.logout(); } catch {} location.reload(); };
   const ib = $("#invite-btn"); if (ib) ib.onclick = createInviteFlow;
   const ab = $("#admin-btn"); if (ab) ab.onclick = openAdmin;
@@ -1914,6 +1915,17 @@ function setAuthMode(mode) {
   $("#auth-signup-only").style.display = signup ? "" : "none";
   $("#auth-toggle").textContent = signup ? "Have an account? Log in" : "Have an invite? Create an account";
   $("#auth-error").textContent = "";
+  syncSignupGate();
+}
+
+// Creating an account is gated on confirming 18+ AND agreeing to the Terms:
+// the Sign up button stays disabled until both boxes are ticked. (The server
+// enforces this too — this is just so it's obvious in the browser.)
+function syncSignupGate() {
+  const btn = $("#auth-submit"); if (!btn) return;
+  if (state.authMode !== "signup") { btn.disabled = false; return; }
+  const age = $("#auth-age"), terms = $("#auth-terms");
+  btn.disabled = !(age && age.checked && terms && terms.checked);
 }
 
 function showAuthOverlay() {
@@ -1929,7 +1941,12 @@ async function submitAuth() {
   const password = $("#auth-pass").value;
   try {
     if (state.authMode === "signup") {
-      await api.signup({ username, password, invite: $("#auth-invite").value.trim(), age_confirm: $("#auth-age").checked });
+      if (!$("#auth-age").checked || !$("#auth-terms").checked) {
+        err.textContent = "Please confirm you're 18 or older and agree to the Terms.";
+        return;
+      }
+      await api.signup({ username, password, invite: $("#auth-invite").value.trim(),
+                         age_confirm: $("#auth-age").checked, agree_terms: $("#auth-terms").checked });
     } else {
       await api.login({ username, password });
     }

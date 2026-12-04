@@ -1583,31 +1583,46 @@ def test_accounts():
         check("accounts: gated endpoint 401 when anon", admin.get("/api/characters").status_code == 401)
 
         # first signup bootstraps the admin (no invite needed)
-        r = admin.post("/api/signup", json={"username": "boss", "password": "hunter2pw", "age_confirm": True})
+        r = admin.post("/api/signup", json={"username": "boss", "password": "hunter2pw",
+                                            "age_confirm": True, "agree_terms": True})
         check("accounts: first signup becomes admin",
               r.status_code == 200 and r.json()["user"]["role"] == "admin", r.text[:160])
         check("accounts: session now authed", admin.get("/api/characters").status_code == 200)
+        # the agreement is recorded on the account (which version, and that they agreed)
+        from app import auth as _auth0
+        _boss = _auth0.find_user_by_username("boss") or {}
+        check("accounts: terms agreement recorded on signup",
+              _boss.get("agreed_terms") is True and _boss.get("terms_version") == _auth0.TERMS_VERSION
+              and isinstance(_boss.get("terms_agreed_at"), (int, float)), str(_boss.get("terms_version")))
 
-        # age gate + weak password guards
+        # age gate + terms gate + weak password guards
         check("accounts: age gate required",
               TestClient(main.app).post("/api/signup",
-                  json={"username": "noage", "password": "longenough", "age_confirm": False}).status_code == 400)
+                  json={"username": "noage", "password": "longenough",
+                        "age_confirm": False, "agree_terms": True}).status_code == 400)
+        check("accounts: terms agreement required",
+              TestClient(main.app).post("/api/signup",
+                  json={"username": "noterms", "password": "longenough",
+                        "age_confirm": True, "agree_terms": False}).status_code == 400)
 
         # admin mints a single-use invite; a second user needs it
         inv = admin.post("/api/invites").json()["invite"]["code"]
         alice = TestClient(main.app)
         check("accounts: signup without invite rejected",
-              alice.post("/api/signup", json={"username": "alice", "password": "wonderland", "age_confirm": True}).status_code == 400)
-        ok = alice.post("/api/signup", json={"username": "alice", "password": "wonderland", "invite": inv, "age_confirm": True})
+              alice.post("/api/signup", json={"username": "alice", "password": "wonderland",
+                                              "age_confirm": True, "agree_terms": True}).status_code == 400)
+        ok = alice.post("/api/signup", json={"username": "alice", "password": "wonderland", "invite": inv,
+                                             "age_confirm": True, "agree_terms": True})
         check("accounts: invited signup ok + role user",
               ok.status_code == 200 and ok.json()["user"]["role"] == "user", ok.text[:160])
         check("accounts: invite is single-use",
               TestClient(main.app).post("/api/signup",
-                  json={"username": "bob", "password": "builderbob", "invite": inv, "age_confirm": True}).status_code == 400)
+                  json={"username": "bob", "password": "builderbob", "invite": inv,
+                        "age_confirm": True, "agree_terms": True}).status_code == 400)
         check("accounts: duplicate username rejected",
               TestClient(main.app).post("/api/signup",
                   json={"username": "BOSS", "password": "whatever1", "invite": admin.post("/api/invites").json()["invite"]["code"],
-                        "age_confirm": True}).status_code == 400)
+                        "age_confirm": True, "agree_terms": True}).status_code == 400)
 
         # ISOLATION: the scope seam seals each user's stores from the others
         admin.post("/api/characters", json={"name": "AdminOnly", "description": "x"})
@@ -1651,7 +1666,8 @@ def test_accounts():
         check("admin: revoke invite ok", admin.post(f"/api/invites/{rcode}/revoke").status_code == 200)
         check("admin: revoked invite can't be used",
               TestClient(main.app).post("/api/signup",
-                  json={"username": "late", "password": "latepass1", "invite": rcode, "age_confirm": True}).status_code == 400)
+                  json={"username": "late", "password": "latepass1", "invite": rcode,
+                        "age_confirm": True, "agree_terms": True}).status_code == 400)
 
         # --- M3: per-user media isolation ------------------------------------
         alice = TestClient(main.app)   # M2 suspend/unsuspend killed her old session
@@ -1745,7 +1761,7 @@ def test_accounts():
         check("accounts: leading-dot username rejected (no folder collision)",
               TestClient(main.app).post("/api/signup",
                   json={"username": ".alice", "password": "password1", "invite": dotinv,
-                        "age_confirm": True}).status_code == 400)
+                        "age_confirm": True, "agree_terms": True}).status_code == 400)
         thr = TestClient(main.app)
         for _ in range(8):
             thr.post("/api/login", json={"username": "ghost", "password": "nope"})

@@ -28,6 +28,9 @@ from . import storage
 
 COOKIE = "lantern_session"
 SESSION_TTL = 60 * 60 * 24 * 30          # 30 days
+# Which version of the user agreement (static/terms.html) a new account agreed to.
+# Bump this whenever the Terms change materially so the record stays meaningful.
+TERMS_VERSION = "2026-12-04"
 _PBKDF2_ROUNDS = 200_000
 _USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,32}$")
 _INVITE_RE = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
@@ -97,8 +100,13 @@ def _valid_username(name: str) -> bool:
     return bool(_USERNAME_RE.match(name)) and not name.startswith(".") and not name.endswith(".")
 
 
-def signup(username, password, invite, age_confirmed) -> tuple[Optional[dict], Optional[str]]:
-    """Create an account. Returns (user, None) or (None, error-message)."""
+def signup(username, password, invite, age_confirmed, agreed_terms=False) -> tuple[Optional[dict], Optional[str]]:
+    """Create an account. Returns (user, None) or (None, error-message).
+
+    An account can't be created without confirming 18+ AND agreeing to the
+    Terms — both are enforced here, not just in the browser, and the agreement
+    (which version, and when) is recorded on the user.
+    """
     username = (username or "").strip()
     if not _valid_username(username):
         return None, "Username must be 3–32 characters: letters, numbers, . _ -"
@@ -106,6 +114,8 @@ def signup(username, password, invite, age_confirmed) -> tuple[Optional[dict], O
         return None, "Password must be at least 8 characters."
     if not age_confirmed:
         return None, "You must confirm you are 18 or older."
+    if not agreed_terms:
+        return None, "You must read and agree to the Terms to create an account."
     if find_user_by_username(username):
         return None, "That username is already taken."
 
@@ -128,9 +138,11 @@ def signup(username, password, invite, age_confirmed) -> tuple[Optional[dict], O
 
     salt, phash = hash_password(password)
     uid = storage.new_id()
+    now = time.time()
     user = {"id": uid, "username": username, "salt": salt, "password_hash": phash,
-            "role": role, "age_confirmed": True, "content_allowed": False,
-            "suspended": False, "created": time.time()}
+            "role": role, "age_confirmed": True,
+            "agreed_terms": True, "terms_version": TERMS_VERSION, "terms_agreed_at": now,
+            "content_allowed": False, "suspended": False, "created": now}
     storage.account_save("users", uid, user)
     if inv is not None:
         inv["used_by"] = uid

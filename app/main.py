@@ -198,6 +198,7 @@ class SignupReq(BaseModel):
     password: str = ""
     invite: str = ""
     age_confirm: bool = False
+    agree_terms: bool = False
 
 
 class LoginReq(BaseModel):
@@ -578,7 +579,8 @@ async def api_me(request: Request):
 async def api_signup(req: SignupReq, response: Response):
     if not auth.accounts_enabled():
         raise HTTPException(404, "Accounts are not enabled.")
-    user, err = auth.signup(req.username, req.password, req.invite, req.age_confirm)
+    user, err = auth.signup(req.username, req.password, req.invite,
+                            req.age_confirm, req.agree_terms)
     if err:
         raise HTTPException(400, err)
     _set_session_cookie(response, auth.create_session(user["id"]))
