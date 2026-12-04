@@ -700,6 +700,91 @@ def test_llm_backend():
         pass
 
 
+def test_cloud_stream_accounting():
+    import asyncio
+    from unittest.mock import patch
+
+    import httpx
+
+    from app import llm
+
+    async def exercise():
+        waiting = asyncio.Event()
+        calls = []
+
+        class Stream(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                yield b'data: {"choices":[{"delta":{"content":"Hello"}}]}\n\n'
+                if outcome == "cancel":
+                    waiting.set()
+                    await asyncio.Event().wait()
+                if outcome == "failure":
+                    raise httpx.ReadError("provider connection dropped")
+                if outcome == "success":
+                    yield b'data: {"usage":{"prompt_tokens":5,"completion_tokens":2}}\n\n'
+                yield b'data: [DONE]\n\n'
+
+        def respond(request):
+            calls.append(json.loads(request.content))
+            if outcome == "rejected":
+                return httpx.Response(429, text="rate limited")
+            return httpx.Response(200, stream=Stream())
+
+        client_class = httpx.AsyncClient
+
+        def client(**kwargs):
+            return client_class(transport=httpx.MockTransport(respond), **kwargs)
+
+        def stream():
+            return llm.stream_chat([{"role": "user", "content": "Hello"}], {},
+                                   "test-model", "unused")
+
+        with tempfile.TemporaryDirectory() as data, patch.object(storage, "DATA", Path(data)), \
+                patch.object(llm.httpx, "AsyncClient", client), \
+                patch.dict(os.environ, {"RP_MODEL_BACKEND": "openai", "RP_MONTHLY_TOKEN_CAP": "1"}):
+            outcome = "cancel"
+            interrupted = stream()
+            await anext(interrupted)
+            held = llm.usage_this_month()
+            check("stream usage: allowance is recorded before final usage",
+                  held[0] > 0 and held[1] >= DEFAULTS["num_predict"] and
+                  calls[0].get("max_tokens") == DEFAULTS["num_predict"], repr(held))
+            task = asyncio.create_task(anext(interrupted))
+            await waiting.wait()
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+            check("stream usage: cancellation retains allowance", llm.usage_this_month() == held)
+            try:
+                await anext(stream())
+            except llm.LLMError as e:
+                blocked = "cap reached" in str(e)
+            else:
+                blocked = False
+            check("stream usage: later request is blocked before dispatch", blocked and len(calls) == 1)
+
+            os.environ["RP_MONTHLY_TOKEN_CAP"] = "0"
+            for outcome in ("success", "rejected", "failure", "missing"):
+                before = llm.usage_this_month()
+                try:
+                    events = [event async for event in stream()]
+                except (llm.LLMError, httpx.ReadError):
+                    events = []
+                after = llm.usage_this_month()
+                delta = tuple(a - b for a, b in zip(after, before))
+                if outcome == "success":
+                    check("stream usage: final counts replace the allowance exactly once",
+                          delta == (5, 2) and events[-1].get("prompt_tokens") == 5, repr(delta))
+                elif outcome == "rejected":
+                    check("stream usage: provider rejection releases allowance", delta == (0, 0), repr(delta))
+                else:
+                    check(f"stream usage: {outcome} keeps the allowance", delta == held, repr(delta))
+
+    asyncio.run(asyncio.wait_for(exercise(), timeout=5))
+
+
 def test_storage_scope():
     # default (unscoped) layout is unchanged — writes stay flat under data/
     c0 = storage.save_character({"name": "Default Char", "description": "d"})
@@ -1768,7 +1853,7 @@ def main():
                test_storage_atomic, test_storage_id_safety, test_memory_logic,
                test_relationship_logic, test_objectives_logic, test_writing_quality,
                test_card_sections, test_gm_preset, test_chapters, test_vault_logic,
-               test_worldvault_logic, test_llm_backend, test_storage_scope,
+               test_worldvault_logic, test_llm_backend, test_cloud_stream_accounting, test_storage_scope,
                test_integration, test_accounts]:
         try:
             fn()
