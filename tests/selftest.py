@@ -1549,6 +1549,44 @@ def test_integration():
             os.environ.pop(k, None)
 
 
+def test_story_lock_lifecycle():
+    import asyncio
+    from app import main
+
+    async def verify():
+        sid = "shared-story-id"
+        with storage.using_scope("lock-test-other"):
+            storage.save_story({"id": sid, "title": "Other account"})
+            other_lock = main._lock(sid)
+
+        with storage.using_scope("lock-test-owner"):
+            storage.save_story({"id": sid, "title": "Owner's story"})
+            owner_lock = main._lock(sid)
+            check("story lock: same ID in separate accounts uses separate locks",
+                  owner_lock is not other_lock)
+            async with owner_lock:
+                delete = asyncio.create_task(main.remove_story(sid))
+                waiting = asyncio.create_task(owner_lock.acquire())
+                await asyncio.sleep(0)  # both tasks get a chance to acquire
+                check("story lock: delete waits for active work",
+                      not delete.done() and storage.get_story(sid) is not None)
+
+            await delete
+            await waiting
+            try:
+                check("story lock: delete preserves the lock used by queued work",
+                      main._lock(sid) is owner_lock)
+                check("story lock: owner's story stays deleted", storage.get_story(sid) is None)
+            finally:
+                owner_lock.release()
+
+        with storage.using_scope("lock-test-other"):
+            check("story lock: delete leaves the other account's story intact",
+                  storage.get_story(sid)["title"] == "Other account" and main._lock(sid) is other_lock)
+
+    asyncio.run(asyncio.wait_for(verify(), timeout=5))
+
+
 def test_accounts():
     """Phase 1 M1: accounts + per-user isolation (dormant unless LANTERN_ACCOUNTS)."""
     import app.main as main
@@ -1769,7 +1807,7 @@ def main():
                test_relationship_logic, test_objectives_logic, test_writing_quality,
                test_card_sections, test_gm_preset, test_chapters, test_vault_logic,
                test_worldvault_logic, test_llm_backend, test_storage_scope,
-               test_integration, test_accounts]:
+               test_integration, test_story_lock_lifecycle, test_accounts]:
         try:
             fn()
         except Exception as e:
