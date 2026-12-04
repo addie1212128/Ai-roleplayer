@@ -22,6 +22,8 @@ import os
 import re
 import secrets
 import time
+from collections import OrderedDict
+from time import monotonic
 from typing import Optional
 
 from . import storage
@@ -140,36 +142,70 @@ def signup(username, password, invite, age_confirmed) -> tuple[Optional[dict], O
 
 
 # ---- login throttle (brute-force guard; in-memory, per process) -------------
-_LOGIN_FAILS: dict = {}
 _LOGIN_MAX = 8            # failed attempts allowed per window
 _LOGIN_WINDOW = 300.0     # 5 minutes
-_LOGIN_MAXKEYS = 4096     # cap the map so a spray of unique usernames can't grow it unbounded
+_LOGIN_MAXKEYS = 4096
+_LOGIN_PRUNE_BATCH = 8
+_LOGIN_FAILS: OrderedDict[str | int, list[float]] = OrderedDict()
+_LOGIN_OVERFLOW: list[list[float]] = [[] for _ in range(64)]
+
+
+def _login_key(username: str) -> str | int:
+    key = (username or "").strip().lower()
+    # Store a fixed-size fingerprint for overlong names, which cannot sign up.
+    return key if len(key) <= 32 else hash(key)
+
+
+def _prune_login_failures(cutoff: float) -> None:
+    # Ordered by most recent failure, oldest first. Once the head is active,
+    # all later entries are active too. Leave any extra expired keys for later.
+    for _ in range(_LOGIN_PRUNE_BATCH):
+        if not _LOGIN_FAILS or next(iter(_LOGIN_FAILS.values()))[-1] > cutoff:
+            break
+        _LOGIN_FAILS.popitem(last=False)
+
+
+def _recent_login_hits(hits: list[float], cutoff: float) -> list[float]:
+    return [t for t in hits if t > cutoff]
 
 
 def login_blocked(username: str) -> bool:
-    key = (username or "").strip().lower()
-    hits = [t for t in _LOGIN_FAILS.get(key, []) if t > time.time() - _LOGIN_WINDOW]
-    if hits:
-        _LOGIN_FAILS[key] = hits
-    else:
-        _LOGIN_FAILS.pop(key, None)   # drop a fully-expired key instead of keeping an empty list
-    return len(hits) >= _LOGIN_MAX
+    key = _login_key(username)
+    cutoff = monotonic() - _LOGIN_WINDOW
+    _prune_login_failures(cutoff)
+    hits = _LOGIN_FAILS.get(key)
+    if hits is not None:
+        if hits[-1] > cutoff:
+            return len(_recent_login_hits(hits, cutoff)) >= _LOGIN_MAX
+        del _LOGIN_FAILS[key]
+    return len(_recent_login_hits(_LOGIN_OVERFLOW[hash(key) % len(_LOGIN_OVERFLOW)],
+                                  cutoff)) >= _LOGIN_MAX
 
 
 def note_login_failure(username: str) -> None:
-    key = (username or "").strip().lower()
-    now = time.time()
-    _LOGIN_FAILS.setdefault(key, []).append(now)
-    if len(_LOGIN_FAILS) > _LOGIN_MAXKEYS:
-        # Sweep out keys whose attempts have all aged out, so a flood of distinct
-        # usernames can't grow the map without bound.
-        cutoff = now - _LOGIN_WINDOW
-        for k in [k for k, v in _LOGIN_FAILS.items() if not any(t > cutoff for t in v)]:
-            _LOGIN_FAILS.pop(k, None)
+    key = _login_key(username)
+    now = monotonic()
+    cutoff = now - _LOGIN_WINDOW
+    hits = _LOGIN_FAILS.get(key)
+    if hits is None:
+        bucket = hash(key) % len(_LOGIN_OVERFLOW)
+        hits = _recent_login_hits(_LOGIN_OVERFLOW[bucket], cutoff)
+        # Keep using an active bucket even if space opens up, so misses can't
+        # bypass an existing throttle by moving into the primary map.
+        if hits or len(_LOGIN_FAILS) >= _LOGIN_MAXKEYS:
+            if len(hits) < _LOGIN_MAX:
+                hits.append(now)
+            _LOGIN_OVERFLOW[bucket] = hits
+            return
+    hits = _recent_login_hits(hits, cutoff)
+    if len(hits) < _LOGIN_MAX:
+        hits.append(now)
+        _LOGIN_FAILS[key] = hits
+        _LOGIN_FAILS.move_to_end(key)
 
 
 def note_login_success(username: str) -> None:
-    _LOGIN_FAILS.pop((username or "").strip().lower(), None)
+    _LOGIN_FAILS.pop(_login_key(username), None)
 
 
 def authenticate(username, password) -> Optional[dict]:
