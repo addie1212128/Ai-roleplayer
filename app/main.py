@@ -839,8 +839,12 @@ async def chat(req: ChatReq):
                 assemble_char = context.build_scene_character(character, members)
             else:
                 assemble_char = character
-            built = context.assemble_prompt(ctx_story, assemble_char, persona, lorebook,
-                                            settings, rag_block=rag_block)
+            try:
+                built = context.assemble_prompt(ctx_story, assemble_char, persona, lorebook,
+                                                settings, rag_block=rag_block)
+            except context.PromptTemplateTooLarge as e:
+                yield _sse({"error": str(e)})
+                return
             messages = built["messages"]
             if action == "continue":
                 messages.append({"role": "system", "content": (
@@ -980,7 +984,10 @@ async def debug_prompt(story_id: str):
         raise HTTPException(404, "Story not found")
     character, persona, lorebook = _resolve_actors(story)
     settings = effective_settings(story, {}, character.get("default_settings"))
-    return context.assemble_prompt(story, character, persona, lorebook, settings)
+    try:
+        return context.assemble_prompt(story, character, persona, lorebook, settings)
+    except context.PromptTemplateTooLarge as e:
+        raise HTTPException(400, str(e)) from e
 
 
 # --- characters ---------------------------------------------------------------
