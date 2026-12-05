@@ -473,6 +473,32 @@ def test_world_sections():
           "[SETTING]" not in bare["messages"][0]["content"] and "[RULES]" not in bare["messages"][0]["content"])
 
 
+def test_hard_limits():
+    # Hard limits are ABSOLUTE rules: injected late (highest salience) and ALWAYS,
+    # even with intimate content off, since a limit can only make a scene safer.
+    character = {"name": "Mara", "description": "an innkeeper",
+                 "hard_limits": "Never choked. {{char}} is never shared with another partner."}
+    story = {"messages": [{"role": "user", "content": "hello"}]}
+    built = context.assemble_prompt(story, character, None, None, {"num_ctx": 8192})
+    msgs = built["messages"]
+    joined = "\n".join(m["content"] for m in msgs)
+    check("hard limits: absolute-rules block injected + {{char}} resolved",
+          "HARD LIMITS" in joined and "Mara is never shared with another partner" in joined
+          and "Never choked" in joined, joined[-500:])
+    # Injected late: it sits after the last user turn (near the generation point).
+    last_user = max(i for i, m in enumerate(msgs) if m["role"] == "user")
+    hl_idx = max(i for i, m in enumerate(msgs) if "HARD LIMITS" in m["content"])
+    check("hard limits: placed after the last user message (late/high salience)", hl_idx > last_user)
+    # Always-on: still injected when intimate content is disabled.
+    off = context.assemble_prompt(story, character, None, None, {"num_ctx": 8192, "content_allowed": False})
+    check("hard limits: present even when content is off",
+          any("HARD LIMITS" in m["content"] for m in off["messages"]))
+    # Absent when none set.
+    bare = context.assemble_prompt(story, {"name": "Mara"}, None, None, {"num_ctx": 8192})
+    check("hard limits: no block when none set",
+          not any("HARD LIMITS" in m["content"] for m in bare["messages"]))
+
+
 def test_gm_preset():
     p = ROOT / "presets" / "characters" / "gm-valen.json"
     check("preset: gm-valen bundled", p.exists())
@@ -1826,7 +1852,7 @@ def main():
                test_cards, test_rag, test_paper_features, test_ban_phrases,
                test_storage_atomic, test_storage_id_safety, test_memory_logic,
                test_relationship_logic, test_objectives_logic, test_writing_quality,
-               test_card_sections, test_world_sections, test_gm_preset, test_chapters, test_vault_logic,
+               test_card_sections, test_world_sections, test_hard_limits, test_gm_preset, test_chapters, test_vault_logic,
                test_worldvault_logic, test_llm_backend, test_storage_scope,
                test_integration, test_accounts]:
         try:

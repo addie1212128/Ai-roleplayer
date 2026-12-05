@@ -154,6 +154,7 @@ class Character(BaseModel):
     npcs: str = ""
     extra_notes: str = ""
     world: str = ""          # optional "world" label for the light world-switcher
+    hard_limits: str = ""    # absolute, non-negotiable rules the AI must never break
 
 
 class StoryCreate(BaseModel):

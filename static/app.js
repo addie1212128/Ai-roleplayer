@@ -987,7 +987,8 @@ function openCharModal(char) {
   lbSel.innerHTML = `<option value="">None</option>` + state.lorebooks.map((b) => `<option value="${b.id}">${escapeHtml(b.name)}</option>`).join("");
   lbSel.value = g("lorebook_id");
   const pf = { "c-age": "age", "c-gender": "gender", "c-career": "career", "c-aspiration": "aspiration", "c-traits": "traits", "c-skills": "skills", "c-speech": "speech_style", "c-relationships": "relationships", "c-living": "living",
-    "c-about-user": "about_user", "c-intimate": "intimate", "c-extra-notes": "extra_notes", "c-world": "world" };
+    "c-about-user": "about_user", "c-intimate": "intimate", "c-extra-notes": "extra_notes", "c-world": "world",
+    "c-hard-limits": "hard_limits" };
   for (const [id, key] of Object.entries(pf)) $("#" + id).value = g(key);
   if (!char && state.activeWorld) $("#c-world").value = state.activeWorld;   // new character inherits the active world
   const ds = (char && char.default_settings) || {};
@@ -1040,6 +1041,7 @@ async function saveCharFromModal() {
     about_user: $("#c-about-user").value.trim(), intimate: $("#c-intimate").value.trim(),
     extra_notes: $("#c-extra-notes").value.trim(),
     world: $("#c-world").value.trim(),
+    hard_limits: $("#c-hard-limits").value.trim(),
     default_settings: Object.keys(ds).length ? ds : null,
   };
   await api.saveCharacter(char);

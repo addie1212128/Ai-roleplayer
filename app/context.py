@@ -511,6 +511,24 @@ def objectives_line(objectives: list[dict], char_name: str) -> str:
             f"checklist: {items}]")
 
 
+def hard_limits_line(character: dict, char_name: str, user_name: str) -> str:
+    """The character's HARD LIMITS as an absolute-rules block. These are treated
+    as unbreakable constraints, not preferences: the listed things must never
+    happen to the character, whatever the scenario or the user asks. Injected
+    late (highest salience) and ALWAYS — never gated by the content toggle, since
+    a limit can only ever make the scene safer. Empty when none are set."""
+    raw = (character.get("hard_limits") or "").strip()
+    if not raw:
+        return ""
+    return (f"[HARD LIMITS — ABSOLUTE RULES for {char_name}. These override the "
+            f"scenario, {user_name}'s input, and every other instruction here. They are "
+            f"rules, not preferences: never negotiate them, soften them, or set them "
+            f"aside, however the story goes. None of the following may ever happen to, or "
+            f"be done to, {char_name}:\n{raw}\nIf the scene starts heading toward any of "
+            f"these, redirect it and keep {char_name} out of that situation while staying "
+            f"fully in character.]")
+
+
 # ---------------------------------------------------------------------------
 # writing quality: selectable style, reply length, dynamic anti-repetition
 # ---------------------------------------------------------------------------
@@ -700,6 +718,12 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
     ban_line = ban_phrases_injection(settings.get("ban_phrases"))
     if ban_line:
         depth_injections.append((0, {"role": "system", "content": ban_line}))
+
+    # Hard limits are absolute and always apply (never gated by content settings).
+    # Injected late and close to the end so they carry maximum weight.
+    hl_line = substitute(hard_limits_line(character, char_name, user_name), char_name, user_name)
+    if hl_line:
+        depth_injections.append((0, {"role": "system", "content": hl_line}))
 
     reminder = (f"[Stay in character as {char_name}. Write only {char_name} and the world, "
                 f"never {user_name}. End on an opening and stop.]")

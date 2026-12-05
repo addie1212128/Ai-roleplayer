@@ -168,6 +168,10 @@ details { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px
 details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 details[open] { padding-bottom: 12px; }
 details > .field, details > .row { margin-top: 10px; }
+/* Hard limits read as a safety control: danger-tinted left rail. */
+details.char-hard-limits { border-left: 3px solid var(--danger);
+  background: color-mix(in srgb, var(--danger) 7%, transparent); }
+details.char-hard-limits summary { color: var(--text); font-weight: 600; }
 
 /* ---------- Buttons ---------- */
 button { cursor: pointer; font: inherit; border-radius: 8px; border: 1px solid var(--border); padding: 8px 14px; background: var(--panel-2); color: var(--text); }
