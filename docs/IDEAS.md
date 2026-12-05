@@ -17,6 +17,15 @@ and uses it everywhere. LANTERN already does this for Characters and Worlds; the
 ideas make our components richer, add new types (Items, Locations), and link them
 together.
 
+**Progress (2026-12-05):**
+- ✅ Theme 4 — **Hard Limits** per character (shipped: absolute-rules block,
+  always-on, late injection).
+- ✅ Theme 3 — **richer character fields** (shipped: Role, Pronouns, Character
+  type, Aliases, Abilities/Weaknesses/Motives/Fears, Tone, random-name dice).
+  *Still open in Theme 3:* structured Appearance dropdowns + visibility toggles,
+  and Life Status.
+- Next up: Items component (Theme 1), then Relationships/linking (Theme 5).
+
 ### Theme 1 — Items / Objects as a component ⭐ (NEW to LANTERN)
 A recurring object, outfit, weapon, or companion you define once so it stays the
 same every time it appears (same look, powers, quirks).
