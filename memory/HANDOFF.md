@@ -17,10 +17,14 @@ From ~88 screenshots of My Spicy Vanilla's component system. Shipped so far:
 - ✅ **Items component** — new sidebar box + editor with the full categorized type
   taxonomy; keyword-triggered, world-filtered `[ITEM]` cards (context.py
   `scan_items`), stored under data/items, CRUD at /api/items.
+- ✅ **Relationships (v1)** — a character links to other characters/items with a
+  free-text relation (`links` on Character; main.py `_resolve_links`/`_with_links`
+  resolve names fresh; context.py `relationships_block` injects "[How X is
+  connected …]"). Directional; editor section "🔗 Relationships".
 
-Next candidates (owner's pick): Relationships/linking (Theme 5, the big one),
-richer Locations (Theme 2), or remaining Theme 3 (Appearance dropdowns + visibility
-toggles, Life Status). See docs/IDEAS.md "Progress" + appendices for the taxonomies.
+Next candidates (owner's pick): Social Groups (finishes Theme 5), richer Locations
+(Theme 2), or remaining Theme 3 (Appearance dropdowns + visibility toggles, Life
+Status). See docs/IDEAS.md "Progress" + appendices for the taxonomies.
 
 ## Contact form — admin inbox
 Public /contact form → saved to the global store → Admin dashboard → Messages
