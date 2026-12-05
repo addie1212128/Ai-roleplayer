@@ -3,13 +3,35 @@
 LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod via the
 SSH tunnel, built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
-## Next: work the owner's roadmap — `docs/ROADMAP.md`
-Five items set 2026-12-03 (bedtime): (1) donation page → PayPal, (2) user agreement,
-(3) help page, (4) world-switcher UI — note the per-user separation is already built,
-so this is mostly UI, (5) move the Obsidian vault onto the incoming UGREEN NAS when it
-arrives (~next week).
+## Bedtime roadmap (set 2026-12-03) — 4 of 5 DONE
+(1) donation page → PayPal ✅, (2) user agreement ✅ (and it's a real signup gate),
+(3) help page ✅, (4) world-switcher UI ✅. Only (5) is left: move the Obsidian vault
+onto the UGREEN NASync DXP2800 + 14TB when it arrives (~this week) — waits on hardware.
+
+## Borrowed-ideas backlog — `docs/IDEAS.md`
+From ~88 screenshots of My Spicy Vanilla's component system. Shipped so far:
+- ✅ **Hard Limits** per character — absolute, always-on rules the AI can't break
+  (context.py `hard_limits_line`, late depth-0 injection).
+- ✅ **Richer character fields** — Role, Pronouns, Character type, Aliases,
+  Abilities/Weaknesses/Motives/Fears, Tone, random-name dice.
+- ✅ **Items component** — new sidebar box + editor with the full categorized type
+  taxonomy; keyword-triggered, world-filtered `[ITEM]` cards (context.py
+  `scan_items`), stored under data/items, CRUD at /api/items.
+
+Next candidates (owner's pick): Relationships/linking (Theme 5, the big one),
+richer Locations (Theme 2), or remaining Theme 3 (Appearance dropdowns + visibility
+toggles, Life Status). See docs/IDEAS.md "Progress" + appendices for the taxonomies.
+
+## Contact form — admin inbox
+Public /contact form → saved to the global store → Admin dashboard → Messages
+(unread count, mark-read, reply-by-email, delete). Endpoints /api/contact +
+/api/admin/contacts.
 
 ## RAG — DONE (2026-12-04)
-`nomic-embed-text` is now pulled on the RunPod pod — confirmed both models present and
-`/api/embed` returns real vectors. In-chat long-memory recall is live; vault/world
-recall activates automatically as the vault fills. No further action needed.
+`nomic-embed-text` is pulled on the RunPod pod — both models present, `/api/embed`
+returns real vectors. In-chat long-memory recall is live; vault/world recall
+activates automatically as the vault fills. No further action needed.
+
+## Deploy
+`cd /opt/lantern && sudo -u lantern git pull && sudo systemctl restart lantern`,
+then hard-refresh. Branch: `claude/roleplay-story-bot-v6twol` (also the repo default).
