@@ -24,7 +24,11 @@ together.
   type, Aliases, Abilities/Weaknesses/Motives/Fears, Tone, random-name dice).
   *Still open in Theme 3:* structured Appearance dropdowns + visibility toggles,
   and Life Status.
-- Next up: Items component (Theme 1), then Relationships/linking (Theme 5).
+- ✅ Theme 1 — **Items component** (shipped: own sidebar box + editor with the
+  full categorized type taxonomy; keyword-triggered, world-filtered [ITEM] cards
+  that keep an object consistent whenever it's mentioned).
+- Next up: Relationships/linking (Theme 5), richer Locations (Theme 2), or the
+  remaining Theme 3 bits (Appearance dropdowns, Life Status).
 
 ### Theme 1 — Items / Objects as a component ⭐ (NEW to LANTERN)
 A recurring object, outfit, weapon, or companion you define once so it stays the
