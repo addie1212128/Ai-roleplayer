@@ -29,10 +29,13 @@ together.
   that keep an object consistent whenever it's mentioned).
 - ✅ Theme 5 — **Relationships (v1)** (shipped: a character can link to other
   characters & items with a free-text relation; names resolve fresh; injected as
-  "[How X is connected …]" when that character writes). *Still open in Theme 5:*
-  **Social Groups** as a component type, and reciprocal/graph views.
-- Next up: richer Locations (Theme 2), remaining Theme 3 (Appearance dropdowns,
-  Life Status), or Social Groups.
+  "[How X is connected …]" when that character writes).
+- ✅ Theme 5 — **Social Groups** (shipped: factions/families/guilds component with
+  a type, description, world, and character members; injected as "[X's groups &
+  allegiances …]" when a member writes). *Still open in Theme 5:* reciprocal/graph
+  views of relationships.
+- Next up: richer Locations (Theme 2), or remaining Theme 3 (Appearance dropdowns
+  + visibility toggles, Life Status).
 
 ### Theme 1 — Items / Objects as a component ⭐ (NEW to LANTERN)
 A recurring object, outfit, weapon, or companion you define once so it stays the

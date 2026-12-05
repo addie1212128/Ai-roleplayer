@@ -18,13 +18,17 @@ From ~88 screenshots of My Spicy Vanilla's component system. Shipped so far:
   taxonomy; keyword-triggered, world-filtered `[ITEM]` cards (context.py
   `scan_items`), stored under data/items, CRUD at /api/items.
 - ✅ **Relationships (v1)** — a character links to other characters/items with a
-  free-text relation (`links` on Character; main.py `_resolve_links`/`_with_links`
+  free-text relation (`links` on Character; main.py `_resolve_links`/`_enrich_char`
   resolve names fresh; context.py `relationships_block` injects "[How X is
   connected …]"). Directional; editor section "🔗 Relationships".
+- ✅ **Social Groups** — factions/families/guilds component (data/groups, CRUD at
+  /api/groups) with character members; main.py `_resolve_groups` + context.py
+  `groups_block` inject "[X's groups & allegiances …]" when a member writes.
+  Sidebar "Groups" box + editor with a member checklist.
 
-Next candidates (owner's pick): Social Groups (finishes Theme 5), richer Locations
-(Theme 2), or remaining Theme 3 (Appearance dropdowns + visibility toggles, Life
-Status). See docs/IDEAS.md "Progress" + appendices for the taxonomies.
+Next candidates (owner's pick): richer Locations (Theme 2), remaining Theme 3
+(Appearance dropdowns + visibility toggles, Life Status), or a reciprocal/graph
+view of relationships. See docs/IDEAS.md "Progress" + appendices.
 
 ## Contact form — admin inbox
 Public /contact form → saved to the global store → Admin dashboard → Messages
