@@ -139,11 +139,20 @@ class Character(BaseModel):
     # Optional structured profile (SimsChat three-tier: pre-defined / personal / social)
     age: str = ""
     gender: str = ""
+    pronouns: str = ""
+    role: str = ""              # role in the story (e.g. bartender, rival, mentor)
+    character_type: str = ""    # Main (default/blank) / Supporting / Antagonist / Background
+    aliases: str = ""           # also-known-as / nicknames the AI should recognize
     career: str = ""
     aspiration: str = ""
     traits: str = ""
     skills: str = ""
+    abilities: str = ""         # strengths & flaws
+    weaknesses: str = ""
+    motives: str = ""
+    fears: str = ""
     speech_style: str = ""
+    tone: str = ""
     relationships: str = ""
     living: str = ""
     # Longer, free-form card sections (GM / worldbuilding style)

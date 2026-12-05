@@ -202,7 +202,20 @@
         </label>
         <label class="field" style="flex:1">
           <span>Name</span>
-          <input id="c-name" type="text" placeholder="e.g. Captain Vale" />
+          <div class="row" style="gap:6px">
+            <input id="c-name" type="text" placeholder="e.g. Captain Vale" style="flex:1" />
+            <button id="c-name-dice" class="ghost" type="button" title="Suggest a random name" style="flex:0 0 auto">🎲</button>
+          </div>
+        </label>
+      </div>
+      <div class="row">
+        <label class="field" style="flex:1">
+          <span>Role <em>(in the story — e.g. bartender, rival, mentor)</em></span>
+          <input id="c-role" type="text" placeholder="e.g. Personal assistant" />
+        </label>
+        <label class="field" style="flex:0 0 150px">
+          <span>Pronouns</span>
+          <input id="c-pronouns" type="text" placeholder="she/her" />
         </label>
       </div>
       <label class="field">
@@ -265,12 +278,35 @@
           <label class="field" style="flex:1"><span>Gender</span><input id="c-gender" type="text" /></label>
         </div>
         <div class="row">
+          <label class="field" style="flex:1">
+            <span>Character type <em>(how much to feature them)</em></span>
+            <select id="c-ctype">
+              <option value="">Main character</option>
+              <option value="Supporting character">Supporting character</option>
+              <option value="Antagonist">Antagonist</option>
+              <option value="Background character">Background character</option>
+            </select>
+          </label>
+          <label class="field" style="flex:1"><span>Also known as <em>(aliases / nicknames)</em></span><input id="c-aliases" type="text" placeholder="comma-separated" /></label>
+        </div>
+        <div class="row">
           <label class="field" style="flex:1"><span>Career</span><input id="c-career" type="text" /></label>
           <label class="field" style="flex:1"><span>Aspiration</span><input id="c-aspiration" type="text" /></label>
         </div>
         <label class="field"><span>Traits <em>(comma-separated)</em></span><input id="c-traits" type="text" /></label>
         <label class="field"><span>Skills <em>(comma-separated)</em></span><input id="c-skills" type="text" /></label>
-        <label class="field"><span>Speech style <em>(idiomatic tone / verbal tics)</em></span><input id="c-speech" type="text" /></label>
+        <div class="row">
+          <label class="field" style="flex:1"><span>Abilities <em>(special skills, powers)</em></span><input id="c-abilities" type="text" /></label>
+          <label class="field" style="flex:1"><span>Weaknesses <em>(vulnerabilities, flaws)</em></span><input id="c-weaknesses" type="text" /></label>
+        </div>
+        <div class="row">
+          <label class="field" style="flex:1"><span>Motives <em>(goals, what drives them)</em></span><input id="c-motives" type="text" /></label>
+          <label class="field" style="flex:1"><span>Fears <em>(what scares them)</em></span><input id="c-fears" type="text" /></label>
+        </div>
+        <div class="row">
+          <label class="field" style="flex:1"><span>Speech style <em>(idiomatic tone / verbal tics)</em></span><input id="c-speech" type="text" /></label>
+          <label class="field" style="flex:1"><span>Tone <em>(e.g. warm, sarcastic, formal)</em></span><input id="c-tone" type="text" /></label>
+        </div>
         <label class="field"><span>Relationships</span><textarea id="c-relationships" rows="2"></textarea></label>
         <label class="field"><span>Living situation</span><input id="c-living" type="text" /></label>
       </details>

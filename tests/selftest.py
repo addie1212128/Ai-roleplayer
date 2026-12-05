@@ -96,6 +96,31 @@ def test_paper_features():
     check("paper: no profile labels when empty", "Career:" not in plain["messages"][0]["content"])
 
 
+def test_character_fields():
+    # New structured character fields render as labeled [CHARACTER] profile lines.
+    character = {"name": "Alexander", "description": "a personal assistant",
+                 "role": "Personal assistant", "pronouns": "he/him",
+                 "character_type": "Antagonist", "aliases": "Alex, Xander",
+                 "abilities": "sharp memory", "weaknesses": "stubborn",
+                 "motives": "wants the promotion", "fears": "being forgotten",
+                 "tone": "dry, sardonic"}
+    built = context.assemble_prompt({"messages": [{"role": "user", "content": "hi"}]},
+                                    character, None, None, {"num_ctx": 8192})
+    sysmsg = built["messages"][0]["content"]
+    for label, val in [("Role", "Personal assistant"), ("Pronouns", "he/him"),
+                       ("Character type", "Antagonist"), ("Also known as", "Alex, Xander"),
+                       ("Abilities", "sharp memory"), ("Weaknesses", "stubborn"),
+                       ("Motives", "wants the promotion"), ("Fears", "being forgotten"),
+                       ("Tone", "dry, sardonic")]:
+        check(f"char field: {label} rendered", f"{label}: {val}" in sysmsg, sysmsg[:700])
+    # Empty character_type (= Main, the default) and blank fields add no stray labels.
+    plain = context.assemble_prompt({"messages": []}, {"name": "Q", "description": "d"},
+                                    None, None, {"num_ctx": 8192})
+    pc = plain["messages"][0]["content"]
+    check("char field: no labels when empty",
+          "Role:" not in pc and "Character type:" not in pc and "Tone:" not in pc)
+
+
 def test_ban_phrases():
     # parser: newline-split, case-insensitive dedupe, blanks dropped, and a
     # phrase may contain commas (so the classic "not X, but Y" survives intact).
@@ -1849,7 +1874,7 @@ def main():
     for fn in [test_samplers, test_strip_think, test_substitute, test_examples,
                test_lorebook, test_assemble_order_and_budget, test_splice_depth,
                test_macro_resolution, test_depth_zero_and_est, test_cards_hardening,
-               test_cards, test_rag, test_paper_features, test_ban_phrases,
+               test_cards, test_rag, test_paper_features, test_character_fields, test_ban_phrases,
                test_storage_atomic, test_storage_id_safety, test_memory_logic,
                test_relationship_logic, test_objectives_logic, test_writing_quality,
                test_card_sections, test_world_sections, test_hard_limits, test_gm_preset, test_chapters, test_vault_logic,

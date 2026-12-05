@@ -987,6 +987,8 @@ function openCharModal(char) {
   lbSel.innerHTML = `<option value="">None</option>` + state.lorebooks.map((b) => `<option value="${b.id}">${escapeHtml(b.name)}</option>`).join("");
   lbSel.value = g("lorebook_id");
   const pf = { "c-age": "age", "c-gender": "gender", "c-career": "career", "c-aspiration": "aspiration", "c-traits": "traits", "c-skills": "skills", "c-speech": "speech_style", "c-relationships": "relationships", "c-living": "living",
+    "c-pronouns": "pronouns", "c-role": "role", "c-ctype": "character_type", "c-aliases": "aliases",
+    "c-abilities": "abilities", "c-weaknesses": "weaknesses", "c-motives": "motives", "c-fears": "fears", "c-tone": "tone",
     "c-about-user": "about_user", "c-intimate": "intimate", "c-extra-notes": "extra_notes", "c-world": "world",
     "c-hard-limits": "hard_limits" };
   for (const [id, key] of Object.entries(pf)) $("#" + id).value = g(key);
@@ -1034,9 +1036,14 @@ async function saveCharFromModal() {
     alternate_greetings: parseAltGreetings($("#c-altgreet").value),
     avatar_image: state.editingCharImage,
     age: $("#c-age").value.trim(), gender: $("#c-gender").value.trim(),
+    pronouns: $("#c-pronouns").value.trim(), role: $("#c-role").value.trim(),
+    character_type: $("#c-ctype").value, aliases: $("#c-aliases").value.trim(),
     career: $("#c-career").value.trim(), aspiration: $("#c-aspiration").value.trim(),
     traits: $("#c-traits").value.trim(), skills: $("#c-skills").value.trim(),
-    speech_style: $("#c-speech").value.trim(), relationships: $("#c-relationships").value.trim(),
+    abilities: $("#c-abilities").value.trim(), weaknesses: $("#c-weaknesses").value.trim(),
+    motives: $("#c-motives").value.trim(), fears: $("#c-fears").value.trim(),
+    speech_style: $("#c-speech").value.trim(), tone: $("#c-tone").value.trim(),
+    relationships: $("#c-relationships").value.trim(),
     living: $("#c-living").value.trim(),
     about_user: $("#c-about-user").value.trim(), intimate: $("#c-intimate").value.trim(),
     extra_notes: $("#c-extra-notes").value.trim(),
@@ -1672,6 +1679,19 @@ function init() {
     await api.deleteCharacter(state.editingCharId); closeCharModal(); await refreshCharacters();
   };
   $("#char-export").onclick = () => { if (state.editingCharId) window.open(`/api/characters/${state.editingCharId}/export${tokenQ()}`, "_blank"); };
+  const DICE_NAMES = [
+    "Elara", "Sebastian", "Nova", "Dmitri", "Isolde", "Rhys", "Mara", "Theo", "Lyra", "Cassius",
+    "Seraphina", "Kai", "Rowan", "Anya", "Soren", "Vivienne", "Jasper", "Nadia", "Orion", "Freya",
+    "Lucian", "Priya", "Dorian", "Yara", "Ezra", "Celeste", "Malik", "Ingrid", "Silas", "Noor",
+    "Vesper", "Idris", "Ophelia", "Ronin", "Thalia", "Amara", "Bastian", "Juno", "Caspian", "Wren",
+  ];
+  $("#c-name-dice").onclick = () => {
+    const cur = $("#c-name").value.trim();
+    let pick = cur;
+    for (let i = 0; i < 8 && (!pick || pick === cur); i++) pick = DICE_NAMES[Math.floor(Math.random() * DICE_NAMES.length)];
+    $("#c-name").value = pick;
+    $("#c-name").dispatchEvent(new Event("input", { bubbles: true }));
+  };
   bindModal("#char-modal", []);
 
   // import
