@@ -104,6 +104,11 @@
       </div>
       <div id="item-list" class="list"></div>
 
+      <div class="section-label">
+        Groups <button id="new-sgroup-btn" class="mini" title="Create a social group">+</button>
+      </div>
+      <div id="group-list" class="list"></div>
+
       <div class="sidebar-footer">
         <div id="ai-status" class="ai-status">
           <span class="dot"></span>
@@ -657,6 +662,37 @@
         <span class="spacer"></span>
         <button id="item-cancel" class="ghost">Cancel</button>
         <button id="item-save" class="primary">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Social group editor -->
+  <div id="group-modal" class="modal hidden">
+    <div class="modal-card wide">
+      <h3 id="group-modal-title">New Group</h3>
+      <p class="hint">A faction, family, guild or household your characters belong to. When any <b>member</b> is the one writing, the AI gets the group's info — so allegiances, loyalties and rivalries stay consistent.</p>
+      <div class="row">
+        <label class="field" style="flex:1"><span>Name</span><input id="g-name" type="text" placeholder="e.g. The Ember Circle" /></label>
+        <label class="field" style="flex:1"><span>Type</span>
+          <select id="g-type">
+            <option value="">— choose a type —</option>
+            <option>Faction</option><option>Family</option><option>Household</option><option>Guild</option>
+            <option>Order</option><option>Coven</option><option>Crew</option><option>Gang</option>
+            <option>Club</option><option>Team</option><option>Company</option><option>Court</option>
+            <option>Cult</option><option>Tribe</option><option>Clan</option><option>Alliance</option>
+            <option value="Other">Other</option>
+          </select>
+        </label>
+      </div>
+      <label class="field"><span>World <em>(optional — blank = everywhere)</em></span><input id="g-world" type="text" list="world-options" placeholder="e.g. The Reach" /></label>
+      <label class="field"><span>Description <em>(what the group is, what it stands for)</em></span><textarea id="g-description" rows="2"></textarea></label>
+      <div class="field"><span>Members <em>(which characters belong)</em></span></div>
+      <div id="g-members" class="group-members"></div>
+      <div class="modal-actions">
+        <button id="group-delete" class="danger hidden">Delete group</button>
+        <span class="spacer"></span>
+        <button id="group-cancel" class="ghost">Cancel</button>
+        <button id="group-save" class="primary">Save</button>
       </div>
     </div>
   </div>

@@ -590,7 +590,7 @@ def test_relationships():
           {r["name"] for r in resolved} == {"Theo", "The Sword of Eldrin"},
           str([r["name"] for r in resolved]))
     built = context.assemble_prompt({"messages": [{"role": "user", "content": "hi"}]},
-                                    _main._with_links(mara), None, None, {"num_ctx": 8192})
+                                    _main._enrich_char(mara), None, None, {"num_ctx": 8192})
     joined = "\n".join(m["content"] for m in built["messages"])
     check("relationships: block injected with relations",
           "How Mara is connected" in joined and "- Theo: her younger brother" in joined
@@ -603,6 +603,38 @@ def test_relationships():
     check("relationships: no links -> empty", _main._resolve_links({"name": "Q"}) == [])
     storage.delete_character(theo["id"])
     storage.delete_item(sword["id"])
+
+
+def test_social_groups():
+    from app import storage
+    from app import main as _main
+    before = len(storage.list_groups())
+    mara = storage.save_character({"name": "Mara"})
+    theo = storage.save_character({"name": "Theo"})
+    g = storage.save_group({"name": "The Ember Circle", "type": "Faction",
+                            "description": "a secret society of fire-mages",
+                            "members": [mara["id"], theo["id"]]})
+    check("groups: save returns id + appears in list",
+          bool(g.get("id")) and any(x["id"] == g["id"] for x in storage.list_groups()))
+    rows = _main._resolve_groups(mara)
+    check("groups: member resolves their group + other members' names",
+          len(rows) == 1 and rows[0]["name"] == "The Ember Circle" and rows[0]["members"] == ["Theo"],
+          str(rows))
+    built = context.assemble_prompt({"messages": [{"role": "user", "content": "hi"}]},
+                                    _main._enrich_char(mara), None, None, {"num_ctx": 8192})
+    joined = "\n".join(m["content"] for m in built["messages"])
+    check("groups: allegiance block injected for a member",
+          "Mara's groups & allegiances" in joined and "The Ember Circle (Faction)" in joined
+          and "other members: Theo" in joined, joined[:500])
+    out = storage.save_character({"name": "Outsider"})
+    b2 = context.assemble_prompt({"messages": []}, _main._enrich_char(out), None, None, {"num_ctx": 8192})
+    check("groups: a non-member gets no group block",
+          "allegiances" not in "\n".join(m["content"] for m in b2["messages"]))
+    storage.delete_group(g["id"])
+    for cid in (mara["id"], theo["id"], out["id"]):
+        storage.delete_character(cid)
+    check("groups: delete + back to baseline",
+          storage.get_group(g["id"]) is None and len(storage.list_groups()) == before)
 
 
 def test_gm_preset():
@@ -1958,7 +1990,7 @@ def main():
                test_cards, test_rag, test_paper_features, test_character_fields, test_ban_phrases,
                test_storage_atomic, test_storage_id_safety, test_memory_logic,
                test_relationship_logic, test_objectives_logic, test_writing_quality,
-               test_card_sections, test_world_sections, test_hard_limits, test_items, test_items_storage, test_relationships, test_gm_preset, test_chapters, test_vault_logic,
+               test_card_sections, test_world_sections, test_hard_limits, test_items, test_items_storage, test_relationships, test_social_groups, test_gm_preset, test_chapters, test_vault_logic,
                test_worldvault_logic, test_llm_backend, test_storage_scope,
                test_integration, test_accounts]:
         try:

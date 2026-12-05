@@ -237,6 +237,36 @@ def relationships_block(character: dict, char_name: str) -> str:
             + "\n".join(rows))
 
 
+def groups_block(character: dict, char_name: str) -> str:
+    """Render the character's social-group memberships (factions/families/guilds)
+    so the AI knows their allegiances and keeps them consistent. Reads
+    `groups_resolved` — [{name, type, description, members}]. Empty when none."""
+    groups = character.get("groups_resolved") or []
+    rows = []
+    for g in groups:
+        name = (g.get("name") or "").strip()
+        if not name:
+            continue
+        typ = (g.get("type") or "").strip()
+        desc = (g.get("description") or "").strip()
+        others = [m for m in (g.get("members") or []) if m]
+        line = f"- {name}" + (f" ({typ})" if typ else "")
+        extra = []
+        if desc:
+            extra.append(desc)
+        if others:
+            extra.append("other members: " + ", ".join(others[:12]))
+        if extra:
+            line += " — " + "; ".join(extra)
+        rows.append(line)
+        if len(rows) >= 12:          # bound prompt bloat
+            break
+    if not rows:
+        return ""
+    return (f"[{char_name}'s groups & allegiances — established memberships; keep them "
+            f"consistent and let them shape loyalties and behavior]\n" + "\n".join(rows))
+
+
 def build_system_block(character: dict, persona: Optional[dict], allow_intimate: bool = True) -> str:
     desc = (character.get("description") or "").strip()
     personality = (character.get("personality") or "").strip()
@@ -840,6 +870,9 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
     rel_block = substitute(relationships_block(character, char_name), char_name, user_name)
     if rel_block:
         head.append({"role": "system", "content": rel_block})
+    grp_block = substitute(groups_block(character, char_name), char_name, user_name)
+    if grp_block:
+        head.append({"role": "system", "content": grp_block})
     if scene:
         head.append({"role": "system", "content": "[Current scene]\n" + scene})
     if memories:

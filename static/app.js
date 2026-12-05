@@ -6,7 +6,7 @@
 const $ = (s) => document.querySelector(s);
 
 const state = {
-  characters: [], stories: [], personas: [], lorebooks: [], items: [], samplerPresets: [],
+  characters: [], stories: [], personas: [], lorebooks: [], items: [], groups: [], samplerPresets: [],
   story: null, model: null,
   streaming: false, abort: null,
   editingCharId: null, editingPersonaId: null, editingLoreId: null,
@@ -102,6 +102,9 @@ const api = {
   items: () => jget("/api/items"),
   saveItem: (it) => jsend(it.id ? `/api/items/${it.id}` : "/api/items", it.id ? "PUT" : "POST", it),
   deleteItem: (id) => fetch(`/api/items/${id}`, { method: "DELETE", headers: authH() }),
+  groups: () => jget("/api/groups"),
+  saveGroup: (g) => jsend(g.id ? `/api/groups/${g.id}` : "/api/groups", g.id ? "PUT" : "POST", g),
+  deleteGroup: (id) => fetch(`/api/groups/${id}`, { method: "DELETE", headers: authH() }),
   samplerPresets: () => jget("/api/sampler_presets"),
   saveSamplerPreset: (p) => jsend(p.id ? `/api/sampler_presets/${p.id}` : "/api/sampler_presets", p.id ? "PUT" : "POST", p),
   deleteSamplerPreset: (id) => fetch(`/api/sampler_presets/${id}`, { method: "DELETE", headers: authH() }),
@@ -878,6 +881,7 @@ function worldsInUse() {
   for (const s of (state.stories || [])) if (s.world) set.add(s.world);
   for (const c of (state.characters || [])) if (c.world) set.add(c.world);
   for (const it of (state.items || [])) if (it.world) set.add(it.world);
+  for (const g of (state.groups || [])) if (g.world) set.add(g.world);
   return [...set].sort((a, b) => a.localeCompare(b));
 }
 function renderWorldPicker() {
@@ -994,6 +998,65 @@ function renderItems() {
     const sub = [it.type, it.world].filter(Boolean).join(" · ");
     box.appendChild(listItem({ emoji: itemEmoji(it.type), title: it.name, sub, onClick: () => openItemModal(it) }));
   }
+}
+
+function renderGroups() {
+  const box = $("#group-list"); if (!box) return;
+  box.innerHTML = "";
+  if (!state.groups.length) { box.innerHTML = `<div class="hint">No groups yet. Factions, families, guilds — the AI uses a member's group for their allegiances.</div>`; return; }
+  let list = state.groups;
+  if (state.activeWorld) list = list.filter((g) => !g.world || g.world === state.activeWorld);
+  if (!list.length) { box.innerHTML = `<div class="hint">No groups in “${escapeHtml(state.activeWorld)}”.</div>`; return; }
+  for (const g of list) {
+    const n = (g.members || []).length;
+    const sub = [g.type, `${n} member${n === 1 ? "" : "s"}`, g.world].filter(Boolean).join(" · ");
+    box.appendChild(listItem({ emoji: "👥", title: g.name, sub, onClick: () => openGroupModal(g) }));
+  }
+}
+
+// ---------- social group modal ----------
+function renderGroupMembers() {
+  const box = $("#g-members"); if (!box) return;
+  box.innerHTML = "";
+  const chars = state.characters || [];
+  if (!chars.length) { box.innerHTML = `<div class="hint">No characters yet — create some first, then add them here.</div>`; return; }
+  const sel = state.groupMembersDraft || new Set();
+  for (const c of chars) {
+    const lab = document.createElement("label");
+    lab.className = "group-member";
+    const cb = document.createElement("input");
+    cb.type = "checkbox"; cb.checked = sel.has(c.id);
+    cb.onchange = () => { if (cb.checked) sel.add(c.id); else sel.delete(c.id); };
+    lab.appendChild(cb);
+    lab.appendChild(document.createTextNode(" " + c.name));
+    box.appendChild(lab);
+  }
+}
+function openGroupModal(group) {
+  state.editingGroupId = group ? group.id : null;
+  $("#group-modal-title").textContent = group ? `Edit ${group.name}` : "New Group";
+  const g = (k) => (group && group[k] != null ? group[k] : "");
+  $("#g-name").value = g("name"); $("#g-type").value = g("type");
+  $("#g-world").value = g("world"); $("#g-description").value = g("description");
+  if (!group && state.activeWorld) $("#g-world").value = state.activeWorld;
+  state.groupMembersDraft = new Set((group && Array.isArray(group.members)) ? group.members : []);
+  renderGroupMembers();
+  $("#group-delete").classList.toggle("hidden", !group);
+  $("#group-modal").classList.remove("hidden");
+  $("#g-name").focus();
+}
+async function saveGroupModal() {
+  const name = $("#g-name").value.trim();
+  if (!name) { alert("Give your group a name."); return; }
+  const grp = {
+    id: state.editingGroupId, name,
+    type: $("#g-type").value, world: $("#g-world").value.trim(),
+    description: $("#g-description").value.trim(),
+    members: [...(state.groupMembersDraft || new Set())],
+  };
+  await api.saveGroup(grp);
+  $("#group-modal").classList.add("hidden");
+  await refreshGroups();
 }
 
 // Relationship links in the character editor: targets are other characters + items.
@@ -1682,6 +1745,7 @@ async function refreshStories() { state.stories = await api.stories(); renderSto
 async function refreshPersonas() { state.personas = await api.personas(); renderPersonas(); }
 async function refreshLorebooks() { state.lorebooks = await api.lorebooks(); renderLorebooks(); renderHub(); }
 async function refreshItems() { state.items = await api.items(); renderItems(); }
+async function refreshGroups() { state.groups = await api.groups(); renderGroups(); }
 
 // ---------- wiring ----------
 function bindModal(id, closeIds) {
@@ -1724,7 +1788,7 @@ function init() {
   { const wsel = $("#world-select"); if (wsel) wsel.addEventListener("change", () => {
     state.activeWorld = wsel.value;
     try { localStorage.setItem("rp-world", wsel.value); } catch {}
-    renderStories(); renderCharacters(); renderItems();
+    renderStories(); renderCharacters(); renderItems(); renderGroups();
   }); }
   $("#theme-btn").addEventListener("click", cycleTheme);
   $("#shortcuts-btn").addEventListener("click", showShortcuts);
@@ -1820,6 +1884,14 @@ function init() {
     await api.deleteItem(state.editingItemId); $("#item-modal").classList.add("hidden"); await refreshItems();
   };
   bindModal("#item-modal", []);
+  $("#new-sgroup-btn").onclick = () => openGroupModal(null);
+  $("#group-cancel").onclick = () => $("#group-modal").classList.add("hidden");
+  $("#group-save").onclick = saveGroupModal;
+  $("#group-delete").onclick = async () => {
+    if (!state.editingGroupId || !confirm("Delete this group?")) return;
+    await api.deleteGroup(state.editingGroupId); $("#group-modal").classList.add("hidden"); await refreshGroups();
+  };
+  bindModal("#group-modal", []);
   $("#lore-add-entry").onclick = () => { state.loreDraft.entries.push({ keys: [], content: "", order: 100, position: "before" }); renderLoreEntries(); };
   $("#lore-cancel").onclick = () => $("#lore-modal").classList.add("hidden");
   $("#lore-save").onclick = saveLoreFromModal;
@@ -2026,7 +2098,7 @@ function init() {
 
 async function loadInitialData() {
   await refreshModels();
-  await Promise.all([refreshCharacters(), refreshStories(), refreshPersonas(), refreshLorebooks(), refreshItems()]);
+  await Promise.all([refreshCharacters(), refreshStories(), refreshPersonas(), refreshLorebooks(), refreshItems(), refreshGroups()]);
   renderHub();
 }
 

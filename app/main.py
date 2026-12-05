@@ -286,6 +286,16 @@ class Item(BaseModel):
     world: str = ""             # optional world scope (blank = applies everywhere)
 
 
+class SocialGroup(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    id: Optional[str] = None
+    name: str = "Group"
+    type: str = ""              # Faction, Family, Guild, Household, Order, Crew, etc.
+    description: str = ""
+    members: List[str] = []     # character ids
+    world: str = ""             # optional world scope (blank = applies everywhere)
+
+
 class Persona(BaseModel):
     model_config = ConfigDict(extra="allow")
     id: Optional[str] = None
@@ -558,10 +568,36 @@ def _resolve_links(character: dict) -> list[dict]:
     return out
 
 
-def _with_links(character: dict) -> dict:
-    """A copy of the character carrying resolved relationship rows for the prompt."""
+def _resolve_groups(character: dict) -> list[dict]:
+    """The social groups this character belongs to, as display rows
+    {name, type, description, members}. members = the OTHER members' current names,
+    looked up fresh. Based on each group's `members` (character-id) list."""
+    cid = character.get("id")
+    if not cid:
+        return []
+    out = []
+    for g in storage.list_groups():
+        mids = g.get("members") or []
+        if cid not in mids:
+            continue
+        others = []
+        for mid in mids:
+            if mid == cid:
+                continue
+            m = storage.get_character(mid)
+            if m and m.get("name"):
+                others.append(m["name"])
+        out.append({"name": g.get("name") or "a group", "type": (g.get("type") or "").strip(),
+                    "description": (g.get("description") or "").strip(), "members": others})
+    return out
+
+
+def _enrich_char(character: dict) -> dict:
+    """A copy of the character carrying resolved relationships + group memberships
+    for the prompt (names looked up fresh)."""
     c = dict(character)
     c["links_resolved"] = _resolve_links(character)
+    c["groups_resolved"] = _resolve_groups(character)
     return c
 
 
@@ -994,7 +1030,7 @@ async def chat(req: ChatReq):
                 assemble_char = context.build_scene_character(character, members)
             else:
                 assemble_char = character
-            built = context.assemble_prompt(ctx_story, _with_links(assemble_char), persona, lorebook,
+            built = context.assemble_prompt(ctx_story, _enrich_char(assemble_char), persona, lorebook,
                                             settings, rag_block=rag_block,
                                             items=storage.list_items())
             messages = built["messages"]
@@ -1136,7 +1172,7 @@ async def debug_prompt(story_id: str):
         raise HTTPException(404, "Story not found")
     character, persona, lorebook = _resolve_actors(story)
     settings = effective_settings(story, {}, character.get("default_settings"))
-    return context.assemble_prompt(story, _with_links(character), persona, lorebook, settings,
+    return context.assemble_prompt(story, _enrich_char(character), persona, lorebook, settings,
                                    items=storage.list_items())
 
 
@@ -1983,6 +2019,40 @@ async def update_item(iid: str, item: Item):
 async def remove_item(iid: str):
     if not storage.delete_item(iid):
         raise HTTPException(404, "Item not found")
+    return {"ok": True}
+
+
+# --- social groups (factions / families / guilds) -----------------------------
+
+@app.get("/api/groups")
+async def get_groups():
+    return storage.list_groups()
+
+
+@app.get("/api/groups/{gid}")
+async def get_group(gid: str):
+    group = storage.get_group(gid)
+    if not group:
+        raise HTTPException(404, "Group not found")
+    return group
+
+
+@app.post("/api/groups")
+async def create_group(group: SocialGroup):
+    return storage.save_group(group.model_dump())
+
+
+@app.put("/api/groups/{gid}")
+async def update_group(gid: str, group: SocialGroup):
+    data = group.model_dump()
+    data["id"] = gid
+    return storage.save_group(data)
+
+
+@app.delete("/api/groups/{gid}")
+async def remove_group(gid: str):
+    if not storage.delete_group(gid):
+        raise HTTPException(404, "Group not found")
     return {"ok": True}
 
 

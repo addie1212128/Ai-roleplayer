@@ -33,29 +33,31 @@ STORY_DIR = DATA / "stories"
 LORE_DIR = DATA / "lorebooks"
 PERSONA_DIR = DATA / "personas"
 ITEM_DIR = DATA / "items"
+GROUP_DIR = DATA / "groups"
 AVATAR_DIR = DATA / "avatars"
 VEC_DIR = DATA / "vectors"
 SAMPLER_DIR = DATA / "sampler_presets"
 BG_DIR = DATA / "backgrounds"
 PRESET_DIR = ROOT / "presets" / "characters"
 
-_DIRS = (CHAR_DIR, STORY_DIR, LORE_DIR, PERSONA_DIR, ITEM_DIR, AVATAR_DIR, VEC_DIR, SAMPLER_DIR, BG_DIR)
+_DIRS = (CHAR_DIR, STORY_DIR, LORE_DIR, PERSONA_DIR, ITEM_DIR, GROUP_DIR, AVATAR_DIR, VEC_DIR, SAMPLER_DIR, BG_DIR)
 
 
 def use_data_dir(path) -> None:
     """Point every store at a new data root (used by tests)."""
-    global DATA, CHAR_DIR, STORY_DIR, LORE_DIR, PERSONA_DIR, ITEM_DIR, AVATAR_DIR, VEC_DIR, SAMPLER_DIR, BG_DIR, _DIRS
+    global DATA, CHAR_DIR, STORY_DIR, LORE_DIR, PERSONA_DIR, ITEM_DIR, GROUP_DIR, AVATAR_DIR, VEC_DIR, SAMPLER_DIR, BG_DIR, _DIRS
     DATA = Path(path)
     CHAR_DIR = DATA / "characters"
     STORY_DIR = DATA / "stories"
     LORE_DIR = DATA / "lorebooks"
     PERSONA_DIR = DATA / "personas"
     ITEM_DIR = DATA / "items"
+    GROUP_DIR = DATA / "groups"
     AVATAR_DIR = DATA / "avatars"
     VEC_DIR = DATA / "vectors"
     SAMPLER_DIR = DATA / "sampler_presets"
     BG_DIR = DATA / "backgrounds"
-    _DIRS = (CHAR_DIR, STORY_DIR, LORE_DIR, PERSONA_DIR, ITEM_DIR, AVATAR_DIR, VEC_DIR, SAMPLER_DIR, BG_DIR)
+    _DIRS = (CHAR_DIR, STORY_DIR, LORE_DIR, PERSONA_DIR, ITEM_DIR, GROUP_DIR, AVATAR_DIR, VEC_DIR, SAMPLER_DIR, BG_DIR)
 
 
 # --- optional per-user scope (multi-tenant prep) -----------------------------
@@ -311,6 +313,26 @@ def save_item(item: dict) -> dict:
 
 def delete_item(iid: str) -> bool:
     return _doc_delete(ITEM_DIR, iid)
+
+
+# ----- social groups (factions / families / guilds) ---------------------------
+
+def list_groups() -> list[dict]:
+    groups = _list(GROUP_DIR)
+    groups.sort(key=lambda g: g.get("name", "").lower())
+    return groups
+
+
+def get_group(gid: str) -> Optional[dict]:
+    return _doc_get(GROUP_DIR, gid)
+
+
+def save_group(group: dict) -> dict:
+    return _doc_save(GROUP_DIR, group)
+
+
+def delete_group(gid: str) -> bool:
+    return _doc_delete(GROUP_DIR, gid)
 
 
 # ----- sampler presets (named generation-setting bundles) ---------------------
