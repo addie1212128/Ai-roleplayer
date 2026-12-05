@@ -524,6 +524,57 @@ def test_hard_limits():
           not any("HARD LIMITS" in m["content"] for m in bare["messages"]))
 
 
+def test_items():
+    # Items are keyword-triggered, world-filtered cards that keep a defined object
+    # consistent whenever it is mentioned in the scene.
+    items = [
+        {"name": "The Sword of Eldrin", "type": "Sword", "aliases": "Eldrin, the black blade",
+         "description": "A heavy obsidian blade bound to its wielder's bloodline.",
+         "appearance": "Polished black steel with a faint rune near the hilt.",
+         "properties": "Glows softly near undead.", "world": "The Reach"},
+        {"name": "Moon Locket", "type": "Locket", "description": "A silver locket.", "world": ""},
+        {"name": "Rusty Key", "type": "Key", "world": "Elsewhere"},
+    ]
+    ch = {"name": "Mara", "description": "a knight"}
+    story = {"world": "The Reach",
+             "messages": [{"role": "user", "content": "I grip the black blade and open the Moon Locket."}]}
+    b = context.assemble_prompt(story, ch, None, None, {"num_ctx": 8192}, items=items)
+    joined = "\n".join(m["content"] for m in b["messages"])
+    check("items: triggered item card injected (alias match)",
+          "[ITEM: The Sword of Eldrin" in joined and "obsidian blade" in joined, joined[:400])
+    check("items: global (blank-world) item injected", "[ITEM: Moon Locket" in joined)
+    check("items: fired list recorded",
+          set(b["debug"]["items_fired"]) == {"The Sword of Eldrin", "Moon Locket"},
+          str(b["debug"]["items_fired"]))
+    # World filter: a world-scoped item must NOT fire in a different world; global still does.
+    b2 = context.assemble_prompt({"world": "Nowhere", "messages": story["messages"]},
+                                 ch, None, None, {"num_ctx": 8192}, items=items)
+    j2 = "\n".join(m["content"] for m in b2["messages"])
+    check("items: world-scoped item filtered out in another world", "[ITEM: The Sword of Eldrin" not in j2)
+    check("items: global item still fires in another world", "[ITEM: Moon Locket" in j2)
+    # No mention -> no cards; no items arg -> no crash/block.
+    quiet = context.assemble_prompt({"world": "The Reach", "messages": [{"role": "user", "content": "hello"}]},
+                                    ch, None, None, {"num_ctx": 8192}, items=items)
+    check("items: nothing fires without a mention",
+          "[ITEM:" not in "\n".join(m["content"] for m in quiet["messages"]))
+    none = context.assemble_prompt(story, ch, None, None, {"num_ctx": 8192})
+    check("items: no items arg -> no item block",
+          "[ITEM:" not in "\n".join(m["content"] for m in none["messages"]))
+
+
+def test_items_storage():
+    from app import storage
+    before = len(storage.list_items())
+    saved = storage.save_item({"name": "Test Orb", "type": "Orb"})
+    check("items: save returns an id", bool(saved.get("id")))
+    got = storage.get_item(saved["id"])
+    check("items: round-trip get", bool(got) and got["name"] == "Test Orb")
+    check("items: appears in list", any(i["id"] == saved["id"] for i in storage.list_items()))
+    ok = storage.delete_item(saved["id"])
+    check("items: delete ok", ok and storage.get_item(saved["id"]) is None)
+    check("items: list back to baseline", len(storage.list_items()) == before)
+
+
 def test_gm_preset():
     p = ROOT / "presets" / "characters" / "gm-valen.json"
     check("preset: gm-valen bundled", p.exists())
@@ -1877,7 +1928,7 @@ def main():
                test_cards, test_rag, test_paper_features, test_character_fields, test_ban_phrases,
                test_storage_atomic, test_storage_id_safety, test_memory_logic,
                test_relationship_logic, test_objectives_logic, test_writing_quality,
-               test_card_sections, test_world_sections, test_hard_limits, test_gm_preset, test_chapters, test_vault_logic,
+               test_card_sections, test_world_sections, test_hard_limits, test_items, test_items_storage, test_gm_preset, test_chapters, test_vault_logic,
                test_worldvault_logic, test_llm_backend, test_storage_scope,
                test_integration, test_accounts]:
         try:

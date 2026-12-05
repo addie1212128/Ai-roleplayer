@@ -32,28 +32,30 @@ CHAR_DIR = DATA / "characters"
 STORY_DIR = DATA / "stories"
 LORE_DIR = DATA / "lorebooks"
 PERSONA_DIR = DATA / "personas"
+ITEM_DIR = DATA / "items"
 AVATAR_DIR = DATA / "avatars"
 VEC_DIR = DATA / "vectors"
 SAMPLER_DIR = DATA / "sampler_presets"
 BG_DIR = DATA / "backgrounds"
 PRESET_DIR = ROOT / "presets" / "characters"
 
-_DIRS = (CHAR_DIR, STORY_DIR, LORE_DIR, PERSONA_DIR, AVATAR_DIR, VEC_DIR, SAMPLER_DIR, BG_DIR)
+_DIRS = (CHAR_DIR, STORY_DIR, LORE_DIR, PERSONA_DIR, ITEM_DIR, AVATAR_DIR, VEC_DIR, SAMPLER_DIR, BG_DIR)
 
 
 def use_data_dir(path) -> None:
     """Point every store at a new data root (used by tests)."""
-    global DATA, CHAR_DIR, STORY_DIR, LORE_DIR, PERSONA_DIR, AVATAR_DIR, VEC_DIR, SAMPLER_DIR, BG_DIR, _DIRS
+    global DATA, CHAR_DIR, STORY_DIR, LORE_DIR, PERSONA_DIR, ITEM_DIR, AVATAR_DIR, VEC_DIR, SAMPLER_DIR, BG_DIR, _DIRS
     DATA = Path(path)
     CHAR_DIR = DATA / "characters"
     STORY_DIR = DATA / "stories"
     LORE_DIR = DATA / "lorebooks"
     PERSONA_DIR = DATA / "personas"
+    ITEM_DIR = DATA / "items"
     AVATAR_DIR = DATA / "avatars"
     VEC_DIR = DATA / "vectors"
     SAMPLER_DIR = DATA / "sampler_presets"
     BG_DIR = DATA / "backgrounds"
-    _DIRS = (CHAR_DIR, STORY_DIR, LORE_DIR, PERSONA_DIR, AVATAR_DIR, VEC_DIR, SAMPLER_DIR, BG_DIR)
+    _DIRS = (CHAR_DIR, STORY_DIR, LORE_DIR, PERSONA_DIR, ITEM_DIR, AVATAR_DIR, VEC_DIR, SAMPLER_DIR, BG_DIR)
 
 
 # --- optional per-user scope (multi-tenant prep) -----------------------------
@@ -289,6 +291,26 @@ def save_persona(persona: dict) -> dict:
 
 def delete_persona(pid: str) -> bool:
     return _doc_delete(PERSONA_DIR, pid)
+
+
+# ----- items (recurring objects / outfits / companions) -----------------------
+
+def list_items() -> list[dict]:
+    items = _list(ITEM_DIR)
+    items.sort(key=lambda it: it.get("name", "").lower())
+    return items
+
+
+def get_item(iid: str) -> Optional[dict]:
+    return _doc_get(ITEM_DIR, iid)
+
+
+def save_item(item: dict) -> dict:
+    return _doc_save(ITEM_DIR, item)
+
+
+def delete_item(iid: str) -> bool:
+    return _doc_delete(ITEM_DIR, iid)
 
 
 # ----- sampler presets (named generation-setting bundles) ---------------------

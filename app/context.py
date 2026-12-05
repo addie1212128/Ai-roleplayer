@@ -394,6 +394,79 @@ def scan_lorebook(lorebook: Optional[dict], recent_msgs: list[dict], budget_toke
 
 
 # ---------------------------------------------------------------------------
+# items (recurring objects / outfits / companions) — keyword-triggered, so a
+# defined item stays consistent every time it comes up in the scene.
+# ---------------------------------------------------------------------------
+
+_ITEM_CARD_FIELDS = [
+    ("Appearance", "appearance"), ("Properties & powers", "properties"),
+    ("Materials", "materials"), ("Origin", "origin"),
+    ("History", "history"), ("Significance", "significance"),
+]
+
+
+def item_keys(item: dict) -> list[str]:
+    """An item's trigger words: its name plus any aliases (comma/newline list)."""
+    keys = [(item.get("name") or "").strip()]
+    for a in re.split(r"[,\n]", str(item.get("aliases") or "")):
+        a = a.strip()
+        if a:
+            keys.append(a)
+    return [k for k in keys if k]
+
+
+def item_card(item: dict) -> str:
+    """Render one item as a compact labeled block for the prompt."""
+    name = (item.get("name") or "item").strip()
+    typ = (item.get("type") or "").strip()
+    desc = (item.get("description") or "").strip()
+    head = f"[ITEM: {name}" + (f" — {typ}" if typ else "") + "]"
+    lines = [desc] if desc else []
+    for label, key in _ITEM_CARD_FIELDS:
+        val = str(item.get(key) or "").strip()
+        if val:
+            lines.append(f"{label}: {val}")
+    return head + ("\n" + "\n".join(lines) if lines else "")
+
+
+def _item_in_world(item: dict, world: str) -> bool:
+    """An item with no world applies everywhere; one with a world, only in it."""
+    iw = (item.get("world") or "").strip()
+    return (not iw) or (iw == (world or "").strip())
+
+
+def scan_items(items: Optional[list], recent_msgs: list[dict], world: str,
+               budget_tokens: int) -> dict:
+    """Return {'block', 'fired'} for items whose name/aliases appear in the recent
+    conversation (world-filtered), rendered as labeled cards within budget. This
+    is what keeps a defined object consistent every time it shows up."""
+    result = {"block": "", "fired": []}
+    if not items:
+        return result
+    text_lower = "\n".join(m.get("content", "") for m in (recent_msgs or [])[-6:]).lower()
+    if not text_lower.strip():
+        return result
+    cards: list[str] = []
+    used = 0
+    for it in items:
+        if not _item_in_world(it, world):
+            continue
+        if not any(_key_matches(text_lower, k, True) for k in item_keys(it)):
+            continue
+        card = item_card(it)
+        cost = est_tokens(card)
+        if cards and used + cost > budget_tokens:
+            break
+        used += cost
+        cards.append(card)
+        result["fired"].append(it.get("name") or "item")
+    if cards:
+        result["block"] = ("[Items present or referenced — keep each consistent with the "
+                           "details below whenever it appears]\n\n" + "\n\n".join(cards))
+    return result
+
+
+# ---------------------------------------------------------------------------
 # summaries
 # ---------------------------------------------------------------------------
 
@@ -648,7 +721,8 @@ def _splice_depth(history: list[dict], injections: list[tuple[int, dict]]) -> li
 # ---------------------------------------------------------------------------
 
 def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
-                    lorebook: Optional[dict], settings: dict, rag_block: str = "") -> dict:
+                    lorebook: Optional[dict], settings: dict, rag_block: str = "",
+                    items: Optional[list] = None) -> dict:
     """Build the messages list for Ollama. Returns {'messages', 'debug'}."""
     char_name = character.get("name", "the character")
     user_name = (persona or {}).get("name") or settings.get("user_name") or "You"
@@ -678,6 +752,12 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
 
     lore_budget = int((lorebook or {}).get("tokenBudget") or (num_ctx * 0.25))
     lore = scan_lorebook(lorebook, history_all, lore_budget)
+
+    # Items: keyword-triggered, world-filtered cards that keep a defined object
+    # consistent whenever it's mentioned.
+    item_world = (story.get("world") or character.get("world") or "").strip()
+    item_scan = scan_items(items, history_all, item_world, max(256, int(num_ctx * 0.15)))
+    items_block = substitute(item_scan.get("block", ""), char_name, user_name)
 
     summaries = summaries_block(story.get("summaries", []))
     mem_budget = max(256, int(num_ctx * 0.18))
@@ -741,6 +821,8 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
         head.append({"role": "system", "content": memories})
     if lore.get("before"):
         head.append({"role": "system", "content": lore["before"]})
+    if items_block:
+        head.append({"role": "system", "content": items_block})
     if summaries:
         head.append({"role": "system", "content": summaries})
     if rag_block:
@@ -790,6 +872,7 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
         "history_messages_total": len(history_all),
         "memories_injected": memories.count("\n- "),
         "lore_fired": lore.get("fired", []),
+        "items_fired": item_scan.get("fired", []),
         "dropped": dropped,
         "sections": [m["role"] for m in messages],
     }

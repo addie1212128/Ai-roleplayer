@@ -6,7 +6,7 @@
 const $ = (s) => document.querySelector(s);
 
 const state = {
-  characters: [], stories: [], personas: [], lorebooks: [], samplerPresets: [],
+  characters: [], stories: [], personas: [], lorebooks: [], items: [], samplerPresets: [],
   story: null, model: null,
   streaming: false, abort: null,
   editingCharId: null, editingPersonaId: null, editingLoreId: null,
@@ -99,6 +99,9 @@ const api = {
   lorebooks: () => jget("/api/lorebooks"),
   saveLorebook: (b) => jsend(b.id ? `/api/lorebooks/${b.id}` : "/api/lorebooks", b.id ? "PUT" : "POST", b),
   deleteLorebook: (id) => fetch(`/api/lorebooks/${id}`, { method: "DELETE", headers: authH() }),
+  items: () => jget("/api/items"),
+  saveItem: (it) => jsend(it.id ? `/api/items/${it.id}` : "/api/items", it.id ? "PUT" : "POST", it),
+  deleteItem: (id) => fetch(`/api/items/${id}`, { method: "DELETE", headers: authH() }),
   samplerPresets: () => jget("/api/sampler_presets"),
   saveSamplerPreset: (p) => jsend(p.id ? `/api/sampler_presets/${p.id}` : "/api/sampler_presets", p.id ? "PUT" : "POST", p),
   deleteSamplerPreset: (id) => fetch(`/api/sampler_presets/${id}`, { method: "DELETE", headers: authH() }),
@@ -874,6 +877,7 @@ function worldsInUse() {
   const set = new Set();
   for (const s of (state.stories || [])) if (s.world) set.add(s.world);
   for (const c of (state.characters || [])) if (c.world) set.add(c.world);
+  for (const it of (state.items || [])) if (it.world) set.add(it.world);
   return [...set].sort((a, b) => a.localeCompare(b));
 }
 function renderWorldPicker() {
@@ -962,6 +966,33 @@ function renderLorebooks() {
   if (!state.lorebooks.length) { box.innerHTML = `<div class="hint">No worlds yet. A world holds the setting, rules &amp; NPCs your characters share.</div>`; return; }
   for (const b of state.lorebooks) {
     box.appendChild(listItem({ emoji: "📚", title: b.name, sub: `${(b.entries || []).length} entries`, onClick: () => openLoreModal(b) }));
+  }
+}
+
+function itemEmoji(t) {
+  t = (t || "").toLowerCase();
+  if (/sword|dagger|bow|spear|axe|staff|wand|gun|shield|armor|helmet/.test(t)) return "🗡";
+  if (/outfit|jacket|dress|skirt|lingerie|corset|stocking|swimsuit|bikini|uniform|costume|suit|robe|cloak|shoe|heel|boot|glove|hat|mask|glasses|scarf|belt|purse|accessory/.test(t)) return "👗";
+  if (/ring|necklace|choker|pendant|locket|bracelet|anklet|earring|brooch|watch|cufflink|crown|tiara|gift|keepsake|token/.test(t)) return "💍";
+  if (/dog|cat|horse|bird|familiar|dragon|mount|pet|monster|beast|demon|spirit|ghost/.test(t)) return "🐾";
+  if (/potion|crystal|orb|mirror|rune|amulet|talisman|relic|spellbook|spell|scroll|artifact|cursed|lantern/.test(t)) return "✨";
+  if (/car|motorcycle|bicycle|truck|van|bus|carriage|chariot|ship|spaceship|plane|helicopter|balloon|airship|train|boat|yacht|limousine/.test(t)) return "🚗";
+  if (/collar|leash|whip|paddle|toy|restraint|handcuff|rope|blindfold|gag|furniture|prop/.test(t)) return "🔗";
+  if (/map|diary|book|document|letter|note|newspaper|ticket|wallet|passport|invitation|contract|will|photo|portrait|key/.test(t)) return "📜";
+  return "📦";
+}
+
+function renderItems() {
+  const box = $("#item-list"); if (!box) return;
+  box.innerHTML = "";
+  if (!state.items.length) { box.innerHTML = `<div class="hint">No items yet. Define an object, outfit or companion once; the AI keeps it consistent whenever it comes up.</div>`; return; }
+  let list = state.items;
+  // A world-scoped item shows in its world; a blank-world (global) item shows everywhere.
+  if (state.activeWorld) list = list.filter((it) => !it.world || it.world === state.activeWorld);
+  if (!list.length) { box.innerHTML = `<div class="hint">No items in “${escapeHtml(state.activeWorld)}”.</div>`; return; }
+  for (const it of list) {
+    const sub = [it.type, it.world].filter(Boolean).join(" · ");
+    box.appendChild(listItem({ emoji: itemEmoji(it.type), title: it.name, sub, onClick: () => openItemModal(it) }));
   }
 }
 
@@ -1133,6 +1164,34 @@ async function saveLoreFromModal() {
   await api.saveLorebook({ id: state.editingLoreId, ...state.loreDraft });
   $("#lore-modal").classList.add("hidden");
   await refreshLorebooks();
+}
+
+// ---------- item modal ----------
+const ITEM_FIELD_MAP = { "it-name": "name", "it-type": "type", "it-aliases": "aliases", "it-world": "world",
+  "it-description": "description", "it-appearance": "appearance", "it-properties": "properties",
+  "it-materials": "materials", "it-origin": "origin", "it-history": "history", "it-significance": "significance" };
+function openItemModal(item) {
+  state.editingItemId = item ? item.id : null;
+  $("#item-modal-title").textContent = item ? `Edit ${item.name}` : "New Item";
+  const g = (k) => (item && item[k] != null ? item[k] : "");
+  for (const [id, key] of Object.entries(ITEM_FIELD_MAP)) $("#" + id).value = g(key);
+  if (!item && state.activeWorld) $("#it-world").value = state.activeWorld;  // new item inherits the active world
+  $("#item-delete").classList.toggle("hidden", !item);
+  $("#item-modal").classList.remove("hidden");
+  $("#it-name").focus();
+}
+async function saveItemFromModal() {
+  const name = $("#it-name").value.trim();
+  if (!name) { alert("Give your item a name."); return; }
+  const it = { id: state.editingItemId };
+  for (const [id, key] of Object.entries(ITEM_FIELD_MAP)) {
+    const el = $("#" + id);
+    it[key] = (id === "it-type") ? el.value : el.value.trim();
+  }
+  it.name = name;
+  await api.saveItem(it);
+  $("#item-modal").classList.add("hidden");
+  await refreshItems();
 }
 
 // ---------- branches (saved timelines) ----------
@@ -1581,6 +1640,7 @@ async function refreshCharacters() { state.characters = await api.characters(); 
 async function refreshStories() { state.stories = await api.stories(); renderStories(); renderHub(); }
 async function refreshPersonas() { state.personas = await api.personas(); renderPersonas(); }
 async function refreshLorebooks() { state.lorebooks = await api.lorebooks(); renderLorebooks(); renderHub(); }
+async function refreshItems() { state.items = await api.items(); renderItems(); }
 
 // ---------- wiring ----------
 function bindModal(id, closeIds) {
@@ -1623,7 +1683,7 @@ function init() {
   { const wsel = $("#world-select"); if (wsel) wsel.addEventListener("change", () => {
     state.activeWorld = wsel.value;
     try { localStorage.setItem("rp-world", wsel.value); } catch {}
-    renderStories(); renderCharacters();
+    renderStories(); renderCharacters(); renderItems();
   }); }
   $("#theme-btn").addEventListener("click", cycleTheme);
   $("#shortcuts-btn").addEventListener("click", showShortcuts);
@@ -1710,6 +1770,14 @@ function init() {
 
   // lorebook modal
   $("#new-lore-btn").onclick = () => openLoreModal(null);
+  $("#new-item-btn").onclick = () => openItemModal(null);
+  $("#item-cancel").onclick = () => $("#item-modal").classList.add("hidden");
+  $("#item-save").onclick = saveItemFromModal;
+  $("#item-delete").onclick = async () => {
+    if (!state.editingItemId || !confirm("Delete this item?")) return;
+    await api.deleteItem(state.editingItemId); $("#item-modal").classList.add("hidden"); await refreshItems();
+  };
+  bindModal("#item-modal", []);
   $("#lore-add-entry").onclick = () => { state.loreDraft.entries.push({ keys: [], content: "", order: 100, position: "before" }); renderLoreEntries(); };
   $("#lore-cancel").onclick = () => $("#lore-modal").classList.add("hidden");
   $("#lore-save").onclick = saveLoreFromModal;
@@ -1916,7 +1984,7 @@ function init() {
 
 async function loadInitialData() {
   await refreshModels();
-  await Promise.all([refreshCharacters(), refreshStories(), refreshPersonas(), refreshLorebooks()]);
+  await Promise.all([refreshCharacters(), refreshStories(), refreshPersonas(), refreshLorebooks(), refreshItems()]);
   renderHub();
 }
 

@@ -268,6 +268,22 @@ class Lorebook(BaseModel):
     npcs: str = ""
 
 
+class Item(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    id: Optional[str] = None
+    name: str = "Item"
+    type: str = ""              # categorized item type (e.g. Sword, Outfit, Potion)
+    aliases: str = ""           # also-known-as (comma/newline) — extra trigger words
+    description: str = ""
+    appearance: str = ""
+    properties: str = ""        # properties & powers
+    materials: str = ""
+    origin: str = ""
+    history: str = ""
+    significance: str = ""
+    world: str = ""             # optional world scope (blank = applies everywhere)
+
+
 class Persona(BaseModel):
     model_config = ConfigDict(extra="allow")
     id: Optional[str] = None
@@ -953,7 +969,8 @@ async def chat(req: ChatReq):
             else:
                 assemble_char = character
             built = context.assemble_prompt(ctx_story, assemble_char, persona, lorebook,
-                                            settings, rag_block=rag_block)
+                                            settings, rag_block=rag_block,
+                                            items=storage.list_items())
             messages = built["messages"]
             if action == "continue":
                 messages.append({"role": "system", "content": (
@@ -1093,7 +1110,8 @@ async def debug_prompt(story_id: str):
         raise HTTPException(404, "Story not found")
     character, persona, lorebook = _resolve_actors(story)
     settings = effective_settings(story, {}, character.get("default_settings"))
-    return context.assemble_prompt(story, character, persona, lorebook, settings)
+    return context.assemble_prompt(story, character, persona, lorebook, settings,
+                                   items=storage.list_items())
 
 
 # --- characters ---------------------------------------------------------------
@@ -1905,6 +1923,40 @@ async def update_lorebook(bid: str, book: Lorebook):
 async def remove_lorebook(bid: str):
     if not storage.delete_lorebook(bid):
         raise HTTPException(404, "Lorebook not found")
+    return {"ok": True}
+
+
+# --- items (recurring objects / outfits / companions) -------------------------
+
+@app.get("/api/items")
+async def get_items():
+    return storage.list_items()
+
+
+@app.get("/api/items/{iid}")
+async def get_item(iid: str):
+    item = storage.get_item(iid)
+    if not item:
+        raise HTTPException(404, "Item not found")
+    return item
+
+
+@app.post("/api/items")
+async def create_item(item: Item):
+    return storage.save_item(item.model_dump())
+
+
+@app.put("/api/items/{iid}")
+async def update_item(iid: str, item: Item):
+    data = item.model_dump()
+    data["id"] = iid
+    return storage.save_item(data)
+
+
+@app.delete("/api/items/{iid}")
+async def remove_item(iid: str):
+    if not storage.delete_item(iid):
+        raise HTTPException(404, "Item not found")
     return {"ok": True}
 
 

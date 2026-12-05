@@ -99,6 +99,11 @@
       </div>
       <div id="lore-list" class="list"></div>
 
+      <div class="section-label">
+        Items <button id="new-item-btn" class="mini" title="Create an item">+</button>
+      </div>
+      <div id="item-list" class="list"></div>
+
       <div class="sidebar-footer">
         <div id="ai-status" class="ai-status">
           <span class="dot"></span>
@@ -598,6 +603,54 @@
         <span class="spacer"></span>
         <button id="lore-cancel" class="ghost">Cancel</button>
         <button id="lore-save" class="primary">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Item editor -->
+  <div id="item-modal" class="modal hidden">
+    <div class="modal-card wide">
+      <h3 id="item-modal-title">New Item</h3>
+      <p class="hint">Define a recurring object, outfit, weapon or companion once. When its <b>name</b> (or an alias) comes up in a scene, the AI gets these details so it stays consistent every time. Attach it to a <b>World</b> to keep it there, or leave World blank to use it everywhere.</p>
+      <div class="row">
+        <label class="field" style="flex:1"><span>Name</span><input id="it-name" type="text" placeholder="e.g. The Sword of Eldrin" /></label>
+        <label class="field" style="flex:1"><span>Type</span>
+          <select id="it-type">
+            <option value="">— choose a type —</option>
+            <optgroup label="Wardrobe & Outfits"><option>Outfit</option><option>Jacket/Coat</option><option>Dress</option><option>Skirt</option><option>Lingerie</option><option>Corset</option><option>Stockings</option><option>Swimsuit</option><option>Bikini</option><option>Uniform</option><option>Costume</option><option>Suit</option><option>Robe</option><option>Cloak</option><option>Shoes</option><option>Heels</option><option>Boots</option><option>Gloves</option><option>Hat</option><option>Mask</option><option>Glasses</option><option>Scarf</option><option>Belt</option><option>Purse</option><option>Accessory</option></optgroup>
+            <optgroup label="Jewelry & Keepsakes"><option>Ring</option><option>Wedding Ring</option><option>Necklace</option><option>Choker</option><option>Pendant</option><option>Locket</option><option>Bracelet</option><option>Anklet</option><option>Earring</option><option>Brooch</option><option>Watch</option><option>Cufflinks</option><option>Gift</option><option>Keepsake</option><option>Token</option><option>Crown</option><option>Tiara</option></optgroup>
+            <optgroup label="Toys & Props"><option>Collar</option><option>Leash</option><option>Whip</option><option>Paddle</option><option>Furniture</option><option>Prop</option><option>Toy</option><option>Restraint</option><option>Handcuffs</option><option>Rope</option><option>Blindfold</option><option>Gag</option></optgroup>
+            <optgroup label="Weapons & Armor"><option>Sword</option><option>Dagger</option><option>Bow</option><option>Spear</option><option>Axe</option><option>Staff</option><option>Wand</option><option>Gun</option><option>Shield</option><option>Armor</option><option>Helmet</option></optgroup>
+            <optgroup label="Artifacts & Magic"><option>Lantern</option><option>Cursed Object</option><option>Artifact</option><option>Potion</option><option>Crystal</option><option>Orb</option><option>Mirror</option><option>Rune</option><option>Amulet</option><option>Talisman</option><option>Relic</option><option>Spellbook</option><option>Spell</option><option>Scroll</option></optgroup>
+            <optgroup label="Pets & Companions"><option>Dog</option><option>Cat</option><option>Horse</option><option>Bird</option><option>Familiar</option><option>Dragon</option><option>Mount</option><option>Pet</option></optgroup>
+            <optgroup label="Creatures & Monsters"><option>Monster</option><option>Beast</option><option>Demon</option><option>Spirit</option><option>Ghost</option></optgroup>
+            <optgroup label="Vehicles"><option>Car</option><option>Limousine</option><option>Motorcycle</option><option>Bicycle</option><option>Truck</option><option>Van</option><option>Bus</option><option>Carriage</option><option>Chariot</option><option>Ship</option><option>Spaceship</option><option>Plane</option><option>Helicopter</option><option>Hot Air Balloon</option><option>Airship</option><option>Train</option><option>Boat</option><option>Yacht</option></optgroup>
+            <optgroup label="Tech & Devices"><option>Laptop</option><option>Camera</option><option>Tablet</option><option>Phone</option></optgroup>
+            <optgroup label="Plot Devices"><option>Map</option><option>Diary</option><option>Book</option><option>Document</option><option>Letter</option><option>Note</option><option>Newspaper</option><option>Ticket</option><option>Wallet</option><option>ID/Passport</option><option>Invitation</option><option>Contract</option><option>Will</option><option>Photograph</option><option>Portrait</option><option>Key</option></optgroup>
+            <optgroup label="Rituals & Intangibles"><option>Secret</option><option>Safeword</option><option>Memory</option><option>Dream</option><option>Prophecy</option><option>Legend</option><option>Ceremony</option><option>Tradition</option><option>Song</option><option>Dance</option><option>Poem</option><option>Game</option><option>Ritual</option></optgroup>
+            <option value="Other">Other</option>
+          </select>
+        </label>
+      </div>
+      <div class="row">
+        <label class="field" style="flex:1"><span>Also known as <em>(aliases — extra trigger words, comma-separated)</em></span><input id="it-aliases" type="text" placeholder="Eldrin, the black blade" /></label>
+        <label class="field" style="flex:1"><span>World <em>(optional — blank = everywhere)</em></span><input id="it-world" type="text" list="world-options" placeholder="e.g. The Reach" /></label>
+      </div>
+      <label class="field"><span>Description <em>(what it is, at a glance)</em></span><textarea id="it-description" rows="2"></textarea></label>
+      <label class="field"><span>Appearance <em>(visual details that stay consistent)</em></span><textarea id="it-appearance" rows="2"></textarea></label>
+      <details>
+        <summary>More detail (optional) — properties, materials, origin, history</summary>
+        <label class="field"><span>Properties &amp; powers <em>(what it can do; special rules)</em></span><textarea id="it-properties" rows="2"></textarea></label>
+        <label class="field"><span>Materials <em>(what it's made of)</em></span><textarea id="it-materials" rows="2"></textarea></label>
+        <label class="field"><span>Origin <em>(where it came from / who made it)</em></span><textarea id="it-origin" rows="2"></textarea></label>
+        <label class="field"><span>History <em>(the past it carries)</em></span><textarea id="it-history" rows="2"></textarea></label>
+        <label class="field"><span>Significance <em>(what it means to people in the story)</em></span><textarea id="it-significance" rows="2"></textarea></label>
+      </details>
+      <div class="modal-actions">
+        <button id="item-delete" class="danger hidden">Delete item</button>
+        <span class="spacer"></span>
+        <button id="item-cancel" class="ghost">Cancel</button>
+        <button id="item-save" class="primary">Save</button>
       </div>
     </div>
   </div>
