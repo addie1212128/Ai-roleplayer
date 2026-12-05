@@ -27,8 +27,12 @@ together.
 - ✅ Theme 1 — **Items component** (shipped: own sidebar box + editor with the
   full categorized type taxonomy; keyword-triggered, world-filtered [ITEM] cards
   that keep an object consistent whenever it's mentioned).
-- Next up: Relationships/linking (Theme 5), richer Locations (Theme 2), or the
-  remaining Theme 3 bits (Appearance dropdowns, Life Status).
+- ✅ Theme 5 — **Relationships (v1)** (shipped: a character can link to other
+  characters & items with a free-text relation; names resolve fresh; injected as
+  "[How X is connected …]" when that character writes). *Still open in Theme 5:*
+  **Social Groups** as a component type, and reciprocal/graph views.
+- Next up: richer Locations (Theme 2), remaining Theme 3 (Appearance dropdowns,
+  Life Status), or Social Groups.
 
 ### Theme 1 — Items / Objects as a component ⭐ (NEW to LANTERN)
 A recurring object, outfit, weapon, or companion you define once so it stays the
