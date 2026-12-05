@@ -77,7 +77,7 @@ Our character editor is good; these are specific fields/controls they add.
   **Size:** S
 
 ### Theme 4 — Hard Limits & per-character safety ⭐⭐ (NEW, high value for an 18+ bot)
-Their standout feature. Worth copying carefully.
+Their standout feature. Worth borrowing — our own LANTERN take on it.
 
 - **Hard Limits** per character — a box the AI treats as *rules, not preferences*:
   "Nothing written here happens to this character, in any story." Example from their
