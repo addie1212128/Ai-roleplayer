@@ -996,6 +996,43 @@ function renderItems() {
   }
 }
 
+// Relationship links in the character editor: targets are other characters + items.
+function charLinkTargets() {
+  const chars = (state.characters || []).filter((c) => c.id !== state.editingCharId)
+    .map((c) => ({ id: c.id, name: c.name, type: "character" }));
+  const items = (state.items || []).map((it) => ({ id: it.id, name: it.name, type: "item" }));
+  return { chars, items };
+}
+function renderCharLinks() {
+  const box = $("#c-links"); if (!box) return;
+  box.innerHTML = "";
+  const draft = state.charLinksDraft || [];
+  if (!draft.length) { box.innerHTML = `<div class="hint">No links yet. Add one below.</div>`; return; }
+  const { chars, items } = charLinkTargets();
+  const grp = (label, arr, sel) => arr.length
+    ? `<optgroup label="${label}">` + arr.map((o) => {
+        const v = o.type + ":" + o.id;
+        return `<option value="${v}"${sel === v ? " selected" : ""}>${escapeHtml(o.name)}</option>`;
+      }).join("") + `</optgroup>` : "";
+  draft.forEach((lnk, i) => {
+    const sel = (lnk.target_type && lnk.target_id) ? `${lnk.target_type}:${lnk.target_id}` : "";
+    const row = document.createElement("div");
+    row.className = "row link-row";
+    row.innerHTML =
+      `<select class="link-target" style="flex:0 0 42%"><option value="">— pick a target —</option>` +
+      grp("Characters", chars, sel) + grp("Items", items, sel) + `</select>` +
+      `<input class="link-rel" type="text" placeholder="relationship (e.g. older sister; rival)" style="flex:1" />` +
+      `<button class="mini link-del" type="button" title="Remove">✕</button>`;
+    const selEl = row.querySelector(".link-target");
+    const relEl = row.querySelector(".link-rel");
+    relEl.value = lnk.relation || "";
+    selEl.onchange = () => { const p = selEl.value.split(":"); draft[i].target_type = p[0] || ""; draft[i].target_id = p[1] || ""; };
+    relEl.oninput = () => { draft[i].relation = relEl.value; };
+    row.querySelector(".link-del").onclick = () => { draft.splice(i, 1); renderCharLinks(); };
+    box.appendChild(row);
+  });
+}
+
 // ---------- character modal ----------
 function openCharModal(char) {
   state.editingCharId = char ? char.id : null;
@@ -1024,6 +1061,8 @@ function openCharModal(char) {
     "c-hard-limits": "hard_limits" };
   for (const [id, key] of Object.entries(pf)) $("#" + id).value = g(key);
   if (!char && state.activeWorld) $("#c-world").value = state.activeWorld;   // new character inherits the active world
+  state.charLinksDraft = (char && Array.isArray(char.links)) ? char.links.map((l) => ({ ...l })) : [];
+  renderCharLinks();
   const ds = (char && char.default_settings) || {};
   $("#c-def-temp").value = ds.temperature != null ? ds.temperature : "";
   $("#c-def-pred").value = ds.num_predict != null ? ds.num_predict : "";
@@ -1080,6 +1119,8 @@ async function saveCharFromModal() {
     extra_notes: $("#c-extra-notes").value.trim(),
     world: $("#c-world").value.trim(),
     hard_limits: $("#c-hard-limits").value.trim(),
+    links: (state.charLinksDraft || []).filter((l) => l.target_id && l.target_type)
+      .map((l) => ({ target_id: l.target_id, target_type: l.target_type, relation: (l.relation || "").trim() })),
     default_settings: Object.keys(ds).length ? ds : null,
   };
   await api.saveCharacter(char);
@@ -1707,6 +1748,7 @@ function init() {
   $("#edit-active-char").onclick = () => { const c = currentCharacter(); if (c) openCharModal(c); };
   $("#char-cancel").onclick = closeCharModal;
   $("#char-save").onclick = saveCharFromModal;
+  $("#c-add-link").onclick = () => { (state.charLinksDraft = state.charLinksDraft || []).push({ target_id: "", target_type: "", relation: "" }); renderCharLinks(); };
   ["#c-description", "#c-personality", "#c-scenario"].forEach((s) => $(s).addEventListener("input", updatePermTokens));
   $("#c-avatar").addEventListener("input", renderAvatarPreview);
   $("#c-avatar-upload").onclick = () => {

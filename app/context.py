@@ -215,6 +215,28 @@ def world_sections(lorebook: Optional[dict]) -> str:
     return ("\n\n" + "\n\n".join(blocks)) if blocks else ""
 
 
+def relationships_block(character: dict, char_name: str) -> str:
+    """Render a character's defined relationships (to other characters and items)
+    as a labelled block, so the AI knows who/what they're connected to and keeps
+    it consistent. Reads `links_resolved` — a list of {name, type, relation} the
+    caller resolves from the raw links (names looked up fresh). Empty when none."""
+    links = character.get("links_resolved") or []
+    rows = []
+    for l in links:
+        name = (l.get("name") or "").strip()
+        if not name:
+            continue
+        rel = (l.get("relation") or "").strip()
+        rows.append(f"- {name}: {rel}" if rel else f"- {name}")
+        if len(rows) >= 24:          # bound prompt bloat from a huge link list
+            break
+    if not rows:
+        return ""
+    return (f"[How {char_name} is connected — established relationships; keep them "
+            f"consistent and let them shape {char_name}'s choices and tone]\n"
+            + "\n".join(rows))
+
+
 def build_system_block(character: dict, persona: Optional[dict], allow_intimate: bool = True) -> str:
     desc = (character.get("description") or "").strip()
     personality = (character.get("personality") or "").strip()
@@ -815,6 +837,9 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
 
     # --- token accounting for fixed pieces ---
     head: list[dict] = [{"role": "system", "content": system_block}]
+    rel_block = substitute(relationships_block(character, char_name), char_name, user_name)
+    if rel_block:
+        head.append({"role": "system", "content": rel_block})
     if scene:
         head.append({"role": "system", "content": "[Current scene]\n" + scene})
     if memories:

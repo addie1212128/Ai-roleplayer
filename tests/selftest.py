@@ -575,6 +575,36 @@ def test_items_storage():
     check("items: list back to baseline", len(storage.list_items()) == before)
 
 
+def test_relationships():
+    from app import storage
+    from app import main as _main
+    # Targets must exist so link names resolve fresh (looked up by id).
+    theo = storage.save_character({"name": "Theo", "description": "a scout"})
+    sword = storage.save_item({"name": "The Sword of Eldrin", "type": "Sword"})
+    mara = {"name": "Mara", "description": "a knight",
+            "links": [{"target_id": theo["id"], "target_type": "character", "relation": "her younger brother"},
+                      {"target_id": sword["id"], "target_type": "item", "relation": "her family blade"},
+                      {"target_id": "gone1234", "target_type": "character", "relation": "ghost"}]}
+    resolved = _main._resolve_links(mara)
+    check("relationships: resolves target names, drops missing targets",
+          {r["name"] for r in resolved} == {"Theo", "The Sword of Eldrin"},
+          str([r["name"] for r in resolved]))
+    built = context.assemble_prompt({"messages": [{"role": "user", "content": "hi"}]},
+                                    _main._with_links(mara), None, None, {"num_ctx": 8192})
+    joined = "\n".join(m["content"] for m in built["messages"])
+    check("relationships: block injected with relations",
+          "How Mara is connected" in joined and "- Theo: her younger brother" in joined
+          and "- The Sword of Eldrin: her family blade" in joined, joined[:500])
+    # Rename the target -> the link reflects the new name on the next build (no stale snapshot).
+    storage.save_character({**theo, "name": "Theodore"})
+    r2 = _main._resolve_links(mara)
+    check("relationships: target rename reflected on next build",
+          any(x["name"] == "Theodore" for x in r2), str([x["name"] for x in r2]))
+    check("relationships: no links -> empty", _main._resolve_links({"name": "Q"}) == [])
+    storage.delete_character(theo["id"])
+    storage.delete_item(sword["id"])
+
+
 def test_gm_preset():
     p = ROOT / "presets" / "characters" / "gm-valen.json"
     check("preset: gm-valen bundled", p.exists())
@@ -1928,7 +1958,7 @@ def main():
                test_cards, test_rag, test_paper_features, test_character_fields, test_ban_phrases,
                test_storage_atomic, test_storage_id_safety, test_memory_logic,
                test_relationship_logic, test_objectives_logic, test_writing_quality,
-               test_card_sections, test_world_sections, test_hard_limits, test_items, test_items_storage, test_gm_preset, test_chapters, test_vault_logic,
+               test_card_sections, test_world_sections, test_hard_limits, test_items, test_items_storage, test_relationships, test_gm_preset, test_chapters, test_vault_logic,
                test_worldvault_logic, test_llm_backend, test_storage_scope,
                test_integration, test_accounts]:
         try:

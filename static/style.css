@@ -172,6 +172,8 @@ details > .field, details > .row { margin-top: 10px; }
 details.char-hard-limits { border-left: 3px solid var(--danger);
   background: color-mix(in srgb, var(--danger) 7%, transparent); }
 details.char-hard-limits summary { color: var(--text); font-weight: 600; }
+.link-row { gap: 6px; align-items: center; margin-top: 8px; }
+.link-row .link-del { flex: 0 0 auto; }
 
 /* ---------- Buttons ---------- */
 button { cursor: pointer; font: inherit; border-radius: 8px; border: 1px solid var(--border); padding: 8px 14px; background: var(--panel-2); color: var(--text); }

@@ -164,6 +164,8 @@ class Character(BaseModel):
     extra_notes: str = ""
     world: str = ""          # optional "world" label for the light world-switcher
     hard_limits: str = ""    # absolute, non-negotiable rules the AI must never break
+    # Relationships: links to other characters / items — [{target_id, target_type, relation}]
+    links: List[dict] = []
 
 
 class StoryCreate(BaseModel):
@@ -537,6 +539,30 @@ def _resolve_actors(story: dict):
     lb_id = character.get("lorebook_id") or story.get("lorebook_id")
     lorebook = storage.get_lorebook(lb_id) if lb_id else None
     return character, persona, lorebook
+
+
+def _resolve_links(character: dict) -> list[dict]:
+    """Turn a character's raw relationship links into display rows
+    [{name, type, relation}], looking up each target's CURRENT name so renames
+    don't go stale. Missing targets fall back to a stored name snapshot, else drop."""
+    out = []
+    for l in (character.get("links") or []):
+        if not isinstance(l, dict):
+            continue
+        tid = l.get("target_id")
+        ttype = (l.get("target_type") or "character").strip() or "character"
+        target = storage.get_item(tid) if ttype == "item" else storage.get_character(tid)
+        name = (target or {}).get("name") or l.get("name") or ""
+        if name:
+            out.append({"name": name, "type": ttype, "relation": (l.get("relation") or "").strip()})
+    return out
+
+
+def _with_links(character: dict) -> dict:
+    """A copy of the character carrying resolved relationship rows for the prompt."""
+    c = dict(character)
+    c["links_resolved"] = _resolve_links(character)
+    return c
 
 
 async def _summarize_block(text: str, model: str) -> Optional[str]:
@@ -968,7 +994,7 @@ async def chat(req: ChatReq):
                 assemble_char = context.build_scene_character(character, members)
             else:
                 assemble_char = character
-            built = context.assemble_prompt(ctx_story, assemble_char, persona, lorebook,
+            built = context.assemble_prompt(ctx_story, _with_links(assemble_char), persona, lorebook,
                                             settings, rag_block=rag_block,
                                             items=storage.list_items())
             messages = built["messages"]
@@ -1110,7 +1136,7 @@ async def debug_prompt(story_id: str):
         raise HTTPException(404, "Story not found")
     character, persona, lorebook = _resolve_actors(story)
     settings = effective_settings(story, {}, character.get("default_settings"))
-    return context.assemble_prompt(story, character, persona, lorebook, settings,
+    return context.assemble_prompt(story, _with_links(character), persona, lorebook, settings,
                                    items=storage.list_items())
 
 
