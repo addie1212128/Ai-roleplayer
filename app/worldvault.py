@@ -21,7 +21,6 @@ touches the network or a model — it's pure file generation.
 """
 from __future__ import annotations
 
-import re
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -31,6 +30,11 @@ from . import chapters, storage
 WORLDS_DIR = "Worlds"
 HUB_NOTE = "_World"          # basename (no .md) of a world's hub note
 GALAXY_NOTE = "_Galaxy.md"   # vault-root index of all worlds
+MAX_LORE_ENTRIES = 1000      # per export, across all referenced lorebooks
+
+
+class LoreExportLimitError(ValueError):
+    """The selected stories reference more lore entries than one export allows."""
 
 # Character fields worth carrying into the vault, in render order.
 _CHAR_SECTIONS = [
@@ -96,12 +100,18 @@ def _dedupe_bases(names: list) -> list:
     that sanitize to the same string (e.g. 'Rowan' and 'Rowan!') don't overwrite
     one another's note. The base is also what the hub links to, so they stay in sync."""
     used, out = set(), []
+    next_suffix = {}
     for name in names:
         b = safe_name(name)
-        cand, n = b, 1
-        while cand in used:        # test each candidate against every base already
-            n += 1                 # emitted, so a real "Rowan (2)" can't collide with
-            cand = f"{b} ({n})"    # one we generated to disambiguate a duplicate "Rowan"
+        cand = b
+        if cand in used:
+            n = next_suffix.get(b, 2)
+            cand = f"{b} ({n})"
+            # A literal title may already have reserved the next suffix.
+            while cand in used:
+                n += 1
+                cand = f"{b} ({n})"
+            next_suffix[b] = n + 1
         used.add(cand)
         out.append((cand, name))
     return out
@@ -158,13 +168,19 @@ def _gather(story_ids):
             characters.append(c)
 
     lore_entries, seen_books = [], set()
+    entry_count = 0
     for s in stories:
         lid = s.get("lorebook_id")
         if not lid or lid in seen_books:
             continue
         seen_books.add(lid)
         book = storage.get_lorebook(lid)
-        for i, e in enumerate((book or {}).get("entries", []), 1):
+        entries = (book or {}).get("entries", [])
+        entry_count += len(entries)
+        if entry_count > MAX_LORE_ENTRIES:
+            raise LoreExportLimitError(f"World exports can include up to {MAX_LORE_ENTRIES} lore entries. "
+                                       "Choose fewer stories or reduce the size of their lorebooks.")
+        for i, e in enumerate(entries, 1):
             content = (e.get("content") or "").strip()
             if not content:
                 continue
@@ -179,18 +195,20 @@ def export_world(vault_dir, world: str, story_ids: Optional[list] = None,
     """Write a whole world into <vault>/Worlds/<world>/. Returns a summary dict.
 
     story_ids=None exports every story; pass a list to scope the world to some.
+    Raises LoreExportLimitError before writing if the selected lorebooks exceed
+    MAX_LORE_ENTRIES in total.
     namespace (a tester's username in multi-tenant mode) is prefixed to the world
     name — Worlds/<namespace> - <world>/ — so many testers never collide in the
     one shared vault, and each stays its own solar system in the galaxy.
     """
     if namespace:
         world = f"{namespace} - {world}"
+    stories, characters, lore_entries = _gather(story_ids)
+
     root = Path(vault_dir)
     wdir = root / WORLDS_DIR / safe_name(world)
     for sub in ("Characters", "Lore", "Chapters"):
         (wdir / sub).mkdir(parents=True, exist_ok=True)
-
-    stories, characters, lore_entries = _gather(story_ids)
 
     char_entries = _dedupe_bases([c.get("name") or "Character" for c in characters])
     base_by_cid = {}

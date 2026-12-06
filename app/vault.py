@@ -13,6 +13,7 @@ model is unavailable.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import re
 from pathlib import Path
@@ -79,15 +80,19 @@ def chunk_note(name: str, text: str) -> list[str]:
     return chunks
 
 
-async def reindex(vault_dir, model: str, ollama_url: str, world_prefix: Optional[str] = None) -> int:
-    """Embed the vault notes into the (scope-aware) store. Returns chunks indexed.
-    world_prefix limits the index to one player's worlds (multi-tenant)."""
+def _index_texts(vault_dir, world_prefix: Optional[str]) -> list[str]:
     texts: list[str] = []
     for name, body in scan(vault_dir, world_prefix):
         texts.extend(chunk_note(name, body))
         if len(texts) >= MAX_CHUNKS:
             break
-    texts = texts[:MAX_CHUNKS]
+    return texts[:MAX_CHUNKS]
+
+
+async def reindex(vault_dir, model: str, ollama_url: str, world_prefix: Optional[str] = None) -> int:
+    """Embed the vault notes into the (scope-aware) store. Returns chunks indexed.
+    world_prefix limits the index to one player's worlds (multi-tenant)."""
+    texts = await asyncio.to_thread(_index_texts, vault_dir, world_prefix)
     store = {"model": model, "chunks": []}
     if texts:
         vecs = await rag.embed_texts(["search_document: " + t for t in texts], model, ollama_url)
