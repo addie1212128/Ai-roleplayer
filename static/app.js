@@ -20,8 +20,8 @@ const prefs = {
 };
 
 // ---------- API ----------
-// Access token (only present when the server was bound beyond loopback). Captured
-// from ?token=… on first load, kept in sessionStorage, sent on every /api call.
+// Optional shared access token. Captured from ?token=… on first load,
+// kept in sessionStorage, and sent on API calls.
 const TOKEN = (() => {
   try {
     const u = new URLSearchParams(location.search).get("token");

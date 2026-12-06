@@ -42,6 +42,41 @@ from app.samplers import preset_for, build_options, pick_sampler_fields, DEFAULT
 
 # ============================================================ pure logic tests
 
+def test_launcher():
+    import runpy
+    from unittest.mock import patch
+    from urllib.parse import parse_qs, urlsplit
+
+    token = "local regression +& token"
+    for host, expected in ((None, "127.0.0.1"), ("localhost", "127.0.0.1"),
+                           ("::1", "::1"), ("", None), ("0.0.0.0", None),
+                           ("::", None), ("192.0.2.1", None)):
+        env = {"RP_TOKEN": token, "PORT": "8765"}
+        if host is not None:
+            env["HOST"] = host
+        with patch.dict(os.environ, env, clear=True), patch("uvicorn.run") as serve, \
+                patch("threading.Timer") as timer:
+            error = None
+            try:
+                with patch("builtins.print"):
+                    runpy.run_path(str(ROOT / "run.py"), run_name="__main__")
+            except SystemExit as exc:
+                error = exc.code
+            if expected is None:
+                check(f"launcher: rejects HOST={host!r} before opening anything",
+                      "HTTPS proxy or encrypted tunnel" in str(error)
+                      and not serve.called and not timer.called)
+            else:
+                check(f"launcher: HOST={host!r} binds only to {expected}",
+                      error is None and serve.called
+                      and serve.call_args.kwargs.get("host") == expected
+                      and serve.call_args.kwargs.get("port") == 8765)
+                url = urlsplit(timer.call_args.kwargs["args"][0] if timer.called else "")
+                check(f"launcher: HOST={host!r} opens the matching local URL",
+                      (url.scheme, url.hostname, url.port) == ("http", expected, 8765)
+                      and parse_qs(url.query) == {"token": [token]})
+
+
 def test_samplers():
     s = preset_for("mistral-nemo:12b")
     check("preset: nemo min_p=0.08", s["min_p"] == 0.08)
@@ -1984,7 +2019,7 @@ def auth_find_uid(username):
 
 def main():
     print("Running AI Roleplayer backend self-test...\n")
-    for fn in [test_samplers, test_strip_think, test_substitute, test_examples,
+    for fn in [test_launcher, test_samplers, test_strip_think, test_substitute, test_examples,
                test_lorebook, test_assemble_order_and_budget, test_splice_depth,
                test_macro_resolution, test_depth_zero_and_est, test_cards_hardening,
                test_cards, test_rag, test_paper_features, test_character_fields, test_ban_phrases,
