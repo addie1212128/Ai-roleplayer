@@ -1802,6 +1802,44 @@ def test_accounts():
         # --- M2: admin dashboard ---------------------------------------------
         aliceid = auth_find_uid("alice")
         bossid = auth_find_uid("boss")
+
+        # Chapter exports must keep the same account boundary as story storage.
+        from datetime import datetime
+        from unittest.mock import patch
+        from app import chapters
+
+        with tempfile.TemporaryDirectory() as out_dir, patch.dict(os.environ, {"RP_CHAPTERS_DIR": out_dir}):
+            root = Path(out_dir)
+            story = {"id": "shared-chapter", "title": "Shared title"}
+            for client, content in ((admin, "Admin transcript"), (alice, "Alice transcript")):
+                created = client.post("/api/stories", json={
+                    **story, "messages": [{"role": "user", "content": content}],
+                })
+                check("accounts: story ID is local to each account",
+                      created.status_code == 200 and created.json().get("id") == story["id"])
+
+            route = f"/api/stories/{story['id']}/chapter"
+            with patch.object(chapters, "datetime", wraps=datetime) as clock:
+                clock.now.return_value = datetime(2026, 1, 1, 8)
+                manual = [client.post(route, json={"label": "Chapter 1"}).json()
+                          for client in (admin, alice)]
+            check("accounts: both manual exports succeed", all(note.get("ok") for note in manual))
+            check("accounts: manual export filenames match across separate account directories",
+                  manual[0].get("filename") == manual[1].get("filename")
+                  and [note.get("dir") for note in manual] == [str(root / bossid), str(root / aliceid)])
+
+            count = chapters.export_all(root, stamp="2026-01-01", scopes=[bossid, aliceid])
+            check("accounts: scheduled export writes both accounts' stories", count == 2)
+            for uid, content, note in zip((bossid, aliceid), ("Admin transcript", "Alice transcript"), manual):
+                expected = [
+                    root / uid / note.get("filename", ""),
+                    root / uid / "Shared title - 2026-01-01-shared-chapter.md",
+                ]
+                check("accounts: manual and scheduled notes keep the account's transcript",
+                      all(p.is_file() and f"## Transcript\n\n**You:** {content}" in p.read_text(encoding="utf-8")
+                          for p in expected))
+            check("accounts: chapter exports leave no notes at the shared root", not any(root.glob("*.md")))
+
         ulist = admin.get("/api/admin/users").json()["users"]
         unames = {u["username"] for u in ulist}
         check("admin: lists all users with counts",
