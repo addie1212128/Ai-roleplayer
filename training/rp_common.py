@@ -302,29 +302,52 @@ def _shingles(text: str, k: int = 5) -> set[str]:
     return {" ".join(toks[i:i + k]) for i in range(len(toks) - k + 1)}
 
 
-def _jaccard(a: set[str], b: set[str]) -> float:
-    if not a or not b:
-        return 0.0
-    inter = len(a & b)
-    return inter / (len(a) + len(b) - inter)
+_NEAR_DEDUP_MAX_POSTINGS = 10_000_000
+
+
+class NearDedupLimitError(RuntimeError):
+    """Near dedup could not finish within its safety limits."""
 
 
 def dedup_near(records: list[dict], threshold: float = 0.9, k: int = 5,
                key: str = "messages") -> list[dict]:
-    """Pure-Python near-duplicate drop via Jaccard over word k-shingles.
+    """Keep the first record in each exact Jaccard match over word k-shingles.
 
-    O(n^2); fine for tens of thousands of rows. For very large merges prefer the
-    datasketch MinHash-LSH path in prepare_data.py. `threshold` ~0.9 matches the
-    community RP-dataset fuzzy-dedup convention.
+    Only scores prior kept records with a shared shingle. A fixed budget on
+    posting visits also bounds scoring work when many records share shingles.
     """
+    if threshold <= 0:
+        return records[:1]  # Even disjoint or empty signatures score zero.
+
     kept: list[dict] = []
-    sigs: list[set[str]] = []
+    sizes: list[int] = []
+    postings: dict[str, list[int]] = {}
+    remaining = _NEAR_DEDUP_MAX_POSTINGS
     for r in records:
         sig = _shingles(assistant_text(r.get(key, [])), k)
-        if any(_jaccard(sig, s) >= threshold for s in sigs):
+        overlaps: dict[int, int] = {}
+        for shingle in sig:
+            matches = postings.get(shingle)
+            if matches is None:
+                continue
+            remaining -= len(matches)
+            if remaining < 0:
+                raise NearDedupLimitError(
+                    f"Exact near-dedup exceeded its {_NEAR_DEDUP_MAX_POSTINGS:,} posting budget. "
+                    "Use --near-dedup-cap 0 with datasketch installed to select MinHash-LSH."
+                )
+            for i in matches:
+                overlaps[i] = overlaps.get(i, 0) + 1
+
+        size = len(sig)
+        if any(common / (size + sizes[i] - common) >= threshold
+               for i, common in overlaps.items()):
             continue
+        i = len(kept)
         kept.append(r)
-        sigs.append(sig)
+        sizes.append(size)
+        for shingle in sig:
+            postings.setdefault(shingle, []).append(i)
     return kept
 
 

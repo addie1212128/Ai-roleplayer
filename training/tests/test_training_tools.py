@@ -10,10 +10,12 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve()
 sys.path.insert(0, str(HERE.parent.parent))   # training/ on path
 
+import prepare_data as prep                  # noqa: E402
 import rp_common as rp                         # noqa: E402
 import import_my_stories as ims                # noqa: E402
 
@@ -86,6 +88,41 @@ def test_dedup():
     check(len(rp.dedup_exact([a, a2, b])) == 2, "exact dedup drops the identical copy")
     near = {"messages": [{"role": "assistant", "content": "the quick brown fox jumps over now"}]}
     check(len(rp.dedup_near([a, near, b], threshold=0.6)) == 2, "near dedup drops a close variant")
+
+
+def test_near_dedup_limits():
+    print("near dedup limits")
+    def row(content):
+        return {"messages": [{"role": "assistant", "content": content}]}
+
+    first = row("one two three four five six")
+    overlap = row("one two three four five seven")
+    unrelated = row("a wholly disjoint short sentence")
+    empty = row("...")
+    check(rp.dedup_near([first, overlap, empty, empty], threshold=1 / 3)
+          == [first, empty, empty], "exact Jaccard includes threshold ties and retains empty signatures")
+    check(rp.dedup_near([first, unrelated], threshold=0) == [first],
+          "threshold zero still matches disjoint signatures")
+    with patch.object(rp, "_NEAR_DEDUP_MAX_POSTINGS", 0):
+        check(rp.dedup_near([first, unrelated]) == [first, unrelated],
+              "disjoint signatures consume no comparison budget")
+        try:
+            rp.dedup_near([first, overlap])
+        except rp.NearDedupLimitError:
+            check(True, "shared shingles exhaust the budget even for nonduplicates")
+        else:
+            check(False, "shared shingles must exhaust the budget")
+
+    with patch.dict(sys.modules, {"datasketch": None}):
+        check(prep._minhash_dedup([first, first], 0.9) == [first],
+              "small blends still dedup exactly without datasketch")
+        try:
+            prep._minhash_dedup([first] * (prep._NEAR_DEDUP_FALLBACK_MAX_ROWS + 1), 0.9)
+        except rp.NearDedupLimitError as exc:
+            check("Install the data dependencies" in str(exc),
+                  "oversized fallback is refused with installation guidance")
+        else:
+            check(False, "oversized fallback must be refused")
 
 
 def test_system_prompt():
@@ -195,7 +232,7 @@ def test_convert_filters():
 
 def main() -> int:
     for t in (test_clean_messages, test_messages_valid, test_sharegpt, test_slop,
-              test_dedup, test_system_prompt, test_normalize_prompt,
+              test_dedup, test_near_dedup_limits, test_system_prompt, test_normalize_prompt,
               test_assistant_content_uses_swipe, test_convert_single,
               test_convert_group, test_convert_filters):
         t()
