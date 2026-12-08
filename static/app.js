@@ -1010,7 +1010,7 @@ function renderGroups() {
   for (const g of list) {
     const n = (g.members || []).length;
     const sub = [g.type, `${n} member${n === 1 ? "" : "s"}`, g.world].filter(Boolean).join(" · ");
-    box.appendChild(listItem({ emoji: "👥", title: g.name, sub, onClick: () => openGroupModal(g) }));
+    box.appendChild(listItem({ emoji: "👥", title: g.name, sub, onClick: () => openSGroupModal(g) }));
   }
 }
 
@@ -1032,20 +1032,20 @@ function renderGroupMembers() {
     box.appendChild(lab);
   }
 }
-function openGroupModal(group) {
+function openSGroupModal(group) {
   state.editingGroupId = group ? group.id : null;
-  $("#group-modal-title").textContent = group ? `Edit ${group.name}` : "New Group";
+  $("#sgroup-modal-title").textContent = group ? `Edit ${group.name}` : "New Group";
   const g = (k) => (group && group[k] != null ? group[k] : "");
   $("#g-name").value = g("name"); $("#g-type").value = g("type");
   $("#g-world").value = g("world"); $("#g-description").value = g("description");
   if (!group && state.activeWorld) $("#g-world").value = state.activeWorld;
   state.groupMembersDraft = new Set((group && Array.isArray(group.members)) ? group.members : []);
   renderGroupMembers();
-  $("#group-delete").classList.toggle("hidden", !group);
-  $("#group-modal").classList.remove("hidden");
+  $("#sgroup-delete").classList.toggle("hidden", !group);
+  $("#sgroup-modal").classList.remove("hidden");
   $("#g-name").focus();
 }
-async function saveGroupModal() {
+async function saveSGroupModal() {
   const name = $("#g-name").value.trim();
   if (!name) { alert("Give your group a name."); return; }
   const grp = {
@@ -1055,7 +1055,7 @@ async function saveGroupModal() {
     members: [...(state.groupMembersDraft || new Set())],
   };
   await api.saveGroup(grp);
-  $("#group-modal").classList.add("hidden");
+  $("#sgroup-modal").classList.add("hidden");
   await refreshGroups();
 }
 
@@ -1884,14 +1884,14 @@ function init() {
     await api.deleteItem(state.editingItemId); $("#item-modal").classList.add("hidden"); await refreshItems();
   };
   bindModal("#item-modal", []);
-  $("#new-sgroup-btn").onclick = () => openGroupModal(null);
-  $("#group-cancel").onclick = () => $("#group-modal").classList.add("hidden");
-  $("#group-save").onclick = saveGroupModal;
-  $("#group-delete").onclick = async () => {
+  $("#new-sgroup-btn").onclick = () => openSGroupModal(null);
+  $("#sgroup-cancel").onclick = () => $("#sgroup-modal").classList.add("hidden");
+  $("#sgroup-save").onclick = saveSGroupModal;
+  $("#sgroup-delete").onclick = async () => {
     if (!state.editingGroupId || !confirm("Delete this group?")) return;
-    await api.deleteGroup(state.editingGroupId); $("#group-modal").classList.add("hidden"); await refreshGroups();
+    await api.deleteGroup(state.editingGroupId); $("#sgroup-modal").classList.add("hidden"); await refreshGroups();
   };
-  bindModal("#group-modal", []);
+  bindModal("#sgroup-modal", []);
   $("#lore-add-entry").onclick = () => { state.loreDraft.entries.push({ keys: [], content: "", order: 100, position: "before" }); renderLoreEntries(); };
   $("#lore-cancel").onclick = () => $("#lore-modal").classList.add("hidden");
   $("#lore-save").onclick = saveLoreFromModal;
