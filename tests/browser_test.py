@@ -380,7 +380,14 @@ def main():
               page.input_value("#c-name") == "Ember" and page.input_value("#c-greeting") != "")
         page.click("#char-cancel")
         check("UI: mood selector present", page.locator("#mood-select").count() == 1)
-        check("UI: inner-thought rendering", page.evaluate("formatContent('((I am afraid.))').includes('thought')"))
+        check("UI: inner thoughts preserve escaping and action formatting",
+              page.evaluate("text => formatContent(text)", '((  <b>& *afraid*\n ))') ==
+              '<span class="thought">(&lt;b&gt;&amp; <em>afraid</em>)</span>')
+        check("UI: empty and unfinished thoughts stay literal, whitespace-only thoughts still render",
+              page.evaluate("texts => texts.map(formatContent)", ["(( \t))", "(())", "((unfinished"]) ==
+              ['<span class="thought">(\t)</span>', "(())", "((unfinished"])
+        check("UI: thought format prefers a body after leading whitespace",
+              page.evaluate("text => formatContent(text)", "(( )))") == '<span class="thought">())</span>')
 
         # new Batch-A controls
         check("UI: backup + import-story buttons present",
