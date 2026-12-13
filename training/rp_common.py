@@ -19,6 +19,7 @@ import hashlib
 import json
 import re
 import sys
+import tempfile
 from pathlib import Path
 from typing import Iterable, Iterator, Optional
 
@@ -169,16 +170,40 @@ def read_jsonl(path: str | Path) -> Iterator[dict]:
                 continue
 
 
-def write_jsonl(path: str | Path, rows: Iterable[dict]) -> int:
-    """Write rows as JSONL; return the count written. Creates parent dirs."""
+class JsonlSizeLimitError(ValueError):
+    """A JSONL export would exceed its byte budget."""
+
+
+def write_jsonl(path: str | Path, rows: Iterable[dict], *,
+                max_bytes: int | None = None) -> int:
+    """Write JSONL and return the row count. Bounded writes replace atomically."""
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
-    n = 0
-    with open(p, "w", encoding="utf-8") as fh:
-        for row in rows:
-            fh.write(json.dumps(row, ensure_ascii=False))
-            fh.write("\n")
-            n += 1
+    if max_bytes is None:
+        n = 0
+        with open(p, "w", encoding="utf-8") as fh:
+            for row in rows:
+                fh.write(json.dumps(row, ensure_ascii=False))
+                fh.write("\n")
+                n += 1
+        return n
+
+    n = total = 0
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="wb", dir=p.parent, delete=False) as fh:
+            tmp = Path(fh.name)
+            for row in rows:
+                line = (json.dumps(row, ensure_ascii=False) + "\n").encode("utf-8")
+                total += len(line)
+                if total > max_bytes:
+                    raise JsonlSizeLimitError(f"{p}: export exceeds the {max_bytes:,}-byte limit.")
+                fh.write(line)
+                n += 1
+        tmp.replace(p)
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
     return n
 
 
