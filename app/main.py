@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import copy
+import hmac
 import io
 import json
 import os
@@ -32,9 +33,11 @@ from . import auth, cards, chapters, context, llm, memory, objectives, rag, rela
 from .samplers import DEFAULTS, build_options, pick_sampler_fields, preset_for
 
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
-# When set (run.py sets it automatically if bound beyond loopback), every /api/
-# request must carry this token — so a non-loopback bind can't expose all data.
+# When set (run.py sets it automatically if bound beyond loopback), the API and
+# uploaded media require authentication in single-user mode.
 API_TOKEN = os.environ.get("RP_TOKEN", "").strip()
+_MEDIA_COOKIE = "rp_media"
+_MEDIA_HEADERS = {"Cache-Control": "private, no-store"}
 ROOT = Path(__file__).resolve().parent.parent
 STATIC = ROOT / "static"
 
@@ -72,6 +75,11 @@ storage.seed_presets()
 # Endpoints reachable without a session (they establish or report one). Everything
 # else under /api/ requires a logged-in user when accounts mode is on.
 _OPEN_API = {"/api/me", "/api/signup", "/api/login", "/api/logout", "/api/contact"}
+
+
+def _media_credential() -> str:
+    # A cookie can authorize media reads only. Rotating RP_TOKEN invalidates it.
+    return hmac.new(API_TOKEN.encode(), b"rp-uploaded-media", "sha256").hexdigest()
 
 
 @app.middleware("http")
@@ -693,9 +701,20 @@ async def llm_status():
 # --- accounts (multi-tenant; dormant unless LANTERN_ACCOUNTS is set) -----------
 
 @app.get("/api/me")
-async def api_me(request: Request):
-    """Whether accounts are on, and who (if anyone) is logged in. Always open."""
-    return {"accounts": auth.accounts_enabled(),
+async def api_me(request: Request, response: Response):
+    """Report account status and authorize browser image requests in token mode."""
+    accounts = auth.accounts_enabled()
+    response.headers["Cache-Control"] = "no-store"
+    if not accounts and API_TOKEN and request.headers.get("x-rp-token") == API_TOKEN:
+        # The browser calls /api/me with the token header before rendering images.
+        # Path scope keeps these cookies off API requests, and the API never accepts them.
+        credential = _media_credential()
+        for path in ("/avatars/", "/backgrounds/"):
+            response.set_cookie(
+                _MEDIA_COOKIE, credential, path=path, httponly=True,
+                samesite="strict", secure=auth.secure_cookies() or request.url.scheme == "https",
+            )
+    return {"accounts": accounts,
             "needs_admin": bool(os.environ.get("LANTERN_ADMIN", "").strip()),
             "user": auth.public_user(auth.user_for_request(request))}
 
@@ -1612,8 +1631,7 @@ async def clear_background(sid: str):
 # --- media serving (scope-aware; replaces the old static mounts) --------------
 
 def _media_file(base_dir, name: str, request: Request):
-    """Resolve an avatar/background file to serve, scoped to the signed-in user
-    in accounts mode so one tester can't fetch another's images. None -> 404."""
+    """Resolve uploaded media only after checking the active auth mode. None -> 404."""
     if not name or "/" in name or "\\" in name or ".." in name:
         return None
     if auth.accounts_enabled():
@@ -1623,6 +1641,10 @@ def _media_file(base_dir, name: str, request: Request):
         with storage.using_scope(user["id"]):
             p = storage.scoped_dir(base_dir) / name
     else:
+        if API_TOKEN and request.headers.get("x-rp-token") != API_TOKEN:
+            cookie = request.cookies.get(_MEDIA_COOKIE, "")
+            if not hmac.compare_digest(cookie.encode(), _media_credential().encode()):
+                return None
         p = base_dir / name
     return p if p.is_file() else None
 
@@ -1631,16 +1653,16 @@ def _media_file(base_dir, name: str, request: Request):
 async def serve_avatar(name: str, request: Request):
     p = _media_file(storage.AVATAR_DIR, name, request)
     if not p:
-        raise HTTPException(404, "Not found")
-    return FileResponse(str(p))
+        raise HTTPException(404, "Not found", headers=_MEDIA_HEADERS)
+    return FileResponse(str(p), headers=_MEDIA_HEADERS)
 
 
 @app.get("/backgrounds/{name}")
 async def serve_background(name: str, request: Request):
     p = _media_file(storage.BG_DIR, name, request)
     if not p:
-        raise HTTPException(404, "Not found")
-    return FileResponse(str(p))
+        raise HTTPException(404, "Not found", headers=_MEDIA_HEADERS)
+    return FileResponse(str(p), headers=_MEDIA_HEADERS)
 
 
 # --- world memory (read an Obsidian vault) ------------------------------------

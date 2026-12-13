@@ -86,11 +86,12 @@ def start_fake_ollama(port):
     return srv
 
 
-def start_app(port, ollama_port):
+def start_app(port, ollama_port, token):
     import uvicorn
     os.environ["RP_MODEL"] = ""   # this smoke test drives the real model picker, so keep it unlocked
     import app.main as main
     main.OLLAMA_URL = f"http://127.0.0.1:{ollama_port}"
+    main.API_TOKEN = token
     cfg = uvicorn.Config(main.app, host="127.0.0.1", port=port, log_level="error")
     srv = uvicorn.Server(cfg)
     threading.Thread(target=srv.run, daemon=True).start()
@@ -110,9 +111,10 @@ def wait_up(url):
 
 def main():
     oport, aport = 11601, 8611
+    token = "browser-test-token"
     start_fake_ollama(oport)
     wait_up(f"http://127.0.0.1:{oport}/api/tags")
-    start_app(aport, oport)
+    start_app(aport, oport, token)
     wait_up(f"http://127.0.0.1:{aport}/")
     base = f"http://127.0.0.1:{aport}"
 
@@ -123,7 +125,7 @@ def main():
         page = browser.new_page()
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
         page.on("pageerror", lambda e: errors.append(str(e)))
-        page.goto(base)
+        page.goto(f"{base}/?token={token}")
 
         # characters seeded from presets should appear
         page.wait_for_selector("#character-list .list-item", timeout=5000)
@@ -263,7 +265,8 @@ def main():
         page.set_input_files("#s-bg-file", str(bg_path))
         page.wait_for_function("document.querySelector('#messages').classList.contains('has-bg')", timeout=6000)
         check("UI: scene background applied to chat", page.locator("#messages.has-bg").count() == 1)
-        check("UI: background preview shows image", page.locator("#s-bg-preview img").count() == 1)
+        page.wait_for_function("document.querySelector('#s-bg-preview img')?.naturalWidth > 0", timeout=6000)
+        check("UI: background preview loads in shared-token mode", True)
         page.click("#s-bg-clear")
         page.wait_for_function("!document.querySelector('#messages').classList.contains('has-bg')", timeout=6000)
         check("UI: scene background cleared", page.locator("#messages.has-bg").count() == 0)
@@ -372,6 +375,9 @@ def main():
         check("UI: char default-settings fields",
               page.locator("#c-def-temp").count() == 1 and page.locator("#c-def-pred").count() == 1)
         check("UI: permanent-token badge computed", "tokens" in page.inner_text("#perm-tokens"))
+        page.set_input_files("#avatar-file", str(bg_path))
+        page.wait_for_function("document.querySelector('#c-avatar-preview img')?.naturalWidth > 0", timeout=6000)
+        check("UI: avatar preview loads in shared-token mode", True)
         # character generator fills the editor fields from a concept
         page.fill("#c-concept", "a fire mage")
         page.click("#c-generate")
