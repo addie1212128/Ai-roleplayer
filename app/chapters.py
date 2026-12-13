@@ -10,7 +10,8 @@ Two ways to save:
   • automatic — a daily "morning" loop exports every story once a day (opt-in)
 
 The output directory defaults to data/chapters/ but can be pointed anywhere
-(e.g. straight at a vault folder) via RP_CHAPTERS_DIR.
+(e.g. straight at a vault folder) via RP_CHAPTERS_DIR. In accounts mode,
+notes are written to an account ID subdirectory under that root.
 """
 from __future__ import annotations
 
@@ -105,15 +106,16 @@ def chapter_markdown(story: dict, character: Optional[dict] = None, label: str =
 
 
 def write_chapter(story: dict, out_dir, stamp: Optional[str] = None, label: str = "") -> Path:
-    """Write a story's chapter note into out_dir. Returns the file path."""
+    """Write a chapter under out_dir for the active scope. Returns the file path."""
     out = Path(out_dir)
+    if uid := storage.get_scope():
+        out = out / uid
     out.mkdir(parents=True, exist_ok=True)
     cid = story.get("character_id")
     character = storage.get_character(cid) if cid else None
     md = chapter_markdown(story, character, label=label)
     stamp = stamp or datetime.now().strftime("%Y-%m-%d %H%M")
-    # Include the story id (and cap the title) so two stories that share a title —
-    # or two accounts' same-titled stories — can't collide to one filename.
+    # Include the story id so same-titled stories in this account don't collide.
     sid = story.get("id") or ""
     base = safe_name((label + " " if label else "") + (story.get("title") or "story"))[:40].rstrip() or "story"
     path = out / f"{base} - {stamp}-{sid}.md"
