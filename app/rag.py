@@ -128,10 +128,13 @@ async def retrieve(story: dict, query_text: str, model: str, ollama_url: str, k:
         return ""
     q = qv[0]
     recent = "\n".join(m.get("content", "") for m in story.get("messages", [])[-KEEP_RAW:])
-    ranked = sorted(store["chunks"], key=lambda c: cosine(q, c.get("vec")), reverse=True)
+    scored = sorted(((cosine(q, c.get("vec")), c) for c in store["chunks"]),
+                    key=lambda sc: sc[0], reverse=True)
     picked = []
-    for c in ranked:
-        if c["text"] in recent:   # already in the live window
+    for score, c in scored:
+        if score < 0.2:            # relevance gate (same as vault recall): don't
+            break                  # inject stale/unrelated chunks on an off-topic query
+        if c["text"] in recent:    # already in the live window
             continue
         picked.append(c["text"])
         if len(picked) >= k:

@@ -61,7 +61,7 @@ def chapter_markdown(story: dict, character: Optional[dict] = None, label: str =
     if world:
         fm += [f'world: "{_yaml_escape(world)}"', "type: chapter"]
     fm += [
-        "tags: [" + ", ".join(tags) + "]",
+        "tags: [" + ", ".join(f'"{_yaml_escape(t)}"' for t in tags) + "]",
         "---",
         "",
     ]

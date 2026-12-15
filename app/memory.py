@@ -92,8 +92,11 @@ def merge_memories(existing: list[dict], new_texts: list[str], source: str, cap:
         n = _norm(t)
         if not n or n in seen:
             continue
-        # containment guard: skip "Sam is afraid" if "Sam is afraid of fire" exists (or vice-versa)
-        if any(n in s or s in n for s in seen):
+        # Containment guard (one-directional): skip a NEW fact only when it is already
+        # fully contained in one we hold. Do NOT skip when the new fact *contains* an
+        # existing one — that version is richer, so keep it; this also stops a short,
+        # generic memory from blocking every later fact that happens to mention it.
+        if any(n in s for s in seen):
             continue
         seen.add(n)
         mem = new_memory(t, source)

@@ -413,9 +413,13 @@ def test_memory_logic():
     mems = []
     added = memory.merge_memories(mems, ["Sam fears fire.", "sam fears fire", "Aria owns a dagger."], "auto", 80)
     check("memory: merge dedupes case-insensitively", len(added) == 2 and len(mems) == 2, str([m["text"] for m in mems]))
-    # containment guard: a near-duplicate (subset/superset) isn't re-added
-    added2 = memory.merge_memories(mems, ["Sam fears fire badly."], "auto", 80)
-    check("memory: containment guard blocks near-dupes", added2 == [], str([m["text"] for m in mems]))
+    # containment guard is one-directional: a fact already CONTAINED in one we hold
+    # (no new info) is skipped, but a RICHER fact that extends an existing one is kept.
+    sub = memory.merge_memories(mems, ["Sam fears"], "auto", 80)
+    check("memory: subset fact (no new info) is skipped", sub == [], str([m["text"] for m in mems]))
+    richer = memory.merge_memories(mems, ["Sam fears fire badly after the mill burned."], "auto", 80)
+    check("memory: richer fact that extends an existing one is kept",
+          len(richer) == 1 and "mill burned" in richer[0]["text"], str([m["text"] for m in mems]))
     # cap: drops oldest UNPINNED first, always keeps pinned
     cap_list = []
     for i in range(5):

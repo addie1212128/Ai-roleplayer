@@ -69,7 +69,8 @@ def character_markdown(character: dict, world: str) -> str:
     name = character.get("name") or "Character"
     tags = ["lantern", "character"] + [str(t) for t in (character.get("tags") or [])]
     fm = ["---", f'title: "{_yaml(name)}"', f'world: "{_yaml(world)}"',
-          "type: character", "tags: [" + ", ".join(tags) + "]", "---", ""]
+          "type: character",
+          "tags: [" + ", ".join(f'"{_yaml(t)}"' for t in tags) + "]", "---", ""]
     body = [f"# {name}", "",
             f"> Part of [[{WORLDS_DIR}/{safe_name(world)}/{HUB_NOTE}|{_yaml(world)}]]", ""]
     for key, heading in _CHAR_SECTIONS:
@@ -207,6 +208,10 @@ def export_world(vault_dir, world: str, story_ids: Optional[list] = None,
     for sub in ("Characters", "Lore", "Chapters"):
         (wdir / sub).mkdir(parents=True, exist_ok=True)
 
+    # Deterministic order so the "(2)" disambiguator for same-name characters stays
+    # stable across exports (list_stories order changes every turn played, which could
+    # otherwise swap the suffix and leave stale duplicate notes behind).
+    characters.sort(key=lambda c: ((c.get("name") or "").lower(), c.get("id") or ""))
     char_entries = _dedupe_bases([c.get("name") or "Character" for c in characters])
     base_by_cid = {}
     for c, (cbase, _) in zip(characters, char_entries, strict=True):
