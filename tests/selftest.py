@@ -823,6 +823,24 @@ def test_worldvault_logic():
           f"A->{ca_base} B->{cb_base}; chapters={list(chaps)}")
 
 
+def test_world_export_character_lore():
+    """A world attached to the CHARACTERS (not the story) still exports its lore —
+    the common setup, where the lorebook lives on the character card, not the story."""
+    from app import worldvault
+    book = storage.save_lorebook({"name": "Sky lore", "entries": [
+        {"keys": ["ARGUS"], "content": "Cloaked old-world spy satellites, still in orbit."}]})
+    ch = storage.save_character({"name": "VERA", "description": "Vault AI.",
+                                 "lorebook_id": book["id"]})   # world attached to the character
+    st = storage.save_story({"title": "Jungle, day one", "character_id": ch["id"],
+                             "character_name": "VERA",   # NO story-level lorebook_id
+                             "messages": [{"role": "user", "content": "I step into the light."}]})
+    d = Path(tempfile.mkdtemp(prefix="rp_charlore_"))
+    summary = worldvault.export_world(d, "Char Lore World", story_ids=[st["id"]])
+    check("world: character-attached lorebook exports its lore", summary["lore"] == 1, str(summary))
+    check("world: character lore note written",
+          (d / "Worlds" / "Char Lore World" / "Lore" / "ARGUS.md").exists())
+
+
 def test_llm_backend():
     from app import llm
     for k in ("RP_MODEL_BACKEND", "RP_EMBED_BACKEND", "RP_MONTHLY_TOKEN_CAP",
@@ -1991,7 +2009,8 @@ def main():
                test_storage_atomic, test_storage_id_safety, test_memory_logic,
                test_relationship_logic, test_objectives_logic, test_writing_quality,
                test_card_sections, test_world_sections, test_hard_limits, test_items, test_items_storage, test_relationships, test_social_groups, test_gm_preset, test_chapters, test_vault_logic,
-               test_worldvault_logic, test_llm_backend, test_storage_scope,
+               test_worldvault_logic, test_world_export_character_lore,
+               test_llm_backend, test_storage_scope,
                test_integration, test_accounts]:
         try:
             fn()

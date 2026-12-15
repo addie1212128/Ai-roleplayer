@@ -1973,8 +1973,9 @@ function init() {
 
   // world export: write characters/lore/chapters into Worlds/<name>/ (Galaxy layout)
   $("#s-vault-export").onclick = async () => {
+    const dflt = state.activeWorld || (state.story && state.story.world) || "My World";
     const name = (prompt("Name this world (a 'solar system' folder in your vault):",
-                         "My World") || "").trim();
+                         dflt) || "").trim();
     if (!name) return;
     const b = $("#s-vault-export"); const orig = b.textContent;
     b.disabled = true; b.textContent = "Exporting…";

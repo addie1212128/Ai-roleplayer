@@ -157,9 +157,13 @@ def _gather(story_ids):
         if c:
             characters.append(c)
 
+    # Lorebooks attach to a story directly OR (more commonly) to its characters —
+    # mirror the chat-time resolution so a world attached to the characters still
+    # exports its lore, not only story-level lorebooks.
     lore_entries, seen_books = [], set()
-    for s in stories:
-        lid = s.get("lorebook_id")
+    lore_ids = [s.get("lorebook_id") for s in stories]
+    lore_ids += [c.get("lorebook_id") for c in characters]
+    for lid in lore_ids:
         if not lid or lid in seen_books:
             continue
         seen_books.add(lid)
