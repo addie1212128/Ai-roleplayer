@@ -217,11 +217,13 @@ def export_world(vault_dir, world: str, story_ids: Optional[list] = None,
             continue
         cid = s.get("character_id")
         character = storage.get_character(cid) if cid else None
-        # Keep the timestamp + story id so long or shared titles can't truncate
-        # to the same filename and overwrite each other's transcript.
-        stamp = datetime.now().strftime("%Y-%m-%d %H%M")
+        # Filename is stable per story (title + story id) so re-exporting the
+        # same story OVERWRITES its note instead of writing a fresh dated copy
+        # every time. The story id keeps distinct stories from colliding even
+        # when long or shared titles truncate to the same prefix.
         title = (safe_name(s.get("title") or "story")[:40]).rstrip() or "story"
-        base = f"{title} - {stamp}-{s.get('id') or ''}"
+        sid = str(s.get("id") or "")
+        base = f"{title} - {sid}" if sid else title
         (wdir / "Chapters" / f"{base}.md").write_text(
             chapters.chapter_markdown(s, character, world=world,
                                       char_link=base_by_cid.get(cid)), encoding="utf-8")

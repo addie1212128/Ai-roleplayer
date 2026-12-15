@@ -841,6 +841,22 @@ def test_world_export_character_lore():
           (d / "Worlds" / "Char Lore World" / "Lore" / "ARGUS.md").exists())
 
 
+def test_world_export_idempotent_chapters():
+    """Re-exporting the same story OVERWRITES its chapter note instead of piling
+    up a new timestamped copy each time (filename is stable per story)."""
+    from app import worldvault
+    ch = storage.save_character({"name": "Rex", "description": "A ranger."})
+    st = storage.save_story({"title": "Patrol", "character_id": ch["id"],
+                             "character_name": "Rex",
+                             "messages": [{"role": "user", "content": "I scout ahead."}]})
+    d = Path(tempfile.mkdtemp(prefix="rp_idem_"))
+    worldvault.export_world(d, "Border World", story_ids=[st["id"]])
+    worldvault.export_world(d, "Border World", story_ids=[st["id"]])   # export again
+    chapter_files = list((d / "Worlds" / "Border World" / "Chapters").glob("*.md"))
+    check("world: re-export keeps ONE chapter note (no duplicates)",
+          len(chapter_files) == 1, str([p.name for p in chapter_files]))
+
+
 def test_llm_backend():
     from app import llm
     for k in ("RP_MODEL_BACKEND", "RP_EMBED_BACKEND", "RP_MONTHLY_TOKEN_CAP",
@@ -2010,6 +2026,7 @@ def main():
                test_relationship_logic, test_objectives_logic, test_writing_quality,
                test_card_sections, test_world_sections, test_hard_limits, test_items, test_items_storage, test_relationships, test_social_groups, test_gm_preset, test_chapters, test_vault_logic,
                test_worldvault_logic, test_world_export_character_lore,
+               test_world_export_idempotent_chapters,
                test_llm_backend, test_storage_scope,
                test_integration, test_accounts]:
         try:
