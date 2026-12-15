@@ -138,12 +138,22 @@ def hub_markdown(world: str, characters: list, lore: list,
 
 # ---- export -----------------------------------------------------------------
 
-def _gather(story_ids):
-    """Collect (stories, characters, lore_entries) for the export."""
+def _gather(story_ids, world=None):
+    """Collect (stories, characters, lore_entries) for the export.
+
+    With explicit story_ids, only those. Otherwise, when a `world` name is given,
+    scope to stories tagged with that world so each world exports as its own clean
+    solar system instead of absorbing every story in scope; if no story carries
+    that world tag, fall back to all stories so a legacy/untagged vault still
+    exports something."""
     summaries = storage.list_stories()
     if story_ids is not None:
         want = set(story_ids)
         summaries = [s for s in summaries if s.get("id") in want]
+    elif world:
+        scoped = [s for s in summaries if (s.get("world") or "").strip() == world]
+        if scoped:
+            summaries = scoped
     stories = [storage.get_story(s.get("id")) for s in summaries]
     stories = [s for s in stories if s]
 
@@ -187,14 +197,15 @@ def export_world(vault_dir, world: str, story_ids: Optional[list] = None,
     name — Worlds/<namespace> - <world>/ — so many testers never collide in the
     one shared vault, and each stays its own solar system in the galaxy.
     """
+    # Gather on the plain world name (stories tag themselves with it) BEFORE the
+    # namespace is prefixed onto the folder/display name below.
+    stories, characters, lore_entries = _gather(story_ids, world=world)
     if namespace:
         world = f"{namespace} - {world}"
     root = Path(vault_dir)
     wdir = root / WORLDS_DIR / safe_name(world)
     for sub in ("Characters", "Lore", "Chapters"):
         (wdir / sub).mkdir(parents=True, exist_ok=True)
-
-    stories, characters, lore_entries = _gather(story_ids)
 
     char_entries = _dedupe_bases([c.get("name") or "Character" for c in characters])
     base_by_cid = {}
@@ -226,7 +237,8 @@ def export_world(vault_dir, world: str, story_ids: Optional[list] = None,
         base = f"{title} - {sid}" if sid else title
         (wdir / "Chapters" / f"{base}.md").write_text(
             chapters.chapter_markdown(s, character, world=world,
-                                      char_link=base_by_cid.get(cid)), encoding="utf-8")
+                                      char_link=base_by_cid.get(cid),
+                                      world_dir=safe_name(world)), encoding="utf-8")
         chapter_bases.append(base)
         for m in s.get("memories", []):
             f = (m.get("text") or "").strip()

@@ -777,9 +777,10 @@ def test_worldvault_logic():
           "## Setting" in chtxt and "The Fenwood, where Rowan Vex keeps" in chtxt and "## Rules" in chtxt, chtxt)
 
     chap = chapter_files[0].read_text(encoding="utf-8")
-    check("world: chapter carries world + backlinks",
-          'world: "Rowan\'s Reach"' in chap and "Part of [[_World|Rowan's Reach]]" in chap
-          and "[[Rowan Vex]]" in chap, chap[:300])
+    check("world: chapter carries world + path-qualified backlinks",
+          'world: "Rowan\'s Reach"' in chap
+          and "Part of [[Worlds/Rowan's Reach/_World|Rowan's Reach]]" in chap
+          and "[[Worlds/Rowan's Reach/Characters/Rowan Vex|Rowan Vex]]" in chap, chap[:300])
     check("world: chapter has transcript", "**You:** I draw my blade." in chap)
 
     gx = (d / "_Galaxy.md").read_text(encoding="utf-8")
@@ -811,7 +812,7 @@ def test_worldvault_logic():
     # links exist: map character -> allocated base via its unique description, and
     # chapter -> text via its unique message, then check the pairing holds.
     def _link(base):
-        return "[[Echo]]" if base == "Echo" else "[[Echo (2)|Echo]]"
+        return f"[[Worlds/Twin Echoes/Characters/{base}|Echo]]"
     ca_base = "Echo" if "first" in (cdir / "Characters" / "Echo.md").read_text(encoding="utf-8") else "Echo (2)"
     cb_base = "Echo (2)" if ca_base == "Echo" else "Echo"
     chaps = {}

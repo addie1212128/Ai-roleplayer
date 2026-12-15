@@ -37,7 +37,8 @@ def _yaml_escape(s: str) -> str:
 
 
 def chapter_markdown(story: dict, character: Optional[dict] = None, label: str = "",
-                     world: Optional[str] = None, char_link: Optional[str] = None) -> str:
+                     world: Optional[str] = None, char_link: Optional[str] = None,
+                     world_dir: Optional[str] = None) -> str:
     """Render a story into an Obsidian chapter note (frontmatter + sections).
 
     When ``world`` is given, the note joins that world's "solar system": it gains
@@ -67,11 +68,15 @@ def chapter_markdown(story: dict, character: Optional[dict] = None, label: str =
 
     body = [f"# {(label + ' — ' if label else '') + title}", ""]
     if world:
-        # Link to the character's actual note base — names that collide after
-        # sanitizing get a disambiguated file (e.g. "Echo (2)") — but display the
-        # plain name. Falls back to the bare name when no base was supplied.
-        link = f"[[{char_link}|{char}]]" if (char_link and char_link != char) else f"[[{char}]]"
-        body += [f"> Part of [[_World|{_yaml_escape(world)}]] · with {link}", ""]
+        # Path-qualify the backlinks (Worlds/<folder>/…) so a vault with more than
+        # one world never resolves an ambiguous [[_World]]/[[Name]] to the wrong
+        # world's hub or character. "Worlds"/"_World"/"Characters" mirror
+        # worldvault's layout; world_dir is that export's folder name.
+        wd = world_dir or safe_name(world)
+        cbase = char_link or char   # the character's note base (e.g. "Echo (2)")
+        hub = f"[[Worlds/{wd}/_World|{_yaml_escape(world)}]]"
+        link = f"[[Worlds/{wd}/Characters/{cbase}|{char}]]"
+        body += [f"> Part of {hub} · with {link}", ""]
     else:
         body += [f"*A roleplay with **{char}**.*", ""]
 
@@ -111,12 +116,13 @@ def write_chapter(story: dict, out_dir, stamp: Optional[str] = None, label: str 
     cid = story.get("character_id")
     character = storage.get_character(cid) if cid else None
     md = chapter_markdown(story, character, label=label)
-    stamp = stamp or datetime.now().strftime("%Y-%m-%d %H%M")
-    # Include the story id (and cap the title) so two stories that share a title —
-    # or two accounts' same-titled stories — can't collide to one filename.
+    # Filename is stable per story (title + story id) so re-exporting the SAME story
+    # overwrites its note instead of writing a fresh dated copy each time. The story
+    # id keeps distinct stories (even same-titled ones, or two accounts') from
+    # colliding. `stamp` is kept as a param for callers but no longer in the name.
     sid = story.get("id") or ""
     base = safe_name((label + " " if label else "") + (story.get("title") or "story"))[:40].rstrip() or "story"
-    path = out / f"{base} - {stamp}-{sid}.md"
+    path = out / (f"{base} - {sid}.md" if sid else f"{base}.md")
     path.write_text(md, encoding="utf-8")
     return path
 
