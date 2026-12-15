@@ -144,7 +144,7 @@ function renderMessages() {
   box.innerHTML = "";
   const msgs = state.story ? state.story.messages : [];
   if (!msgs || msgs.length === 0) {
-    box.innerHTML = `<div class="empty-state"><div class="big">${currentCharacter()?.avatar || "🎭"}</div><h2>The scene is set</h2><p>Say or do something to begin.</p></div>`;
+    box.innerHTML = `<div class="empty-state"><div class="big">${avatarHtml(currentCharacter())}</div><h2>The scene is set</h2><p>Say or do something to begin.</p></div>`;
     return;
   }
   const char = currentCharacter();
@@ -1054,7 +1054,9 @@ async function saveSGroupModal() {
     description: $("#g-description").value.trim(),
     members: [...(state.groupMembersDraft || new Set())],
   };
-  await api.saveGroup(grp);
+  try {
+    await api.saveGroup(grp);
+  } catch (e) { showToast("⚠️ Couldn't save group — " + (e.message || "try again")); return; }
   $("#sgroup-modal").classList.add("hidden");
   await refreshGroups();
 }
@@ -1186,7 +1188,9 @@ async function saveCharFromModal() {
       .map((l) => ({ target_id: l.target_id, target_type: l.target_type, relation: (l.relation || "").trim() })),
     default_settings: Object.keys(ds).length ? ds : null,
   };
-  await api.saveCharacter(char);
+  try {
+    await api.saveCharacter(char);
+  } catch (e) { showToast("⚠️ Couldn't save character — " + (e.message || "try again")); return; }
   closeCharModal();
   await refreshCharacters();
 }
@@ -1204,7 +1208,9 @@ function openPersonaModal(p) {
 async function savePersonaFromModal() {
   const name = $("#p-name").value.trim();
   if (!name) { alert("Name your persona."); return; }
-  await api.savePersona({ id: state.editingPersonaId, name, description: $("#p-desc").value.trim() });
+  try {
+    await api.savePersona({ id: state.editingPersonaId, name, description: $("#p-desc").value.trim() });
+  } catch (e) { showToast("⚠️ Couldn't save persona — " + (e.message || "try again")); return; }
   $("#persona-modal").classList.add("hidden");
   await refreshPersonas();
 }
@@ -1265,7 +1271,9 @@ async function saveLoreFromModal() {
   state.loreDraft.setting = $("#l-setting").value.trim();
   state.loreDraft.rules = $("#l-rules").value.trim();
   state.loreDraft.npcs = $("#l-npcs").value.trim();
-  await api.saveLorebook({ id: state.editingLoreId, ...state.loreDraft });
+  try {
+    await api.saveLorebook({ id: state.editingLoreId, ...state.loreDraft });
+  } catch (e) { showToast("⚠️ Couldn't save world — " + (e.message || "try again")); return; }
   $("#lore-modal").classList.add("hidden");
   await refreshLorebooks();
 }
@@ -1293,7 +1301,9 @@ async function saveItemFromModal() {
     it[key] = (id === "it-type") ? el.value : el.value.trim();
   }
   it.name = name;
-  await api.saveItem(it);
+  try {
+    await api.saveItem(it);
+  } catch (e) { showToast("⚠️ Couldn't save item — " + (e.message || "try again")); return; }
   $("#item-modal").classList.add("hidden");
   await refreshItems();
 }
@@ -1842,7 +1852,9 @@ function init() {
   };
   $("#char-delete").onclick = async () => {
     if (!state.editingCharId || !confirm("Delete this character? Saved stories keep working.")) return;
-    await api.deleteCharacter(state.editingCharId); closeCharModal(); await refreshCharacters();
+    const r = await api.deleteCharacter(state.editingCharId);
+    if (!r.ok) { showToast("⚠️ Couldn't delete — try again"); return; }
+    closeCharModal(); await refreshCharacters();
   };
   $("#char-export").onclick = () => { if (state.editingCharId) window.open(`/api/characters/${state.editingCharId}/export${tokenQ()}`, "_blank"); };
   const DICE_NAMES = [
@@ -1870,7 +1882,9 @@ function init() {
   $("#persona-save").onclick = savePersonaFromModal;
   $("#persona-delete").onclick = async () => {
     if (!state.editingPersonaId || !confirm("Delete this persona?")) return;
-    await api.deletePersona(state.editingPersonaId); $("#persona-modal").classList.add("hidden"); await refreshPersonas();
+    const r = await api.deletePersona(state.editingPersonaId);
+    if (!r.ok) { showToast("⚠️ Couldn't delete — try again"); return; }
+    $("#persona-modal").classList.add("hidden"); await refreshPersonas();
   };
   bindModal("#persona-modal", []);
 
@@ -1881,7 +1895,9 @@ function init() {
   $("#item-save").onclick = saveItemFromModal;
   $("#item-delete").onclick = async () => {
     if (!state.editingItemId || !confirm("Delete this item?")) return;
-    await api.deleteItem(state.editingItemId); $("#item-modal").classList.add("hidden"); await refreshItems();
+    const r = await api.deleteItem(state.editingItemId);
+    if (!r.ok) { showToast("⚠️ Couldn't delete — try again"); return; }
+    $("#item-modal").classList.add("hidden"); await refreshItems();
   };
   bindModal("#item-modal", []);
   $("#new-sgroup-btn").onclick = () => openSGroupModal(null);
@@ -1889,7 +1905,9 @@ function init() {
   $("#sgroup-save").onclick = saveSGroupModal;
   $("#sgroup-delete").onclick = async () => {
     if (!state.editingGroupId || !confirm("Delete this group?")) return;
-    await api.deleteGroup(state.editingGroupId); $("#sgroup-modal").classList.add("hidden"); await refreshGroups();
+    const r = await api.deleteGroup(state.editingGroupId);
+    if (!r.ok) { showToast("⚠️ Couldn't delete — try again"); return; }
+    $("#sgroup-modal").classList.add("hidden"); await refreshGroups();
   };
   bindModal("#sgroup-modal", []);
   $("#lore-add-entry").onclick = () => { state.loreDraft.entries.push({ keys: [], content: "", order: 100, position: "before" }); renderLoreEntries(); };
@@ -1897,7 +1915,9 @@ function init() {
   $("#lore-save").onclick = saveLoreFromModal;
   $("#lore-delete").onclick = async () => {
     if (!state.editingLoreId || !confirm("Delete this lorebook?")) return;
-    await api.deleteLorebook(state.editingLoreId); $("#lore-modal").classList.add("hidden"); await refreshLorebooks();
+    const r = await api.deleteLorebook(state.editingLoreId);
+    if (!r.ok) { showToast("⚠️ Couldn't delete — try again"); return; }
+    $("#lore-modal").classList.add("hidden"); await refreshLorebooks();
   };
   bindModal("#lore-modal", []);
 

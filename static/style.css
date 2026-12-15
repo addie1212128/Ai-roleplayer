@@ -255,6 +255,9 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 
 .msg-controls { display: flex; align-items: center; gap: 2px; opacity: 0; transition: opacity .12s; font-size: 13px; }
 .msg:hover .msg-controls { opacity: 1; }
+/* Touch devices have no hover — keep the per-message controls (regenerate, swipe,
+   edit, delete, copy, read-aloud) visible so they stay reachable on phones/tablets. */
+@media (hover: none) { .msg-controls { opacity: 1; } }
 .msg.user .msg-controls { justify-content: flex-end; }
 .msg-controls button { background: none; border: none; color: var(--muted); padding: 2px 6px; border-radius: 6px; }
 .msg-controls button:hover { color: var(--accent); background: var(--panel-2); }
