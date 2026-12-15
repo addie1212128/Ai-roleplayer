@@ -111,10 +111,14 @@ _story_locks: dict[str, asyncio.Lock] = {}
 
 
 def _lock(sid: str) -> asyncio.Lock:
-    lock = _story_locks.get(sid)
+    # Key by (scope, story id): ids are only unique within a user's scope, so two
+    # users whose ids happen to collide must not share one lock (which would
+    # needlessly serialize their unrelated turns against each other).
+    key = f"{storage.get_scope() or ''}:{sid}"
+    lock = _story_locks.get(key)
     if lock is None:
         lock = asyncio.Lock()
-        _story_locks[sid] = lock
+        _story_locks[key] = lock
     return lock
 
 
@@ -468,7 +472,16 @@ def _client_ip(request: Request) -> str:
 def _contact_rate_limited(ip: str) -> bool:
     now = time.time()
     if len(_contact_hits) > _CONTACT_MAXKEYS:
-        _contact_hits.clear()
+        # Evict keys with no live hits instead of wiping everyone's limit (a blunt
+        # clear() would let anyone with varied IPs reset the whole table). If still
+        # over the cap after that, drop the oldest.
+        for k in [k for k, v in _contact_hits.items()
+                  if not any(t > now - _CONTACT_WINDOW for t in v)]:
+            _contact_hits.pop(k, None)
+        if len(_contact_hits) > _CONTACT_MAXKEYS:
+            for k in sorted(_contact_hits, key=lambda k: max(_contact_hits[k]))[
+                    :len(_contact_hits) - _CONTACT_MAXKEYS]:
+                _contact_hits.pop(k, None)
     hits = [t for t in _contact_hits.get(ip, []) if t > now - _CONTACT_WINDOW]
     if len(hits) >= _CONTACT_MAX:
         _contact_hits[ip] = hits
@@ -1241,6 +1254,14 @@ async def import_character(req: ImportReq):
         if lb and lb.get("entries"):
             saved_book = storage.save_lorebook(lb)
             char["lorebook_id"] = saved_book["id"]
+    # Re-importing a card updates the existing character of the same name instead of
+    # piling up duplicates (card formats carry no stable LANTERN id to match on).
+    _nm = (char.get("name") or "").strip().lower()
+    if _nm:
+        _existing = next((c for c in storage.list_characters()
+                          if (c.get("name") or "").strip().lower() == _nm), None)
+        if _existing:
+            char["id"] = _existing["id"]
     saved = storage.save_character(char)
     # The card PNG itself is the character art — use it as the avatar.
     if raw[:8] == cards.PNG_SIG:
@@ -1435,13 +1456,26 @@ async def import_story(req: ImportReq):
     if not isinstance(obj, dict) or not isinstance(obj.get("messages"), list):
         raise HTTPException(400, "Not a valid story export.")
     msgs = obj["messages"]
-    if not all(isinstance(m, dict) and m.get("role") in ("user", "assistant", "system") for m in msgs):
+    if len(msgs) > 20000:
+        raise HTTPException(400, "Story file has too many messages.")
+    if not all(isinstance(m, dict) and m.get("role") in ("user", "assistant", "system")
+               and isinstance(m.get("content", ""), str) for m in msgs):
         raise HTTPException(400, "Story file has malformed messages.")
     for m in msgs:  # normalize assistant turns into swipe shape, like create_story
         if m.get("role") == "assistant" and "swipes" not in m:
             m["swipes"] = [m.get("content", "")]
             m["swipe_id"] = 0
-    obj.pop("id", None)  # assign a fresh id so imports never collide
+    # Re-importing a story you exported updates it in place instead of duplicating:
+    # keep the id when it already exists in your scope, else mint a fresh one.
+    sid = obj.get("id")
+    keep_id = False
+    if isinstance(sid, str) and sid:
+        try:
+            keep_id = bool(storage.get_story(sid))
+        except Exception:
+            keep_id = False
+    if not keep_id:
+        obj.pop("id", None)
     obj.setdefault("summaries", [])
     obj.setdefault("authors_note", {"text": "", "depth": 4, "role": "system"})
     obj["title"] = str(obj.get("title") or "Imported story")

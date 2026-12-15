@@ -722,7 +722,7 @@ def writing_directives(settings: dict, history: list[dict]) -> str:
     return "[Writing direction — " + " ".join(parts) + "]"
 
 
-def summaries_block(summaries: list[dict]) -> str:
+def summaries_block(summaries: list[dict], budget_tokens: int = 0) -> str:
     if not summaries:
         return ""
     lines = []
@@ -732,6 +732,18 @@ def summaries_block(summaries: list[dict]) -> str:
             lines.append(t)
     if not lines:
         return ""
+    # Keep the most recent summaries that fit the budget so a long-running story's
+    # "story so far" can't grow without bound and crowd out the recent turns and
+    # the hard limits. budget_tokens=0 means no cap (back-compat).
+    if budget_tokens and budget_tokens > 0:
+        kept, used = [], est_tokens("[Story so far]\n")
+        for t in reversed(lines):               # newest first
+            cost = est_tokens(t) + 1
+            if kept and used + cost > budget_tokens:
+                break
+            used += cost
+            kept.append(t)
+        lines = list(reversed(kept))
     return "[Story so far]\n" + "\n".join(lines)
 
 
@@ -811,7 +823,7 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
     item_scan = scan_items(items, history_all, item_world, max(256, int(num_ctx * 0.15)))
     items_block = substitute(item_scan.get("block", ""), char_name, user_name)
 
-    summaries = summaries_block(story.get("summaries", []))
+    summaries = summaries_block(story.get("summaries", []), max(256, int(num_ctx * 0.12)))
     mem_budget = max(256, int(num_ctx * 0.18))
     memories = substitute(
         memories_block(story.get("memories", []), character.get("memories", []), char_name, mem_budget),
@@ -822,7 +834,8 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
     # --- depth-injected, built now but spliced after budgeting ---
     depth_injections: list[tuple[int, dict]] = []
     for depth, content in lore.get("at_depth", []):
-        depth_injections.append((depth, {"role": "system", "content": content}))
+        depth_injections.append((depth, {"role": "system",
+                                         "content": substitute(content, char_name, user_name)}))
 
     an = story.get("authors_note") or {}
     an_text = substitute((an.get("text") or "").strip(), char_name, user_name)
@@ -861,6 +874,14 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
     if hl_line:
         depth_injections.append((0, {"role": "system", "content": hl_line}))
 
+    # Content-safety toggle: when a player's account has content off, don't just
+    # hide the intimate card section — actually instruct the model to stay
+    # non-explicit (hiding the card alone doesn't stop an uncensored RP model).
+    if not settings.get("content_allowed", True):
+        depth_injections.append((0, {"role": "system", "content":
+            "[Content rules: keep this story non-explicit. Do not write graphic "
+            "sexual content; if a scene turns sexual, fade to black and move on.]"}))
+
     reminder = (f"[Stay in character as {char_name}. Write only {char_name} and the world, "
                 f"never {user_name}. End on an opening and stop.]")
     depth_injections.append((0, {"role": "system", "content": reminder}))
@@ -878,7 +899,8 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
     if memories:
         head.append({"role": "system", "content": memories})
     if lore.get("before"):
-        head.append({"role": "system", "content": lore["before"]})
+        head.append({"role": "system",
+                     "content": substitute(lore["before"], char_name, user_name)})
     if items_block:
         head.append({"role": "system", "content": items_block})
     if summaries:

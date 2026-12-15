@@ -186,6 +186,36 @@ def test_lorebook():
     check("lore whole-word guard", res2["fired"] == [])
 
 
+def test_lore_macros_and_content_rules():
+    character = {"name": "Vera", "description": "an AI."}
+    persona = {"name": "Sam"}
+    lb = {"entries": [
+        {"keys": ["argus"], "content": "{{user}} must hide from ARGUS.", "position": "before"},
+        {"keys": [], "constant": True, "content": "{{char}} always watches the sky.", "order": 5},
+    ]}
+    story = {"messages": [{"role": "user", "content": "Tell me about ARGUS."}]}
+    joined = "\n".join(m["content"] for m in
+                       context.assemble_prompt(story, character, persona, lb, {"num_ctx": 8192})["messages"])
+    check("lore: entry macros substituted in the prompt",
+          "Sam must hide from ARGUS" in joined and "Vera always watches the sky" in joined
+          and "{{user}}" not in joined and "{{char}}" not in joined, joined[-600:])
+    off = "\n".join(m["content"] for m in context.assemble_prompt(
+        story, character, persona, None, {"num_ctx": 8192, "content_allowed": False})["messages"])
+    on = "\n".join(m["content"] for m in context.assemble_prompt(
+        story, character, persona, None, {"num_ctx": 8192})["messages"])
+    check("content: non-explicit instruction added only when content is off",
+          "non-explicit" in off and "non-explicit" not in on, off[-300:])
+
+
+def test_summaries_cap():
+    many = [{"range": [i, i + 1], "text": f"- Event {i}: " + ("detail " * 20)} for i in range(60)]
+    capped = context.summaries_block(many, budget_tokens=200)
+    full = context.summaries_block(many, budget_tokens=0)
+    check("summaries: capped 'story so far' is bounded and keeps the newest",
+          len(capped) < len(full) and "Event 59" in capped and "Event 0:" not in capped,
+          f"cap_len={len(capped)} full_len={len(full)}")
+
+
 def test_assemble_order_and_budget():
     character = {"name": "Aria", "description": "A tavern keeper.", "personality": "Warm.",
                  "scenario": "A rainy night.", "greeting": "Hello."}
@@ -1213,13 +1243,19 @@ def test_integration():
     check("api: avatar set", av.get("avatar_image") == f"/avatars/{char['id']}.png")
     check("api: avatar served", client.get(av["avatar_image"]).status_code == 200)
 
-    # story export -> re-import (fresh id, same messages)
+    # story export -> re-import UPDATES in place (same id), not a duplicate
     exp = client.get(f"/api/stories/{story['id']}/export")
     check("api: story export ok", exp.status_code == 200 and "messages" in exp.json())
     imp_story = client.post("/api/stories/import",
                             json={"filename": "s.json", "data_b64": base64.b64encode(exp.content).decode()}).json()
-    check("api: story import new id + messages kept",
-          imp_story["id"] != story["id"] and len(imp_story["messages"]) == len(exp.json()["messages"]))
+    check("api: re-import updates the existing story in place (same id, messages kept)",
+          imp_story["id"] == story["id"] and len(imp_story["messages"]) == len(exp.json()["messages"]))
+    # a story whose id isn't in this scope imports as a fresh record (no overwrite)
+    foreign = dict(exp.json()); foreign["id"] = "zzzzForeign01"
+    imp2 = client.post("/api/stories/import", json={"filename": "f.json",
+          "data_b64": base64.b64encode(json.dumps(foreign).encode()).decode()}).json()
+    check("api: import mints a fresh id when the id is unknown to this scope",
+          imp2["id"] != "zzzzForeign01" and imp2["id"] != story["id"])
     bad = base64.b64encode(json.dumps({"title": "x", "messages": [{"role": "user", "content": "ok"}, "nope"]}).encode()).decode()
     check("api: import rejects malformed messages",
           client.post("/api/stories/import", json={"filename": "b.json", "data_b64": bad}).status_code == 400)
@@ -2020,7 +2056,8 @@ def auth_find_uid(username):
 def main():
     print("Running AI Roleplayer backend self-test...\n")
     for fn in [test_samplers, test_strip_think, test_substitute, test_examples,
-               test_lorebook, test_assemble_order_and_budget, test_splice_depth,
+               test_lorebook, test_lore_macros_and_content_rules, test_summaries_cap,
+               test_assemble_order_and_budget, test_splice_depth,
                test_macro_resolution, test_depth_zero_and_est, test_cards_hardening,
                test_cards, test_rag, test_paper_features, test_character_fields, test_ban_phrases,
                test_storage_atomic, test_storage_id_safety, test_memory_logic,
