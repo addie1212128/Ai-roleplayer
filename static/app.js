@@ -1105,6 +1105,88 @@ function itemEmoji(t) {
 
 function _itemFoldersCollapsed() { try { return JSON.parse(localStorage.getItem("rp-item-folders") || "{}"); } catch (e) { return {}; } }
 function _saveItemFoldersCollapsed(m) { try { localStorage.setItem("rp-item-folders", JSON.stringify(m)); } catch (e) {} }
+function _itemWorldsCollapsed() { try { return JSON.parse(localStorage.getItem("rp-item-worlds") || "{}"); } catch (e) { return {}; } }
+function _saveItemWorldsCollapsed(m) { try { localStorage.setItem("rp-item-worlds", JSON.stringify(m)); } catch (e) {} }
+
+// Apply a change (from a drop) to one item, persist, and re-render.
+async function _moveItem(itemId, patch) {
+  const it = (state.items || []).find((x) => x.id === itemId);
+  if (!it) return;
+  try { await api.saveItem({ ...it, ...patch }); await refreshItems(); }
+  catch (e) { showToast("⚠️ Couldn't move item — " + (e.message || "try again")); }
+}
+
+// A draggable item row.
+function _itemRowEl(it) {
+  const el = listItem({ emoji: itemEmoji(it.type), title: it.name,
+    sub: [it.type, it.world].filter(Boolean).join(" · "), onClick: () => openItemModal(it) });
+  el.draggable = true;
+  el.dataset.itemId = it.id;
+  el.addEventListener("dragstart", (e) => {
+    e.dataTransfer.setData("text/plain", it.id);
+    e.dataTransfer.effectAllowed = "move";
+    el.classList.add("dragging");
+    document.body.classList.add("dragging-item");   // reveals the "new folder" drop zones
+  });
+  el.addEventListener("dragend", () => {
+    el.classList.remove("dragging");
+    document.body.classList.remove("dragging-item");
+  });
+  return el;
+}
+
+// Turn an element into a drop target that calls onDrop(itemId).
+function _makeItemDrop(el, onDrop) {
+  el.addEventListener("dragover", (e) => { e.preventDefault(); el.classList.add("drag-over"); });
+  el.addEventListener("dragleave", () => el.classList.remove("drag-over"));
+  el.addEventListener("drop", (e) => {
+    e.preventDefault(); el.classList.remove("drag-over");
+    const id = e.dataTransfer.getData("text/plain");
+    if (id) onDrop(id);
+  });
+}
+
+// Render a set of items (all in world `worldForNew`) into `container`, grouped by
+// folder: loose items first, then each folder as a collapsible, drop-target group.
+function _renderItemsByFolder(container, items, worldForNew) {
+  const folders = new Map();
+  const loose = [];
+  for (const it of items) {
+    const f = (it.folder || "").trim();
+    if (!f) { loose.push(it); continue; }
+    if (!folders.has(f)) folders.set(f, []);
+    folders.get(f).push(it);
+  }
+  for (const it of loose) container.appendChild(_itemRowEl(it));
+
+  const collapsed = _itemFoldersCollapsed();
+  for (const [name, fitems] of [...folders.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+    const isCol = !!collapsed[name];
+    const head = document.createElement("div");
+    head.className = "item-folder" + (isCol ? " collapsed" : "");
+    head.innerHTML = `<span class="if-caret">▾</span><span class="if-name">📁 ${escapeHtml(name)}</span><span class="if-count">${fitems.length}</span>`;
+    const wrap = document.createElement("div");
+    wrap.className = "item-folder-items list" + (isCol ? " sec-hidden" : "");
+    for (const it of fitems) wrap.appendChild(_itemRowEl(it));
+    head.addEventListener("click", () => {
+      const m = _itemFoldersCollapsed(); m[name] = !m[name]; _saveItemFoldersCollapsed(m);
+      head.classList.toggle("collapsed", !!m[name]);
+      wrap.classList.toggle("sec-hidden", !!m[name]);
+    });
+    _makeItemDrop(head, (id) => _moveItem(id, { world: worldForNew, folder: name }));
+    container.appendChild(head); container.appendChild(wrap);
+  }
+
+  // Drop zone to file a dragged item into a brand-new folder (shown only while dragging).
+  const newF = document.createElement("div");
+  newF.className = "item-folder-new";
+  newF.textContent = "＋ drop here → new folder";
+  _makeItemDrop(newF, (id) => {
+    const name = prompt("New folder name:");
+    if (name && name.trim()) _moveItem(id, { world: worldForNew, folder: name.trim() });
+  });
+  container.appendChild(newF);
+}
 
 function renderItems() {
   const box = $("#item-list"); if (!box) return;
@@ -1115,36 +1197,34 @@ function renderItems() {
   if (state.activeWorld) list = list.filter((it) => !it.world || it.world === state.activeWorld);
   if (!list.length) { box.innerHTML = `<div class="hint">No items in “${escapeHtml(state.activeWorld)}”.</div>`; return; }
 
-  const itemRow = (it) => {
-    const sub = [it.type, it.world].filter(Boolean).join(" · ");
-    return listItem({ emoji: itemEmoji(it.type), title: it.name, sub, onClick: () => openItemModal(it) });
-  };
+  // Viewing one world: just folder-group (no redundant world header).
+  if (state.activeWorld) { _renderItemsByFolder(box, list, state.activeWorld); return; }
 
-  // Split into folders (named collections) and loose (ungrouped) items.
-  const folders = new Map();
-  const loose = [];
+  // "All worlds": group by world (collapsible), folders within each. Drag an item
+  // onto a world header to move it into that world.
+  const byWorld = new Map();
   for (const it of list) {
-    const f = (it.folder || "").trim();
-    if (!f) { loose.push(it); continue; }
-    if (!folders.has(f)) folders.set(f, []);
-    folders.get(f).push(it);
+    const w = (it.world || "").trim();
+    if (!byWorld.has(w)) byWorld.set(w, []);
+    byWorld.get(w).push(it);
   }
-  for (const it of loose) box.appendChild(itemRow(it));   // ungrouped first, no header
-
-  const collapsed = _itemFoldersCollapsed();
-  for (const [name, items] of [...folders.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
-    const isCol = !!collapsed[name];
+  const collapsed = _itemWorldsCollapsed();
+  const entries = [...byWorld.entries()].sort((a, b) =>
+    a[0] === "" ? 1 : b[0] === "" ? -1 : a[0].localeCompare(b[0]));   // "Everywhere" last
+  for (const [w, items] of entries) {
+    const isCol = !!collapsed[w];
     const head = document.createElement("div");
-    head.className = "item-folder" + (isCol ? " collapsed" : "");
-    head.innerHTML = `<span class="if-caret">▾</span><span class="if-name">📁 ${escapeHtml(name)}</span><span class="if-count">${items.length}</span>`;
+    head.className = "item-world" + (isCol ? " collapsed" : "");
+    head.innerHTML = `<span class="if-caret">▾</span><span class="iw-name">${w ? "🌍 " + escapeHtml(w) : "🌍 Everywhere"}</span><span class="if-count">${items.length}</span>`;
     const wrap = document.createElement("div");
-    wrap.className = "item-folder-items list" + (isCol ? " sec-hidden" : "");
-    for (const it of items) wrap.appendChild(itemRow(it));
-    head.onclick = () => {
-      const m = _itemFoldersCollapsed(); m[name] = !m[name]; _saveItemFoldersCollapsed(m);
-      head.classList.toggle("collapsed", !!m[name]);
-      wrap.classList.toggle("sec-hidden", !!m[name]);
-    };
+    wrap.className = "item-world-items" + (isCol ? " sec-hidden" : "");
+    _renderItemsByFolder(wrap, items, w);
+    head.addEventListener("click", () => {
+      const m = _itemWorldsCollapsed(); m[w] = !m[w]; _saveItemWorldsCollapsed(m);
+      head.classList.toggle("collapsed", !!m[w]);
+      wrap.classList.toggle("sec-hidden", !!m[w]);
+    });
+    _makeItemDrop(head, (id) => _moveItem(id, { world: w, folder: "" }));
     box.appendChild(head); box.appendChild(wrap);
   }
 }
@@ -1775,20 +1855,39 @@ async function refreshVaultStatus() {
 function renderStoryItemsPicker() {
   const box = $("#s-items"); if (!box) return;
   box.innerHTML = "";
+  const allBtn = $("#s-items-all");
   const story = state.story; if (!story) return;
   const world = (story.world || "").trim();
   const avail = (state.items || []).filter((it) => !it.world || !world || it.world === world);
-  if (!avail.length) { box.innerHTML = `<div class="hint">No items yet — create some in the sidebar, then attach them here.</div>`; return; }
+  if (!avail.length) {
+    box.innerHTML = `<div class="hint">No items yet — create some in the sidebar, then attach them here.</div>`;
+    if (allBtn) allBtn.style.display = "none";
+    return;
+  }
   const sel = new Set(story.item_ids || []);
   for (const it of avail) {
     const lab = document.createElement("label");
     lab.className = "group-member";
     const cb = document.createElement("input");
     cb.type = "checkbox"; cb.value = it.id; cb.checked = sel.has(it.id); cb.style.width = "auto";
+    cb.addEventListener("change", _updateStoryItemsAllLabel);
     lab.appendChild(cb);
     lab.appendChild(document.createTextNode(" " + (it.name || "item") + (it.type ? ` (${it.type})` : "")));
     box.appendChild(lab);
   }
+  if (allBtn) { allBtn.style.display = ""; _updateStoryItemsAllLabel(); }
+}
+function _updateStoryItemsAllLabel() {
+  const allBtn = $("#s-items-all"); if (!allBtn) return;
+  const boxes = [...document.querySelectorAll("#s-items input[type=checkbox]")];
+  const allChecked = boxes.length > 0 && boxes.every((cb) => cb.checked);
+  allBtn.textContent = allChecked ? "Clear all" : "Select all";
+}
+function toggleAllStoryItems() {
+  const boxes = [...document.querySelectorAll("#s-items input[type=checkbox]")];
+  const allChecked = boxes.length > 0 && boxes.every((cb) => cb.checked);
+  boxes.forEach((cb) => { cb.checked = !allChecked; });
+  _updateStoryItemsAllLabel();
 }
 
 async function openSettings() {
@@ -2303,6 +2402,7 @@ function init() {
   $("#settings-btn").onclick = openSettings;
   $("#settings-cancel").onclick = () => $("#settings-modal").classList.add("hidden");
   $("#settings-save").onclick = saveSettings;
+  { const b = $("#s-items-all"); if (b) b.onclick = toggleAllStoryItems; }
 
   // world memory: reindex the Obsidian vault
   $("#s-vault-reindex").onclick = async () => {

@@ -658,3 +658,29 @@ body {
   padding: 6px 8px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px;
 }
 .story-items .group-member { font-size: 13px; }
+
+/* ---- Item world groups + drag-and-drop ----------------------------------- */
+.item-world {
+  display: flex; align-items: center; gap: 4px; cursor: pointer; user-select: none;
+  font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted);
+  margin: 8px 0 2px; padding: 2px;
+}
+.item-world:hover { color: var(--text); }
+.item-world .if-caret { flex: 0 0 auto; width: 0.9em; font-size: 10px; transition: transform .12s; }
+.item-world.collapsed .if-caret { transform: rotate(-90deg); }
+.item-world .iw-name { font-weight: 700; }
+.item-world .if-count {
+  margin-left: auto; font-size: 10px; background: var(--panel-2);
+  border: 1px solid var(--border); border-radius: 10px; padding: 0 6px; text-transform: none;
+}
+.list-item[draggable="true"] { cursor: grab; }
+.list-item.dragging { opacity: .5; }
+.item-folder.drag-over, .item-world.drag-over, .item-folder-new.drag-over {
+  outline: 2px dashed var(--accent); outline-offset: -2px; color: var(--text);
+  background: color-mix(in srgb, var(--accent) 14%, transparent); border-radius: 8px;
+}
+.item-folder-new {
+  display: none; font-size: 11px; color: var(--muted); margin: 2px 0 6px 8px; padding: 5px 8px;
+  border: 1px dashed var(--border); border-radius: 8px; text-align: center;
+}
+body.dragging-item .item-folder-new { display: block; }
