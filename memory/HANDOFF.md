@@ -3,6 +3,32 @@
 LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod via the
 SSH tunnel, built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## Shipped 2026-12-16 — bug sweep + 5 new features (all live)
+Full bug sweep first (commits 48b9f3b, 8e49d7b, d8c2bfc, 730cbd4 — export dedup,
+avatar XSS, lorebook macros, silent-save toasts, context-overflow cap, content-
+toggle instruction, per-user chat lock, memory/RAG gates). Then 5 features:
+- ✅ **Appearance / background switcher** — `🎨 Look` popover, `data-palette` token
+  overrides in style.css (Candlelight/Abyssal/Ember/Verdant/Wasteland/Rosewood),
+  saved in `rp-palette` localStorage, pre-painted. Orthogonal to light/dark. (4d33c4f)
+- ✅ **Pre-made starters** — `presets/starters/*.json` + `app/starters.py`
+  (list/get/instantiate), `GET /api/starters`, `POST /api/starters/{id}/start`,
+  hub "✨ Quick starts" grid. Instantiate = character + world(lorebook) + items
+  (+ optional persona), deduped by name, fresh story each time. (4ad3693)
+- ✅ **Ashfall** — a Fallout-flavored starter (original proper nouns, public-safe):
+  world + NPC (Deke) + items + editable player persona (Rae). Starters gained
+  persona-seeding. Hand-off doc went to the owner (scratchpad). (80c36b1)
+- ✅ **Import** — was ALREADY built (cards V1/V2/V3 + PNG + story JSON + backup);
+  verified, not rebuilt.
+- ✅ **Community sharing center** — `app/sharing.py` (build_payload/clone_payload),
+  GLOBAL `storage.shared_*` store (data/_shared), endpoints `GET/POST /api/share`,
+  `POST /api/share/{id}/clone|report`, `DELETE /api/share/{id}` (author/admin),
+  admin `GET /api/admin/share` + `POST /api/admin/share/{id}/hide`. Frontend:
+  `🌐 Community` browse/clone/report modal, `🌐 Share` publish dialog in the char
+  editor (confirm-gate: no minors/illegal), admin "Shared cards" moderation.
+  Author = username (never email); payload capped ~300KB. (e7e875f, 44a57ba)
+Tests: selftest `test_starters`/`test_sharing`; browser_test covers palette,
+quick-starts, and community publish/browse/clone. Both suites green.
+
 ## Bedtime roadmap (set 2026-12-03) — 4 of 5 DONE
 (1) donation page → PayPal ✅, (2) user agreement ✅ (and it's a real signup gate),
 (3) help page ✅, (4) world-switcher UI ✅. Only (5) is left: move the Obsidian vault
