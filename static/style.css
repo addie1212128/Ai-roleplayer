@@ -59,6 +59,59 @@
   }
 }
 
+/* ---------------------------------------------------------------------------
+   Appearance palettes (the "change the background" setting).
+   Default (no data-palette) is the violet candlelight above. Each palette
+   retints the whole dark look; a small light-mode block retints just the
+   accent family so palettes read correctly in light mode too. Orthogonal to
+   the light/dark toggle — the two compose.
+   --------------------------------------------------------------------------- */
+:root[data-palette="ocean"] {
+  --bg: #081018; --panel: #0f1b26; --panel-2: #152534; --border: #1e3345;
+  --text: #e6f0f7; --muted: #8fa6b8; --accent: #3fb8d4; --accent-2: #2f93c8;
+  --user: #27506b; --user-text: #eaf6ff; --ai: #0d1b27; --gold: #6fd6e8;
+  --bg-scrim: rgba(8, 16, 24, .70);
+}
+:root[data-palette="ember"] {
+  --bg: #150a0a; --panel: #241414; --panel-2: #331c18; --border: #45271f;
+  --text: #f6ece8; --muted: #bb9f96; --accent: #f5744c; --accent-2: #e0552f;
+  --user: #7a3b2a; --user-text: #fff0ea; --ai: #1f120f; --gold: #e8b06a;
+  --bg-scrim: rgba(21, 10, 10, .70);
+}
+:root[data-palette="forest"] {
+  --bg: #0a130d; --panel: #132018; --panel-2: #1a2d20; --border: #26402d;
+  --text: #e8f2ea; --muted: #9fb8a8; --accent: #4fc98a; --accent-2: #35a86f;
+  --user: #2c5b40; --user-text: #eafff1; --ai: #0f1d14; --gold: #d8c06a;
+  --bg-scrim: rgba(10, 19, 13, .70);
+}
+:root[data-palette="wasteland"] {
+  --bg: #0d0f08; --panel: #161a0f; --panel-2: #202615; --border: #2f3a1d;
+  --text: #e9f2d8; --muted: #a6b389; --accent: #b7d13f; --accent-2: #93b32f;
+  --user: #4e5b27; --user-text: #f3ffea; --ai: #141a0d; --gold: #ffb642;
+  --bg-scrim: rgba(13, 15, 8, .72);
+}
+:root[data-palette="rose"] {
+  --bg: #140a10; --panel: #22131c; --panel-2: #311b28; --border: #442636;
+  --text: #f6e8f0; --muted: #bb96ac; --accent: #f25c9c; --accent-2: #e03f86;
+  --user: #7a2a52; --user-text: #ffeaf4; --ai: #1f0f18; --gold: #e8a6c4;
+  --bg-scrim: rgba(20, 10, 16, .70);
+}
+/* Light-mode accent retints (keep the parchment base from the light theme). */
+:root[data-theme="light"][data-palette="ocean"] { --accent: #1f86a8; --accent-2: #1670a0; --user: #cfe8f2; --user-text: #0d2a38; }
+:root[data-theme="light"][data-palette="ember"] { --accent: #d2502a; --accent-2: #c23e1f; --user: #f6d7cc; --user-text: #3a1810; }
+:root[data-theme="light"][data-palette="forest"] { --accent: #1f9e63; --accent-2: #15894f; --user: #d1f0dd; --user-text: #0f3b22; }
+:root[data-theme="light"][data-palette="wasteland"] { --accent: #6f8f16; --accent-2: #5c7a10; --user: #e2eccb; --user-text: #2c3a0d; }
+:root[data-theme="light"][data-palette="rose"] { --accent: #d2357a; --accent-2: #c21f66; --user: #f6d0e2; --user-text: #3a0f26; }
+/* Same accent retints when "Auto" resolves to a light OS (so a palette still
+   reads in auto mode on a light screen — parchment base, palette accent). */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]):not([data-theme="light"])[data-palette="ocean"] { --accent: #1f86a8; --accent-2: #1670a0; --user: #cfe8f2; --user-text: #0d2a38; }
+  :root:not([data-theme="dark"]):not([data-theme="light"])[data-palette="ember"] { --accent: #d2502a; --accent-2: #c23e1f; --user: #f6d7cc; --user-text: #3a1810; }
+  :root:not([data-theme="dark"]):not([data-theme="light"])[data-palette="forest"] { --accent: #1f9e63; --accent-2: #15894f; --user: #d1f0dd; --user-text: #0f3b22; }
+  :root:not([data-theme="dark"]):not([data-theme="light"])[data-palette="wasteland"] { --accent: #6f8f16; --accent-2: #5c7a10; --user: #e2eccb; --user-text: #2c3a0d; }
+  :root:not([data-theme="dark"]):not([data-theme="light"])[data-palette="rose"] { --accent: #d2357a; --accent-2: #c21f66; --user: #f6d0e2; --user-text: #3a0f26; }
+}
+
 * { box-sizing: border-box; }
 
 html, body {
@@ -518,3 +571,28 @@ body {
 .admin-peek { margin-top: 4px; padding: 10px 12px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; }
 .admin-peek-head { display: flex; align-items: center; justify-content: space-between; font-weight: 600; margin-bottom: 6px; }
 .admin-peek-list { margin: 6px 0 0; padding-left: 18px; font-size: 13px; }
+
+/* ---- Appearance picker popover (the palette / background switcher) -------- */
+.appearance-pop {
+  position: fixed; top: 52px; right: 10px; z-index: 60;
+  width: 260px; padding: 14px;
+  background: var(--panel); border: 1px solid var(--border);
+  border-radius: var(--radius); box-shadow: 0 16px 40px rgba(0,0,0,.45);
+}
+.appearance-pop h4 { margin: 0 0 8px; font-size: 13px; color: var(--muted);
+  text-transform: uppercase; letter-spacing: .06em; font-weight: 700; }
+.appearance-swatches { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.swatch {
+  display: flex; flex-direction: column; align-items: center; gap: 5px;
+  background: none; border: 0; padding: 4px 2px; cursor: pointer; color: var(--muted);
+  font-size: 11px; border-radius: 10px;
+}
+.swatch:hover { color: var(--text); background: var(--panel-2); }
+.swatch .dot {
+  width: 34px; height: 34px; border-radius: 50%;
+  border: 2px solid var(--border);
+  box-shadow: inset 0 0 0 2px var(--panel);
+}
+.swatch[aria-pressed="true"] { color: var(--text); }
+.swatch[aria-pressed="true"] .dot { border-color: var(--text); box-shadow: inset 0 0 0 2px var(--panel), 0 0 0 2px var(--accent); }
+.appearance-pop .hint { margin: 10px 0 0; font-size: 11px; color: var(--muted); }

@@ -11,11 +11,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/static/style.css" />
   <script>
-    // Apply the saved theme before first paint (no flash of the wrong theme).
+    // Apply the saved theme + palette before first paint (no flash of the wrong look).
     (function () {
       try {
         var t = localStorage.getItem("rp-theme");
         if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
+        var p = localStorage.getItem("rp-palette");
+        if (p && /^[a-z]+$/.test(p) && p !== "violet") document.documentElement.setAttribute("data-palette", p);
       } catch (e) {}
     })();
   </script>
@@ -141,6 +143,7 @@
           <button id="home-btn" class="ghost hidden" title="Home — back to the hub">🏠</button>
           <span id="ctx-meter" class="ctx-meter hidden" title="Prompt tokens used of context window">ctx —</span>
           <button id="theme-btn" class="ghost" title="Theme: system / dark / light">🌗 Auto</button>
+          <button id="appearance-btn" class="ghost" title="Appearance — change the background &amp; colors" aria-haspopup="true" aria-expanded="false">🎨 Look</button>
           <button id="help-btn" class="ghost" title="Help &amp; guide" onclick="window.open('/help','_blank','noopener')">❓ Help</button>
           <button id="support-btn" class="ghost" title="Support LANTERN" onclick="window.open('/donate','_blank','noopener')">💜 Support</button>
           <button id="shortcuts-btn" class="ghost" title="Keyboard shortcuts">⌨️</button>
@@ -153,6 +156,20 @@
           <button id="edit-active-char" class="ghost hidden">Edit character</button>
         </div>
       </header>
+
+      <!-- Appearance picker popover (palette / background switcher) -->
+      <div id="appearance-pop" class="appearance-pop hidden" role="dialog" aria-label="Appearance">
+        <h4>Background &amp; colors</h4>
+        <div class="appearance-swatches">
+          <button class="swatch" data-palette="violet" aria-pressed="true"><span class="dot" style="background:#9a6cf5"></span>Candlelight</button>
+          <button class="swatch" data-palette="ocean" aria-pressed="false"><span class="dot" style="background:#3fb8d4"></span>Abyssal</button>
+          <button class="swatch" data-palette="ember" aria-pressed="false"><span class="dot" style="background:#f5744c"></span>Ember</button>
+          <button class="swatch" data-palette="forest" aria-pressed="false"><span class="dot" style="background:#4fc98a"></span>Verdant</button>
+          <button class="swatch" data-palette="wasteland" aria-pressed="false"><span class="dot" style="background:#b7d13f"></span>Wasteland</button>
+          <button class="swatch" data-palette="rose" aria-pressed="false"><span class="dot" style="background:#f25c9c"></span>Rosewood</button>
+        </div>
+        <p class="hint">Pairs with the 🌗 light/dark toggle. Saved on this device.</p>
+      </div>
 
       <div id="hub" class="hub"></div>
 

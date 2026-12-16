@@ -553,6 +553,34 @@ function cycleTheme() {
   applyTheme(next);
 }
 
+// Appearance palette (the "change the background" switcher): retints the whole
+// look. Orthogonal to the light/dark theme above — the two compose. Saved per
+// device in localStorage, like the theme.
+const PALETTES = ["violet", "ocean", "ember", "forest", "wasteland", "rose"];
+function _palette() {
+  try { const p = localStorage.getItem("rp-palette"); return PALETTES.includes(p) ? p : "violet"; }
+  catch (e) { return "violet"; }
+}
+function applyPalette(p) {
+  if (!PALETTES.includes(p)) p = "violet";
+  if (p === "violet") document.documentElement.removeAttribute("data-palette");
+  else document.documentElement.setAttribute("data-palette", p);
+  document.querySelectorAll("#appearance-pop .swatch").forEach((b) => {
+    b.setAttribute("aria-pressed", b.dataset.palette === p ? "true" : "false");
+  });
+}
+function setPalette(p) {
+  try { localStorage.setItem("rp-palette", p); } catch (e) {}
+  applyPalette(p);
+}
+function toggleAppearancePop(force) {
+  const pop = $("#appearance-pop"); const btn = $("#appearance-btn");
+  if (!pop) return;
+  const show = force === undefined ? pop.classList.contains("hidden") : force;
+  pop.classList.toggle("hidden", !show);
+  if (btn) btn.setAttribute("aria-expanded", show ? "true" : "false");
+}
+
 // ---------- keyboard shortcuts ----------
 function _openModals() { return [...document.querySelectorAll(".modal:not(.hidden)")]; }
 function _isTyping(el) {
@@ -1803,6 +1831,24 @@ function init() {
   $("#theme-btn").addEventListener("click", cycleTheme);
   $("#shortcuts-btn").addEventListener("click", showShortcuts);
   applyTheme(_theme());
+  // Appearance picker (palette / background switcher).
+  applyPalette(_palette());
+  const _appBtn = $("#appearance-btn");
+  if (_appBtn) _appBtn.addEventListener("click", (e) => { e.stopPropagation(); toggleAppearancePop(); });
+  document.querySelectorAll("#appearance-pop .swatch").forEach((b) => {
+    b.addEventListener("click", () => setPalette(b.dataset.palette));
+  });
+  document.addEventListener("click", (e) => {
+    const pop = $("#appearance-pop");
+    if (!pop || pop.classList.contains("hidden")) return;
+    if (!pop.contains(e.target) && !(_appBtn && _appBtn.contains(e.target))) toggleAppearancePop(false);
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      const pop = $("#appearance-pop");
+      if (pop && !pop.classList.contains("hidden")) toggleAppearancePop(false);
+    }
+  });
   $("#impersonate-btn").addEventListener("click", impersonate);
   $("#c-generate").addEventListener("click", generateCharacter);
 
