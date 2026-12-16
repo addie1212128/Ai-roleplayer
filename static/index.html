@@ -144,6 +144,7 @@
           <span id="ctx-meter" class="ctx-meter hidden" title="Prompt tokens used of context window">ctx —</span>
           <button id="theme-btn" class="ghost" title="Theme: system / dark / light">🌗 Auto</button>
           <button id="appearance-btn" class="ghost" title="Appearance — change the background &amp; colors" aria-haspopup="true" aria-expanded="false">🎨 Look</button>
+          <button id="community-btn" class="ghost" title="Community — browse &amp; share story cards">🌐 Community</button>
           <button id="help-btn" class="ghost" title="Help &amp; guide" onclick="window.open('/help','_blank','noopener')">❓ Help</button>
           <button id="support-btn" class="ghost" title="Support LANTERN" onclick="window.open('/donate','_blank','noopener')">💜 Support</button>
           <button id="shortcuts-btn" class="ghost" title="Keyboard shortcuts">⌨️</button>
@@ -370,6 +371,7 @@
       <div class="modal-actions">
         <button id="char-delete" class="danger hidden">Delete</button>
         <button id="char-export" class="ghost hidden">Export card</button>
+        <button id="char-share" class="ghost hidden" title="Share this character to the community">🌐 Share</button>
         <span class="spacer"></span>
         <button id="char-cancel" class="ghost">Cancel</button>
         <button id="char-save" class="primary">Save</button>
@@ -733,8 +735,44 @@
         <h4 id="admin-messages-head">Messages</h4>
         <div id="admin-messages" class="admin-list"></div>
       </div>
+      <div class="admin-section">
+        <h4 id="admin-share-head">Shared cards</h4>
+        <div id="admin-share" class="admin-list"></div>
+      </div>
       <div id="admin-peek" class="admin-peek hidden"></div>
       <div class="modal-actions"><span class="spacer"></span><button id="admin-close" class="ghost">Close</button></div>
+    </div>
+  </div>
+
+  <!-- Community sharing center -->
+  <div id="community-modal" class="modal hidden">
+    <div class="modal-card wide">
+      <div class="modal-head"><h3>🌐 Community story cards</h3></div>
+      <p class="hint">Browse characters &amp; worlds other players have shared. <b>Clone</b> one to copy it into your account, then start a story. Everything here is player-made — please <b>report</b> anything that breaks the rules.</p>
+      <div class="community-bar">
+        <label class="inline" style="gap:6px"><input type="checkbox" id="community-nsfw" style="width:auto" /> Show 18+ cards</label>
+        <span class="spacer"></span>
+        <button id="community-refresh" class="ghost">↻ Refresh</button>
+      </div>
+      <div id="community-grid" class="hub-grid community-grid"></div>
+      <div id="community-empty" class="hint hidden" style="text-align:center; padding:24px">No cards shared yet — be the first! Open a character and hit “Share to community”.</div>
+      <div class="modal-actions"><span class="spacer"></span><button id="community-close" class="ghost">Close</button></div>
+    </div>
+  </div>
+
+  <!-- Publish a character to the community -->
+  <div id="publish-modal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head"><h3>Share to community</h3></div>
+      <p class="hint">Publish <b id="publish-char-name">this character</b> (plus its world &amp; items, if any) as a card anyone can browse and clone. Your username is shown as the author — your email is never shared.</p>
+      <label class="field"><span>Card title</span><input id="publish-title" type="text" maxlength="100" placeholder="e.g. Rook — Neon Detective" /></label>
+      <label class="field"><span>Short description</span><textarea id="publish-blurb" rows="2" maxlength="400" placeholder="One or two lines so people know what they're getting."></textarea></label>
+      <div class="row">
+        <label class="field" style="flex:1"><span>Genre <em>(optional)</em></span><input id="publish-genre" type="text" maxlength="40" placeholder="e.g. Cyberpunk" /></label>
+        <label class="inline" style="flex:0 0 auto; align-self:flex-end; gap:6px; padding-bottom:8px"><input id="publish-nsfw" type="checkbox" style="width:auto" /> 18+ / NSFW</label>
+      </div>
+      <label class="inline confirm-line"><input id="publish-confirm" type="checkbox" style="width:auto" /> <span>I made this or have the right to share it, and it follows the rules — <b>no sexual content involving minors</b>, nothing illegal. I understand it will be public and may be removed.</span></label>
+      <div class="modal-actions"><span class="spacer"></span><button id="publish-cancel" class="ghost">Cancel</button><button id="publish-go" class="primary">Publish</button></div>
     </div>
   </div>
 

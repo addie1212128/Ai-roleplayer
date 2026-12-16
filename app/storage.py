@@ -393,3 +393,40 @@ def account_delete(kind: str, key: str) -> bool:
         f.unlink()
         return True
     return False
+
+
+# ----- shared cards (GLOBAL — the community sharing center) --------------------
+# Published cards are visible to every user, so they live outside the per-user
+# sandbox, directly under data/_shared/<kind>/ (bypassing the _dir() scope).
+# kinds: "cards" (published cards), "reports" (abuse reports).
+
+def _shared_root() -> Path:
+    return DATA / "_shared"
+
+
+def shared_get(kind: str, key: str) -> Optional[dict]:
+    if not _safe_id(key):
+        return None
+    return _read(_shared_root() / kind / f"{key}.json")
+
+
+def shared_save(kind: str, key: str, doc: dict) -> None:
+    if _safe_id(key):
+        _write(_shared_root() / kind / f"{key}.json", doc)
+
+
+def shared_list(kind: str) -> list[dict]:
+    d = _shared_root() / kind
+    if not d.exists():
+        return []
+    return [o for f in sorted(d.glob("*.json")) if (o := _read(f))]
+
+
+def shared_delete(kind: str, key: str) -> bool:
+    if not _safe_id(key):
+        return False
+    f = _shared_root() / kind / f"{key}.json"
+    if f.exists():
+        f.unlink()
+        return True
+    return False

@@ -926,6 +926,54 @@ def test_starters():
     check("starters: unknown id returns None", starters.instantiate("nope-nope-nope") is None)
 
 
+def test_sharing():
+    """The community sharing center: build a portable card payload, publish to the
+    GLOBAL store, and clone it into another user's scope (deduped, isolated)."""
+    from app import sharing, storage
+    # Author builds a shareable payload from one of their characters + a world.
+    with storage.using_scope("share_author"):
+        book = storage.save_lorebook({"name": "Shared Realm", "setting": "A bright realm.",
+                                      "rules": "Be kind.", "npcs": "The Warden.",
+                                      "entries": [{"keys": ["realm"], "content": "A bright realm."}]})
+        ch = storage.save_character({"name": "Lumen", "description": "A guide.",
+                                     "greeting": "Hello!", "world": "Shared Realm",
+                                     "lorebook_id": book["id"], "memories": [{"text": "secret"}]})
+        storage.save_item({"name": "Lantern", "type": "Tool", "world": "Shared Realm"})
+        payload = sharing.build_payload(ch["id"])
+    check("sharing: payload bundles character + world + items",
+          bool(payload["character"]) and bool(payload["world"]) and len(payload["items"]) == 1)
+    check("sharing: payload drops id/lorebook_id/memories (no leakage)",
+          all(k not in payload["character"] for k in ("id", "lorebook_id", "memories")))
+
+    # Publish to the GLOBAL shared store.
+    cid = storage.new_id()
+    storage.shared_save("cards", cid, {"id": cid, "title": "Lumen", "author": "ava",
+                                       "author_uid": "share_author", "payload": payload,
+                                       "clones": 0, "hidden": False})
+    check("sharing: card lands in the global store", bool(storage.shared_get("cards", cid)))
+    check("sharing: global store is unscoped (visible without a scope)",
+          any(c["id"] == cid for c in storage.shared_list("cards")))
+
+    # A different user clones it into THEIR scope.
+    with storage.using_scope("share_cloner"):
+        created = sharing.clone_payload(storage.shared_get("cards", cid)["payload"])
+        check("sharing: clone creates the character", bool(created) and created["name"] == "Lumen")
+        check("sharing: clone brings the linked world", bool(created.get("lorebook_id")))
+        check("sharing: clone brings the item",
+              any(i["name"] == "Lantern" for i in storage.list_items()))
+        # replay doesn't duplicate
+        sharing.clone_payload(storage.shared_get("cards", cid)["payload"])
+        check("sharing: re-clone doesn't duplicate the character",
+              sum(1 for c in storage.list_characters() if c["name"] == "Lumen") == 1)
+
+    # Isolation: the cloner's copy never appears in the author's scope.
+    with storage.using_scope("share_author"):
+        check("sharing: author scope unaffected by the clone",
+              sum(1 for c in storage.list_characters() if c["name"] == "Lumen") == 1)
+    check("sharing: delete removes the card", storage.shared_delete("cards", cid)
+          and storage.shared_get("cards", cid) is None)
+
+
 def test_llm_backend():
     from app import llm
     for k in ("RP_MODEL_BACKEND", "RP_EMBED_BACKEND", "RP_MONTHLY_TOKEN_CAP",
@@ -2102,7 +2150,7 @@ def main():
                test_relationship_logic, test_objectives_logic, test_writing_quality,
                test_card_sections, test_world_sections, test_hard_limits, test_items, test_items_storage, test_relationships, test_social_groups, test_gm_preset, test_chapters, test_vault_logic,
                test_worldvault_logic, test_world_export_character_lore,
-               test_world_export_idempotent_chapters, test_starters,
+               test_world_export_idempotent_chapters, test_starters, test_sharing,
                test_llm_backend, test_storage_scope,
                test_integration, test_accounts]:
         try:

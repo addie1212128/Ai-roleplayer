@@ -397,6 +397,30 @@ def main():
         check("UI: mood selector present", page.locator("#mood-select").count() == 1)
         check("UI: inner-thought rendering", page.evaluate("formatContent('((I am afraid.))').includes('thought')"))
 
+        # community sharing: publish the active character, then browse + clone it
+        page.click("#edit-active-char")
+        page.wait_for_selector("#char-modal:not(.hidden)", timeout=3000)
+        check("UI: share button in character editor", page.locator("#char-share:not(.hidden)").count() == 1)
+        page.click("#char-share")
+        page.wait_for_selector("#publish-modal:not(.hidden)", timeout=3000)
+        check("UI: publish dialog prefills a title", page.input_value("#publish-title") != "")
+        page.click("#publish-go")   # must be blocked without the confirm box ticked
+        check("UI: publish requires the confirm checkbox",
+              page.locator("#publish-modal:not(.hidden)").count() == 1)
+        page.check("#publish-confirm")
+        page.click("#publish-go")
+        page.wait_for_function("document.querySelector('#publish-modal').classList.contains('hidden')", timeout=4000)
+        page.click("#char-cancel")
+        page.wait_for_function("document.querySelector('#char-modal').classList.contains('hidden')", timeout=3000)
+        page.click("#community-btn")
+        page.wait_for_selector("#community-modal:not(.hidden)", timeout=3000)
+        page.wait_for_selector(".community-card", timeout=4000)
+        check("UI: published card appears in the community", page.locator(".community-card").count() >= 1)
+        page.locator('.community-card button.primary:has-text("Clone")').first.click()
+        page.wait_for_function("document.querySelector('#community-grid').innerText.includes('⇩ 1')", timeout=4000)
+        check("UI: cloning a community card registers a clone", "⇩ 1" in page.inner_text("#community-grid"))
+        page.click("#community-close")
+
         # new Batch-A controls
         check("UI: backup + import-story buttons present",
               page.locator("#backup-btn").count() == 1 and page.locator("#import-story-btn").count() == 1)

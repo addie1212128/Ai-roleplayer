@@ -55,6 +55,8 @@ const api = {
   adminContacts: () => jget("/api/admin/contacts"),
   markContactRead: (id) => jsend(`/api/admin/contacts/${encodeURIComponent(id)}/read`, "POST"),
   deleteContact: (id) => jsend(`/api/admin/contacts/${encodeURIComponent(id)}`, "DELETE"),
+  adminShare: () => jget("/api/admin/share"),
+  adminShareHide: (id) => jsend(`/api/admin/share/${encodeURIComponent(id)}/hide`, "POST"),
   characters: () => jget("/api/characters"),
   saveCharacter: (c) => jsend(c.id ? `/api/characters/${c.id}` : "/api/characters", c.id ? "PUT" : "POST", c),
   deleteCharacter: (id) => fetch(`/api/characters/${id}`, { method: "DELETE", headers: authH() }),
@@ -67,6 +69,11 @@ const api = {
   importStory: (filename, data_b64) => jsend("/api/stories/import", "POST", { filename, data_b64 }),
   listStarters: () => jget("/api/starters"),
   startStarter: (id) => jsend(`/api/starters/${id}/start`, "POST"),
+  listShared: () => jget("/api/share"),
+  publishShare: (body) => jsend("/api/share", "POST", body),
+  cloneShare: (id) => jsend(`/api/share/${id}/clone`, "POST"),
+  unpublishShare: (id) => fetch(`/api/share/${id}`, { method: "DELETE", headers: authH() }),
+  reportShare: (id, reason) => jsend(`/api/share/${id}/report`, "POST", { reason }),
   deleteStory: (id) => fetch(`/api/stories/${id}`, { method: "DELETE", headers: authH() }),
   storyMeta: (id, patch) => jsend(`/api/stories/${id}/meta`, "PUT", patch),
   setBackground: (id, data_b64, ext) => jsend(`/api/stories/${id}/background`, "POST", { data_b64, ext }),
@@ -1203,6 +1210,7 @@ function openCharModal(char) {
   $("#c-def-pred").value = ds.num_predict != null ? ds.num_predict : "";
   $("#char-delete").classList.toggle("hidden", !char);
   $("#char-export").classList.toggle("hidden", !char);
+  $("#char-share").classList.toggle("hidden", !char);
   updatePermTokens();
   $("#char-modal").classList.remove("hidden");
   $("#c-name").focus();
@@ -1818,6 +1826,120 @@ function handleImportFile(file) {
   reader.readAsDataURL(file);
 }
 
+// ---------- community sharing center ----------
+let _communityCards = [];
+
+async function openCommunity() {
+  $("#community-modal").classList.remove("hidden");
+  await loadCommunity();
+}
+
+async function loadCommunity() {
+  const grid = $("#community-grid");
+  grid.innerHTML = `<div class="hint" style="padding:20px">Loading…</div>`;
+  try { _communityCards = await api.listShared(); }
+  catch (e) { grid.innerHTML = ""; showToast("⚠️ Couldn't load community — " + (e.message || "")); return; }
+  renderCommunityCards();
+}
+
+function renderCommunityCards() {
+  const grid = $("#community-grid");
+  const showNsfw = $("#community-nsfw").checked;
+  const list = _communityCards.filter((c) => showNsfw || !c.nsfw);
+  grid.innerHTML = "";
+  $("#community-empty").classList.toggle("hidden", list.length > 0);
+  for (const c of list) {
+    const pv = c.preview || {};
+    const card = document.createElement("div");
+    card.className = "hub-card community-card";
+    card.innerHTML =
+      `<div class="st-top"><span class="st-emoji">${escapeHtml(pv.avatar || "🎭")}</span>` +
+      `<span class="st-genre">${escapeHtml(c.genre || (c.has_world ? "World" : "Character"))}</span></div>` +
+      `<div class="hc-title">${escapeHtml(c.title || "Untitled")}${c.nsfw ? ` <span class="tag warn">18+</span>` : ""}</div>` +
+      `<div class="cc-author">by ${escapeHtml(c.author || "anonymous")} · ⇩ ${c.clones || 0}</div>` +
+      `<div class="hc-sub">${escapeHtml(c.blurb || pv.description || "")}</div>`;
+    const acts = document.createElement("div");
+    acts.className = "cc-acts";
+    const clone = document.createElement("button");
+    clone.className = "primary"; clone.textContent = "⇩ Clone";
+    clone.onclick = () => cloneSharedCard(c.id, clone);
+    acts.appendChild(clone);
+    if (c.mine) {
+      const un = document.createElement("button");
+      un.className = "ghost"; un.textContent = "Unpublish";
+      un.onclick = () => unpublishSharedCard(c.id);
+      acts.appendChild(un);
+    } else {
+      const rep = document.createElement("button");
+      rep.className = "ghost cc-report"; rep.title = "Report this card"; rep.textContent = "⚑";
+      rep.onclick = () => reportSharedCard(c.id);
+      acts.appendChild(rep);
+    }
+    card.appendChild(acts);
+    grid.appendChild(card);
+  }
+}
+
+async function cloneSharedCard(id, btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const r = await api.cloneShare(id);
+    await Promise.all([refreshCharacters(), refreshLorebooks(), refreshItems()]);
+    showToast(`✓ Cloned “${r.name}” — it's in your characters now`);
+    const c = _communityCards.find((x) => x.id === id);
+    if (c) { c.clones = (c.clones || 0) + 1; renderCommunityCards(); }
+  } catch (e) { showToast("⚠️ Clone failed — " + (e.message || "")); }
+  finally { if (btn) btn.disabled = false; }
+}
+
+async function reportSharedCard(id) {
+  const reason = prompt("What's wrong with this card? (optional)\nThis flags it for the operator to review.");
+  if (reason === null) return;
+  try { await api.reportShare(id, reason || ""); showToast("✓ Reported — thanks for flagging it."); }
+  catch (e) { showToast("⚠️ Couldn't report — " + (e.message || "")); }
+}
+
+async function unpublishSharedCard(id) {
+  if (!confirm("Remove this card from the community? Your original character stays in your account.")) return;
+  try {
+    const r = await api.unpublishShare(id);
+    if (!r.ok) { showToast("⚠️ Couldn't unpublish"); return; }
+    _communityCards = _communityCards.filter((x) => x.id !== id);
+    renderCommunityCards();
+    showToast("✓ Unpublished.");
+  } catch (e) { showToast("⚠️ Couldn't unpublish — " + (e.message || "")); }
+}
+
+// Publish the character currently open in the editor.
+function openPublishModal() {
+  const char = state.characters.find((c) => c.id === state.editingCharId);
+  if (!char) { showToast("Save the character first, then share it."); return; }
+  $("#publish-char-name").textContent = char.name || "this character";
+  $("#publish-title").value = char.name || "";
+  $("#publish-blurb").value = (char.description || "").slice(0, 400);
+  $("#publish-genre").value = "";
+  $("#publish-nsfw").checked = false;
+  $("#publish-confirm").checked = false;
+  $("#publish-modal").classList.remove("hidden");
+}
+
+async function doPublish() {
+  const char = state.characters.find((c) => c.id === state.editingCharId);
+  if (!char) { showToast("No character selected."); return; }
+  if (!$("#publish-confirm").checked) { showToast("Please tick the confirmation box to publish."); return; }
+  const title = $("#publish-title").value.trim();
+  if (!title) { showToast("Give your card a title."); return; }
+  const btn = $("#publish-go"); const orig = btn.textContent; btn.disabled = true; btn.textContent = "Publishing…";
+  try {
+    await api.publishShare({ character_id: char.id, title,
+      blurb: $("#publish-blurb").value.trim(), genre: $("#publish-genre").value.trim(),
+      nsfw: $("#publish-nsfw").checked, confirm: true });
+    $("#publish-modal").classList.add("hidden");
+    showToast("✓ Shared to the community!");
+  } catch (e) { showToast("⚠️ Publish failed — " + (e.message || "")); }
+  finally { btn.disabled = false; btn.textContent = orig; }
+}
+
 // ---------- refreshers ----------
 async function refreshModelsAll() { await refreshModels(); }
 async function refreshCharacters() { state.characters = await api.characters(); renderCharacters(); renderHub(); updateHeader(); }
@@ -1946,6 +2068,14 @@ function init() {
     closeCharModal(); await refreshCharacters();
   };
   $("#char-export").onclick = () => { if (state.editingCharId) window.open(`/api/characters/${state.editingCharId}/export${tokenQ()}`, "_blank"); };
+  $("#char-share").onclick = openPublishModal;
+  // community sharing center
+  $("#community-btn").addEventListener("click", openCommunity);
+  $("#community-close").onclick = () => $("#community-modal").classList.add("hidden");
+  $("#community-refresh").onclick = loadCommunity;
+  $("#community-nsfw").addEventListener("change", renderCommunityCards);
+  $("#publish-cancel").onclick = () => $("#publish-modal").classList.add("hidden");
+  $("#publish-go").onclick = doPublish;
   const DICE_NAMES = [
     "Elara", "Sebastian", "Nova", "Dmitri", "Isolde", "Rhys", "Mara", "Theo", "Lyra", "Cassius",
     "Seraphina", "Kai", "Rowan", "Anya", "Soren", "Vivienne", "Jasper", "Nadia", "Orion", "Freya",
@@ -2299,7 +2429,45 @@ async function createInviteFlow() {
 async function openAdmin() {
   $("#admin-peek").classList.add("hidden");
   $("#admin-modal").classList.remove("hidden");
-  await Promise.all([renderAdminUsers(), renderAdminInvites(), renderAdminContacts()]);
+  await Promise.all([renderAdminUsers(), renderAdminInvites(), renderAdminContacts(), renderAdminShare()]);
+}
+
+async function renderAdminShare() {
+  const box = $("#admin-share"); const head = $("#admin-share-head");
+  if (!box) return;
+  box.textContent = "Loading…";
+  try {
+    const res = await api.adminShare();
+    const cards = res.cards || [];
+    const flagged = cards.filter((c) => c.reports > 0).length;
+    if (head) head.textContent = "Shared cards" + (flagged ? ` · ${flagged} flagged` : "");
+    box.innerHTML = cards.length ? "" : "No cards shared yet.";
+    cards.forEach((c) => {
+      const row = document.createElement("div");
+      row.className = "admin-row" + (c.reports ? " unread" : "");
+      row.innerHTML =
+        `<div class="admin-row-main"><b>${escapeHtml(c.title || "Untitled")}</b>` +
+        (c.nsfw ? ' <span class="tag warn">18+</span>' : "") +
+        (c.hidden ? ' <span class="tag">hidden</span>' : "") +
+        (c.reports ? ` <span class="tag warn">⚑ ${c.reports}</span>` : "") +
+        `<div class="admin-row-sub">by @${escapeHtml(c.author || "anonymous")} · ${escapeHtml(c.char_name || "")} · ⇩ ${c.clones || 0}</div></div>`;
+      const acts = document.createElement("div"); acts.className = "admin-row-acts";
+      const hide = document.createElement("button");
+      hide.className = "mini"; hide.textContent = c.hidden ? "👁" : "🙈";
+      hide.title = c.hidden ? "Un-hide" : "Hide from browse";
+      hide.onclick = async () => { try { await api.adminShareHide(c.id); await renderAdminShare(); } catch (e) { showToast("⚠️ " + e.message); } };
+      acts.appendChild(hide);
+      const del = document.createElement("button");
+      del.className = "mini"; del.textContent = "🗑"; del.title = "Remove permanently";
+      del.onclick = async () => {
+        if (!confirm(`Remove “${c.title}” from the community for everyone?`)) return;
+        try { await api.unpublishShare(c.id); await renderAdminShare(); } catch (e) { showToast("⚠️ " + e.message); }
+      };
+      acts.appendChild(del);
+      row.appendChild(acts);
+      box.appendChild(row);
+    });
+  } catch (e) { box.textContent = "Couldn't load shared cards."; }
 }
 
 async function renderAdminUsers() {

@@ -28,7 +28,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 
-from . import auth, cards, chapters, context, llm, memory, objectives, rag, relationship, starters, storage, vault, worldvault
+from . import auth, cards, chapters, context, llm, memory, objectives, rag, relationship, sharing, starters, storage, vault, worldvault
 from .samplers import DEFAULTS, build_options, pick_sampler_fields, preset_for
 
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
@@ -317,6 +317,19 @@ class SamplerPreset(BaseModel):
 class ImportReq(BaseModel):
     filename: str = "card"
     data_b64: str
+
+
+class ShareReq(BaseModel):
+    character_id: str
+    title: str = ""
+    blurb: str = ""
+    genre: str = ""
+    nsfw: bool = False
+    confirm: bool = False     # the publisher confirmed the content rules
+
+
+class ReportReq(BaseModel):
+    reason: str = ""
 
 
 class AvatarReq(BaseModel):
@@ -1497,6 +1510,154 @@ async def start_starter(sid: str):
     if not story:
         raise HTTPException(404, "Unknown starter.")
     return _story_response(story)
+
+
+# --- community sharing center -------------------------------------------------
+# Users publish a character (+ its world + items) as a shareable "card" others
+# can browse and clone. Cards live in the GLOBAL shared store; cloning copies the
+# bundle into the cloning user's own scope. Author handle is the public username —
+# never the email. Safety: publishing requires a content-rules confirmation, every
+# card can be reported, and admins can hide or remove any card.
+
+MAX_SHARE_TITLE = 100
+MAX_SHARE_BLURB = 400
+
+
+def _share_card_public(card: dict, uid: Optional[str]) -> dict:
+    """Browse-list view of a published card (no author_uid; light preview only)."""
+    ch = (card.get("payload") or {}).get("character") or {}
+    return {
+        "id": card.get("id"),
+        "title": card.get("title") or ch.get("name") or "Untitled",
+        "blurb": card.get("blurb") or "",
+        "genre": card.get("genre") or "",
+        "author": card.get("author") or "anonymous",
+        "nsfw": bool(card.get("nsfw")),
+        "clones": int(card.get("clones") or 0),
+        "has_world": bool((card.get("payload") or {}).get("world")),
+        "preview": {"name": ch.get("name") or "", "avatar": ch.get("avatar") or "🎭",
+                    "description": (ch.get("description") or "")[:300]},
+        "created": card.get("created"),
+        "mine": bool(uid) and card.get("author_uid") == uid,
+    }
+
+
+@app.get("/api/share")
+async def api_share_list(request: Request):
+    """Every published, non-hidden card (newest/most-cloned first)."""
+    user = auth.user_for_request(request)
+    uid = user.get("id") if user else None
+    cards_ = [c for c in storage.shared_list("cards") if not c.get("hidden")]
+    cards_.sort(key=lambda c: (int(c.get("clones") or 0), c.get("created") or 0), reverse=True)
+    return [_share_card_public(c, uid) for c in cards_]
+
+
+@app.post("/api/share")
+async def api_share_publish(req: ShareReq, request: Request):
+    """Publish one of your characters (+ world + items) as a community card."""
+    if not req.confirm:
+        raise HTTPException(400, "Please confirm the content rules before publishing.")
+    title = (req.title or "").strip()[:MAX_SHARE_TITLE]
+    if not title:
+        raise HTTPException(400, "Give your card a title.")
+    payload = sharing.build_payload(req.character_id)
+    if not payload:
+        raise HTTPException(404, "Character not found.")
+    user = auth.user_for_request(request)
+    cid = storage.new_id()
+    now = time.time()
+    storage.shared_save("cards", cid, {
+        "id": cid,
+        "title": title,
+        "blurb": (req.blurb or "").strip()[:MAX_SHARE_BLURB],
+        "genre": (req.genre or "").strip()[:40],
+        "nsfw": bool(req.nsfw),
+        "author": (user.get("username") if user else "") or "anonymous",
+        "author_uid": user.get("id") if user else None,
+        "payload": payload,
+        "clones": 0,
+        "reports": 0,
+        "hidden": False,
+        "created": now,
+        "updated": now,
+    })
+    return {"ok": True, "id": cid}
+
+
+@app.post("/api/share/{cid}/clone")
+async def api_share_clone(cid: str, request: Request):
+    """Copy a published card into your own account."""
+    card = storage.shared_get("cards", cid)
+    if not card or card.get("hidden"):
+        raise HTTPException(404, "Card not found.")
+    created = sharing.clone_payload(card.get("payload") or {})
+    if not created:
+        raise HTTPException(400, "This card has no usable character.")
+    card["clones"] = int(card.get("clones") or 0) + 1
+    storage.shared_save("cards", cid, card)
+    return {"ok": True, "character_id": created["id"], "name": created.get("name", "")}
+
+
+@app.delete("/api/share/{cid}")
+async def api_share_unpublish(cid: str, request: Request):
+    """Remove a card — allowed for its author or an admin."""
+    card = storage.shared_get("cards", cid)
+    if not card:
+        raise HTTPException(404, "Card not found.")
+    user = auth.user_for_request(request)
+    is_admin = bool(user and user.get("role") == "admin")
+    is_author = bool(user and card.get("author_uid") and card.get("author_uid") == user.get("id"))
+    if not (is_admin or is_author):
+        raise HTTPException(403, "You can only unpublish your own cards.")
+    storage.shared_delete("cards", cid)
+    return {"ok": True}
+
+
+@app.post("/api/share/{cid}/report")
+async def api_share_report(cid: str, req: ReportReq, request: Request):
+    """Flag a card for the operator to review."""
+    card = storage.shared_get("cards", cid)
+    if not card:
+        raise HTTPException(404, "Card not found.")
+    user = auth.user_for_request(request)
+    rid = storage.new_id()
+    storage.shared_save("reports", rid, {
+        "id": rid, "card_id": cid, "card_title": card.get("title"),
+        "reason": (req.reason or "").strip()[:1000],
+        "by": (user.get("username") if user else None),
+        "created": time.time(),
+    })
+    card["reports"] = int(card.get("reports") or 0) + 1
+    storage.shared_save("cards", cid, card)
+    return {"ok": True}
+
+
+@app.get("/api/admin/share")
+async def api_admin_share(request: Request):
+    """Every card incl. hidden ones, worst-reported first, plus the report log."""
+    _require_admin(request)
+    cards_ = sorted(storage.shared_list("cards"),
+                    key=lambda c: (int(c.get("reports") or 0), c.get("created") or 0), reverse=True)
+    out = []
+    for c in cards_:
+        ch = (c.get("payload") or {}).get("character") or {}
+        out.append({"id": c.get("id"), "title": c.get("title"), "author": c.get("author"),
+                    "nsfw": bool(c.get("nsfw")), "hidden": bool(c.get("hidden")),
+                    "clones": int(c.get("clones") or 0), "reports": int(c.get("reports") or 0),
+                    "char_name": ch.get("name", ""), "created": c.get("created")})
+    return {"cards": out, "reports": storage.shared_list("reports")}
+
+
+@app.post("/api/admin/share/{cid}/hide")
+async def api_admin_share_hide(cid: str, request: Request):
+    """Toggle a card's hidden flag (hidden cards vanish from browse + clone)."""
+    _require_admin(request)
+    card = storage.shared_get("cards", cid)
+    if not card:
+        raise HTTPException(404, "Card not found.")
+    card["hidden"] = not bool(card.get("hidden"))
+    storage.shared_save("cards", cid, card)
+    return {"ok": True, "hidden": card["hidden"]}
 
 
 @app.get("/api/backup")
