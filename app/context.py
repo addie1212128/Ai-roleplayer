@@ -546,6 +546,98 @@ def scan_items(items: Optional[list], recent_msgs: list[dict], world: str,
 
 
 # ---------------------------------------------------------------------------
+# locations (places a story happens in) — attached to a story or keyword-triggered,
+# so a defined place stays consistent whenever the scene is set there.
+# ---------------------------------------------------------------------------
+
+_LOCATION_CARD_FIELDS = [
+    ("Atmosphere", "atmosphere"), ("Notable features", "notable_features"),
+    ("History", "history"), ("Significant events", "significant_events"),
+    ("Politics", "politics"), ("Social hierarchy", "social_hierarchy"),
+    ("Economy", "economy"), ("Culture", "culture"),
+    ("Traditions", "traditions"), ("Common activities", "activities"),
+    ("Technology", "technology"), ("Flora & fauna", "flora_fauna"),
+]
+
+
+def location_keys(loc: dict) -> list[str]:
+    """A location's trigger words: its name plus any aliases."""
+    keys = [(loc.get("name") or "").strip()]
+    for a in re.split(r"[,\n]", str(loc.get("aliases") or "")):
+        a = a.strip()
+        if a:
+            keys.append(a)
+    return [k for k in keys if k]
+
+
+def location_card(loc: dict) -> str:
+    """Render one location as a compact labeled block for the prompt."""
+    name = (loc.get("name") or "a place").strip()
+    typ = (loc.get("type") or "").strip()
+    desc = (loc.get("description") or "").strip()
+    head = f"[PLACE: {name}" + (f" — {typ}" if typ else "") + "]"
+    lines = [desc] if desc else []
+    for label, key in _LOCATION_CARD_FIELDS:
+        val = str(loc.get(key) or "").strip()
+        if val:
+            lines.append(f"{label}: {val}")
+    return head + ("\n" + "\n".join(lines) if lines else "")
+
+
+def scan_locations(locations: Optional[list], recent_msgs: list[dict], world: str,
+                   budget_tokens: int, always_ids: Optional[list] = None) -> dict:
+    """Return {'block', 'fired'} for location cards to inject, within budget.
+
+    Priority: 1) `always_ids` — places attached to this story (always included,
+    world/mention bypassed); 2) keyword-triggered — any other place named in the
+    recent conversation (world-filtered).
+    """
+    result = {"block": "", "fired": []}
+    if not locations:
+        return result
+    always_set = set(always_ids or [])
+    text_lower = "\n".join(m.get("content", "") for m in (recent_msgs or [])[-6:]).lower()
+    cards: list[str] = []
+    used = 0
+    picked: set = set()
+
+    for lo in locations:
+        lid = lo.get("id")
+        if not (lid and lid in always_set):
+            continue
+        card = location_card(lo)
+        cost = est_tokens(card)
+        if cards and used + cost > budget_tokens:
+            break
+        used += cost
+        cards.append(card)
+        picked.add(lid)
+        result["fired"].append(lo.get("name") or "place")
+
+    if text_lower.strip():
+        for lo in locations:
+            lid = lo.get("id")
+            if lid and lid in picked:
+                continue
+            if not _item_in_world(lo, world):   # same world rule as items
+                continue
+            if not any(_key_matches(text_lower, k, True) for k in location_keys(lo)):
+                continue
+            card = location_card(lo)
+            cost = est_tokens(card)
+            if cards and used + cost > budget_tokens:
+                break
+            used += cost
+            cards.append(card)
+            result["fired"].append(lo.get("name") or "place")
+
+    if cards:
+        result["block"] = ("[Places in this story — keep each consistent with the details "
+                           "below whenever a scene is set there]\n\n" + "\n\n".join(cards))
+    return result
+
+
+# ---------------------------------------------------------------------------
 # summaries
 # ---------------------------------------------------------------------------
 
@@ -813,7 +905,7 @@ def _splice_depth(history: list[dict], injections: list[tuple[int, dict]]) -> li
 
 def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
                     lorebook: Optional[dict], settings: dict, rag_block: str = "",
-                    items: Optional[list] = None) -> dict:
+                    items: Optional[list] = None, locations: Optional[list] = None) -> dict:
     """Build the messages list for Ollama. Returns {'messages', 'debug'}."""
     char_name = character.get("name", "the character")
     user_name = (persona or {}).get("name") or settings.get("user_name") or "You"
@@ -850,6 +942,11 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
     item_scan = scan_items(items, history_all, item_world, max(256, int(num_ctx * 0.15)),
                            always_ids=story.get("item_ids"))
     items_block = substitute(item_scan.get("block", ""), char_name, user_name)
+
+    # Locations: places attached to this story (always) or named in the scene.
+    loc_scan = scan_locations(locations, history_all, item_world, max(256, int(num_ctx * 0.15)),
+                              always_ids=story.get("location_ids"))
+    locations_block = substitute(loc_scan.get("block", ""), char_name, user_name)
 
     summaries = summaries_block(story.get("summaries", []), max(256, int(num_ctx * 0.12)))
     mem_budget = max(256, int(num_ctx * 0.18))
@@ -931,6 +1028,8 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
                      "content": substitute(lore["before"], char_name, user_name)})
     if items_block:
         head.append({"role": "system", "content": items_block})
+    if locations_block:
+        head.append({"role": "system", "content": locations_block})
     if summaries:
         head.append({"role": "system", "content": summaries})
     if rag_block:
@@ -981,6 +1080,7 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
         "memories_injected": memories.count("\n- "),
         "lore_fired": lore.get("fired", []),
         "items_fired": item_scan.get("fired", []),
+        "locations_fired": loc_scan.get("fired", []),
         "dropped": dropped,
         "sections": [m["role"] for m in messages],
     }

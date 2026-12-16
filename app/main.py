@@ -300,6 +300,32 @@ class SocialGroup(BaseModel):
     world: str = ""             # optional world scope (blank = applies everywhere)
 
 
+class Location(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    id: Optional[str] = None
+    name: str = "Location"
+    type: str = ""              # categorized place type (Town, Tavern, Forest, Spaceship…)
+    aliases: str = ""           # also-known-as (comma/newline) — extra trigger words
+    description: str = ""
+    # Atmosphere
+    atmosphere: str = ""        # how it looks & feels to stand in
+    notable_features: str = ""
+    # Lore / history
+    history: str = ""
+    significant_events: str = ""
+    # Society (optional worldbuilding for larger places)
+    politics: str = ""
+    social_hierarchy: str = ""
+    economy: str = ""
+    culture: str = ""
+    traditions: str = ""
+    activities: str = ""        # common activities
+    technology: str = ""
+    flora_fauna: str = ""
+    world: str = ""             # optional world scope (blank = applies everywhere)
+    folder: str = ""            # optional sidebar collection
+
+
 class Persona(BaseModel):
     model_config = ConfigDict(extra="allow")
     id: Optional[str] = None
@@ -1058,7 +1084,8 @@ async def chat(req: ChatReq):
                 assemble_char = character
             built = context.assemble_prompt(ctx_story, _enrich_char(assemble_char), persona, lorebook,
                                             settings, rag_block=rag_block,
-                                            items=storage.list_items())
+                                            items=storage.list_items(),
+                                            locations=storage.list_locations())
             messages = built["messages"]
             if action == "continue":
                 messages.append({"role": "system", "content": (
@@ -1199,7 +1226,7 @@ async def debug_prompt(story_id: str):
     character, persona, lorebook = _resolve_actors(story)
     settings = effective_settings(story, {}, character.get("default_settings"))
     return context.assemble_prompt(story, _enrich_char(character), persona, lorebook, settings,
-                                   items=storage.list_items())
+                                   items=storage.list_items(), locations=storage.list_locations())
 
 
 # --- characters ---------------------------------------------------------------
@@ -2235,6 +2262,40 @@ async def update_item(iid: str, item: Item):
 async def remove_item(iid: str):
     if not storage.delete_item(iid):
         raise HTTPException(404, "Item not found")
+    return {"ok": True}
+
+
+# --- locations (places a story happens in) -----------------------------------
+
+@app.get("/api/locations")
+async def get_locations():
+    return storage.list_locations()
+
+
+@app.get("/api/locations/{lid}")
+async def get_location(lid: str):
+    loc = storage.get_location(lid)
+    if not loc:
+        raise HTTPException(404, "Location not found")
+    return loc
+
+
+@app.post("/api/locations")
+async def create_location(loc: Location):
+    return storage.save_location(loc.model_dump())
+
+
+@app.put("/api/locations/{lid}")
+async def update_location(lid: str, loc: Location):
+    data = loc.model_dump()
+    data["id"] = lid
+    return storage.save_location(data)
+
+
+@app.delete("/api/locations/{lid}")
+async def remove_location(lid: str):
+    if not storage.delete_location(lid):
+        raise HTTPException(404, "Location not found")
     return {"ok": True}
 
 

@@ -34,18 +34,19 @@ LORE_DIR = DATA / "lorebooks"
 PERSONA_DIR = DATA / "personas"
 ITEM_DIR = DATA / "items"
 GROUP_DIR = DATA / "groups"
+LOCATION_DIR = DATA / "locations"
 AVATAR_DIR = DATA / "avatars"
 VEC_DIR = DATA / "vectors"
 SAMPLER_DIR = DATA / "sampler_presets"
 BG_DIR = DATA / "backgrounds"
 PRESET_DIR = ROOT / "presets" / "characters"
 
-_DIRS = (CHAR_DIR, STORY_DIR, LORE_DIR, PERSONA_DIR, ITEM_DIR, GROUP_DIR, AVATAR_DIR, VEC_DIR, SAMPLER_DIR, BG_DIR)
+_DIRS = (CHAR_DIR, STORY_DIR, LORE_DIR, PERSONA_DIR, ITEM_DIR, GROUP_DIR, LOCATION_DIR, AVATAR_DIR, VEC_DIR, SAMPLER_DIR, BG_DIR)
 
 
 def use_data_dir(path) -> None:
     """Point every store at a new data root (used by tests)."""
-    global DATA, CHAR_DIR, STORY_DIR, LORE_DIR, PERSONA_DIR, ITEM_DIR, GROUP_DIR, AVATAR_DIR, VEC_DIR, SAMPLER_DIR, BG_DIR, _DIRS
+    global DATA, CHAR_DIR, STORY_DIR, LORE_DIR, PERSONA_DIR, ITEM_DIR, GROUP_DIR, LOCATION_DIR, AVATAR_DIR, VEC_DIR, SAMPLER_DIR, BG_DIR, _DIRS
     DATA = Path(path)
     CHAR_DIR = DATA / "characters"
     STORY_DIR = DATA / "stories"
@@ -53,11 +54,12 @@ def use_data_dir(path) -> None:
     PERSONA_DIR = DATA / "personas"
     ITEM_DIR = DATA / "items"
     GROUP_DIR = DATA / "groups"
+    LOCATION_DIR = DATA / "locations"
     AVATAR_DIR = DATA / "avatars"
     VEC_DIR = DATA / "vectors"
     SAMPLER_DIR = DATA / "sampler_presets"
     BG_DIR = DATA / "backgrounds"
-    _DIRS = (CHAR_DIR, STORY_DIR, LORE_DIR, PERSONA_DIR, ITEM_DIR, GROUP_DIR, AVATAR_DIR, VEC_DIR, SAMPLER_DIR, BG_DIR)
+    _DIRS = (CHAR_DIR, STORY_DIR, LORE_DIR, PERSONA_DIR, ITEM_DIR, GROUP_DIR, LOCATION_DIR, AVATAR_DIR, VEC_DIR, SAMPLER_DIR, BG_DIR)
 
 
 # --- optional per-user scope (multi-tenant prep) -----------------------------
@@ -333,6 +335,26 @@ def save_group(group: dict) -> dict:
 
 def delete_group(gid: str) -> bool:
     return _doc_delete(GROUP_DIR, gid)
+
+
+# ----- locations (places a story happens in) ----------------------------------
+
+def list_locations() -> list[dict]:
+    locs = _list(LOCATION_DIR)
+    locs.sort(key=lambda l: l.get("name", "").lower())
+    return locs
+
+
+def get_location(lid: str) -> Optional[dict]:
+    return _doc_get(LOCATION_DIR, lid)
+
+
+def save_location(loc: dict) -> dict:
+    return _doc_save(LOCATION_DIR, loc)
+
+
+def delete_location(lid: str) -> bool:
+    return _doc_delete(LOCATION_DIR, lid)
 
 
 # ----- sampler presets (named generation-setting bundles) ---------------------

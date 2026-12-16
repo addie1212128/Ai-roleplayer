@@ -621,6 +621,42 @@ def test_items_storage():
     check("items: list back to baseline", len(storage.list_items()) == before)
 
 
+def test_locations():
+    # Locations are places a story happens in: attached-to-story (always injected)
+    # or keyword-triggered + world-filtered, like items.
+    locs = [
+        {"id": "lc1", "name": "Mystic Town", "type": "Town", "world": "The Reach",
+         "description": "A town built on an old ley line.", "atmosphere": "Pine and damp earth.",
+         "notable_features": "Glowing mushrooms, hidden waterfalls."},
+        {"id": "lc2", "name": "Deep Vault", "type": "Dungeon", "world": "Elsewhere",
+         "description": "A buried vault."},
+    ]
+    ch = {"name": "Mara", "description": "a ranger"}
+    st = {"world": "The Reach", "location_ids": ["lc1", "lc2"],
+          "messages": [{"role": "user", "content": "I wait quietly."}]}
+    b = context.assemble_prompt(st, ch, None, None, {"num_ctx": 8192}, locations=locs)
+    j = "\n".join(m["content"] for m in b["messages"])
+    check("locations: attached place injected without a mention", "[PLACE: Mystic Town" in j)
+    check("locations: attached place bypasses the world filter", "[PLACE: Deep Vault" in j)
+    check("locations: card carries atmosphere", "Atmosphere: Pine and damp earth." in j)
+    check("locations: fired list recorded",
+          set(b["debug"]["locations_fired"]) == {"Mystic Town", "Deep Vault"},
+          str(b["debug"].get("locations_fired")))
+    st2 = {"world": "The Reach", "messages": [{"role": "user", "content": "We arrive at Mystic Town."}]}
+    j2 = "\n".join(m["content"] for m in context.assemble_prompt(st2, ch, None, None, {"num_ctx": 8192}, locations=locs)["messages"])
+    check("locations: keyword-triggered place injected", "[PLACE: Mystic Town" in j2)
+    check("locations: other-world place filtered out by a mention", "[PLACE: Deep Vault" not in j2)
+    none = context.assemble_prompt(st, ch, None, None, {"num_ctx": 8192})
+    check("locations: no locations arg -> no place block",
+          "[PLACE:" not in "\n".join(m["content"] for m in none["messages"]))
+    before = len(storage.list_locations())
+    saved = storage.save_location({"name": "Test Keep", "type": "Castle"})
+    check("locations: save returns an id", bool(saved.get("id")))
+    check("locations: round-trip get", (storage.get_location(saved["id"]) or {}).get("name") == "Test Keep")
+    check("locations: delete ok", storage.delete_location(saved["id"]) and storage.get_location(saved["id"]) is None)
+    check("locations: list back to baseline", len(storage.list_locations()) == before)
+
+
 def test_relationships():
     from app import storage
     from app import main as _main
@@ -2160,7 +2196,7 @@ def main():
                test_cards, test_rag, test_paper_features, test_character_fields, test_ban_phrases,
                test_storage_atomic, test_storage_id_safety, test_memory_logic,
                test_relationship_logic, test_objectives_logic, test_writing_quality,
-               test_card_sections, test_world_sections, test_hard_limits, test_items, test_items_storage, test_relationships, test_social_groups, test_gm_preset, test_chapters, test_vault_logic,
+               test_card_sections, test_world_sections, test_hard_limits, test_items, test_items_storage, test_locations, test_relationships, test_social_groups, test_gm_preset, test_chapters, test_vault_logic,
                test_worldvault_logic, test_world_export_character_lore,
                test_world_export_idempotent_chapters, test_starters, test_sharing,
                test_llm_backend, test_storage_scope,
