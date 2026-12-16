@@ -47,6 +47,20 @@ Owner flagged sidebar clutter as worlds×items×groups grow. Built all 4:
 Tests: selftest items-inventory cases; browser_test covers collapse, folders,
 inventory picker. Both suites green.
 
+## Shipped 2026-12-16 (later still) — Locations + item select-all (all live)
+- ✅ **Item world-grouping + drag-and-drop** — Items sidebar auto-groups by world
+  (collapsible, `rp-item-worlds`), folders within; drag an item onto a folder/world
+  header or the "＋ new folder" drop zone (revealed while dragging). Story settings
+  items picker got a Select all / Clear all. (fd0a5e6)
+- ✅ **Locations (places)** — a full new component mirroring Items, for places a
+  story happens in. Backend: data/locations store, Location model (+ atmosphere/
+  lore/society fields), /api/locations CRUD, context.scan_locations (story.
+  location_ids always-injected + keyword/world-filtered) → "[Places in this story]"
+  block. Frontend: sidebar "Places" section (collapsible, world-grouped), rich
+  editor modal (Basics/Atmosphere/Lore/Society, categorized type dropdown), and a
+  "Places in this story" picker in story settings → story.location_ids. selftest
+  test_locations + browser_test coverage. (locations backend + 6eb1ed8)
+
 ## Bedtime roadmap (set 2026-12-03) — 4 of 5 DONE
 (1) donation page → PayPal ✅, (2) user agreement ✅ (and it's a real signup gate),
 (3) help page ✅, (4) world-switcher UI ✅. Only (5) is left: move the Obsidian vault
