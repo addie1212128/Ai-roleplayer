@@ -127,6 +127,7 @@
       <input id="avatar-file" type="file" accept="image/*" class="hidden" />
       <input id="s-bg-file" type="file" accept="image/*" class="hidden" />
       <datalist id="world-options"></datalist>
+      <datalist id="folder-options"></datalist>
     </aside>
 
     <!-- Main chat area -->
@@ -667,6 +668,7 @@
         <label class="field" style="flex:1"><span>Also known as <em>(aliases — extra trigger words, comma-separated)</em></span><input id="it-aliases" type="text" placeholder="Eldrin, the black blade" /></label>
         <label class="field" style="flex:1"><span>World <em>(optional — blank = everywhere)</em></span><input id="it-world" type="text" list="world-options" placeholder="e.g. The Reach" /></label>
       </div>
+      <label class="field"><span>Folder <em>(optional — group items in the sidebar, e.g. “Sam’s Loadout”)</em></span><input id="it-folder" type="text" list="folder-options" placeholder="e.g. Weapons, Vault Gear" /></label>
       <label class="field"><span>Description <em>(what it is, at a glance)</em></span><textarea id="it-description" rows="2"></textarea></label>
       <label class="field"><span>Appearance <em>(visual details that stay consistent)</em></span><textarea id="it-appearance" rows="2"></textarea></label>
       <details>

@@ -1103,6 +1103,9 @@ function itemEmoji(t) {
   return "📦";
 }
 
+function _itemFoldersCollapsed() { try { return JSON.parse(localStorage.getItem("rp-item-folders") || "{}"); } catch (e) { return {}; } }
+function _saveItemFoldersCollapsed(m) { try { localStorage.setItem("rp-item-folders", JSON.stringify(m)); } catch (e) {} }
+
 function renderItems() {
   const box = $("#item-list"); if (!box) return;
   box.innerHTML = "";
@@ -1111,9 +1114,38 @@ function renderItems() {
   // A world-scoped item shows in its world; a blank-world (global) item shows everywhere.
   if (state.activeWorld) list = list.filter((it) => !it.world || it.world === state.activeWorld);
   if (!list.length) { box.innerHTML = `<div class="hint">No items in “${escapeHtml(state.activeWorld)}”.</div>`; return; }
-  for (const it of list) {
+
+  const itemRow = (it) => {
     const sub = [it.type, it.world].filter(Boolean).join(" · ");
-    box.appendChild(listItem({ emoji: itemEmoji(it.type), title: it.name, sub, onClick: () => openItemModal(it) }));
+    return listItem({ emoji: itemEmoji(it.type), title: it.name, sub, onClick: () => openItemModal(it) });
+  };
+
+  // Split into folders (named collections) and loose (ungrouped) items.
+  const folders = new Map();
+  const loose = [];
+  for (const it of list) {
+    const f = (it.folder || "").trim();
+    if (!f) { loose.push(it); continue; }
+    if (!folders.has(f)) folders.set(f, []);
+    folders.get(f).push(it);
+  }
+  for (const it of loose) box.appendChild(itemRow(it));   // ungrouped first, no header
+
+  const collapsed = _itemFoldersCollapsed();
+  for (const [name, items] of [...folders.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+    const isCol = !!collapsed[name];
+    const head = document.createElement("div");
+    head.className = "item-folder" + (isCol ? " collapsed" : "");
+    head.innerHTML = `<span class="if-caret">▾</span><span class="if-name">📁 ${escapeHtml(name)}</span><span class="if-count">${items.length}</span>`;
+    const wrap = document.createElement("div");
+    wrap.className = "item-folder-items list" + (isCol ? " sec-hidden" : "");
+    for (const it of items) wrap.appendChild(itemRow(it));
+    head.onclick = () => {
+      const m = _itemFoldersCollapsed(); m[name] = !m[name]; _saveItemFoldersCollapsed(m);
+      head.classList.toggle("collapsed", !!m[name]);
+      wrap.classList.toggle("sec-hidden", !!m[name]);
+    };
+    box.appendChild(head); box.appendChild(wrap);
   }
 }
 
@@ -1398,7 +1430,7 @@ async function saveLoreFromModal() {
 }
 
 // ---------- item modal ----------
-const ITEM_FIELD_MAP = { "it-name": "name", "it-type": "type", "it-aliases": "aliases", "it-world": "world",
+const ITEM_FIELD_MAP = { "it-name": "name", "it-type": "type", "it-aliases": "aliases", "it-world": "world", "it-folder": "folder",
   "it-description": "description", "it-appearance": "appearance", "it-properties": "properties",
   "it-materials": "materials", "it-origin": "origin", "it-history": "history", "it-significance": "significance" };
 function openItemModal(item) {
@@ -1407,6 +1439,12 @@ function openItemModal(item) {
   const g = (k) => (item && item[k] != null ? item[k] : "");
   for (const [id, key] of Object.entries(ITEM_FIELD_MAP)) $("#" + id).value = g(key);
   if (!item && state.activeWorld) $("#it-world").value = state.activeWorld;  // new item inherits the active world
+  // autocomplete of existing folder names
+  const fdl = $("#folder-options");
+  if (fdl) {
+    const folders = [...new Set((state.items || []).map((i) => (i.folder || "").trim()).filter(Boolean))].sort();
+    fdl.innerHTML = folders.map((f) => `<option value="${escapeHtml(f)}"></option>`).join("");
+  }
   $("#item-delete").classList.toggle("hidden", !item);
   $("#item-modal").classList.remove("hidden");
   $("#it-name").focus();
