@@ -29,6 +29,24 @@ toggle instruction, per-user chat lock, memory/RAG gates). Then 5 features:
 Tests: selftest `test_starters`/`test_sharing`; browser_test covers palette,
 quick-starts, and community publish/browse/clone. Both suites green.
 
+## Shipped 2026-12-16 (later) — sidebar / organization overhaul (all live)
+Owner flagged sidebar clutter as worlds×items×groups grow. Built all 4:
+- ✅ **Collapsible sidebar sections** — every `.section-label[data-sec]` folds; state
+  in `rp-collapsed` localStorage, reapplied on load (setupCollapsibles). (7f81a56)
+- ✅ **World-filter consistency** — blank-world = global (shows everywhere), world-
+  scoped shows only in its world, uniformly across stories/characters/personas/
+  items/groups. Characters were strict before. Personas gained an optional World
+  field (editor + filter + switcher). (7f81a56)
+- ✅ **Item folders** — items gain an optional `folder`; sidebar groups them into
+  collapsible "📁 Name (count)" collections (loose items first). Folder collapse in
+  `rp-item-folders`. Editor has a Folder field w/ datalist. (d871f3f)
+- ✅ **Per-story item inventory** — story.item_ids; context.scan_items gained
+  `always_ids` (two-pass: attached-always first, then keyword-triggered). Story
+  settings has an "Items in this story" checklist. Always injected regardless of
+  world/mention. (bf07024)
+Tests: selftest items-inventory cases; browser_test covers collapse, folders,
+inventory picker. Both suites green.
+
 ## Bedtime roadmap (set 2026-12-03) — 4 of 5 DONE
 (1) donation page → PayPal ✅, (2) user agreement ✅ (and it's a real signup gate),
 (3) help page ✅, (4) world-switcher UI ✅. Only (5) is left: move the Obsidian vault
