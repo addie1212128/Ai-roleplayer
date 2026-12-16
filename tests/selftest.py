@@ -916,6 +916,13 @@ def test_starters():
     check("starters: replay makes a NEW story", st2["id"] != st["id"])
     check("starters: replay reuses the character (no duplicate)",
           sum(1 for c in storage.list_characters() if (c.get("name") or "") == (ch.get("name") or "")) == 1)
+    # a starter that ships a player persona seeds it and selects it for the story
+    pid = next((c["id"] for c in cards if (starters.get_starter(c["id"]) or {}).get("persona")), None)
+    if pid:
+        sp = starters.instantiate(pid)
+        check("starters: persona-bearing starter sets story.persona_id", bool(sp.get("persona_id")))
+        check("starters: seeded persona carries a description",
+              bool((storage.get_persona(sp["persona_id"]) or {}).get("description")))
     check("starters: unknown id returns None", starters.instantiate("nope-nope-nope") is None)
 
 

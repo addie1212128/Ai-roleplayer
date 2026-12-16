@@ -114,6 +114,20 @@ def instantiate(sid: str) -> Optional[dict]:
         char["id"] = existing_char["id"]
     saved_char = storage.save_character(char)
 
+    # --- player persona (optional) --------------------------------------------
+    # A starter can ship a ready-made persona (who the player is). It's seeded as
+    # the user's own editable persona and selected for this story; they can swap
+    # or rewrite it any time.
+    persona_id = None
+    pers = starter.get("persona")
+    if isinstance(pers, dict) and (pers.get("name") or "").strip():
+        p = {k: v for k, v in pers.items() if k != "id"}
+        p["name"] = pers["name"].strip()
+        existing_p = _find_by_name(storage.list_personas(), p["name"])
+        if existing_p:
+            p["id"] = existing_p["id"]
+        persona_id = storage.save_persona(p)["id"]
+
     # --- items (optional) -----------------------------------------------------
     for it in (starter.get("items") or []):
         if not isinstance(it, dict) or not (it.get("name") or "").strip():
@@ -144,4 +158,6 @@ def instantiate(sid: str) -> Optional[dict]:
         "summaries": [],
         "authors_note": {"text": "", "depth": 4, "role": "system"},
     }
+    if persona_id:
+        story["persona_id"] = persona_id
     return storage.save_story(story)
