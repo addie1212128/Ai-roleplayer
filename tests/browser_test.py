@@ -270,6 +270,7 @@ def main():
               page.locator("#s-worldmem").count() == 1 and page.locator("#s-vault-reindex").count() == 1
               and page.locator("#s-vault-status").count() == 1
               and page.locator("#s-vault-export").count() == 1)
+        check("UI: per-story item inventory picker present", page.locator("#s-items").count() == 1)
 
         # upload a scene background -> it paints behind the chat, with a preview
         page.set_input_files("#s-bg-file", str(bg_path))

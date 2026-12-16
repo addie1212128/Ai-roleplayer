@@ -594,6 +594,18 @@ def test_items():
     none = context.assemble_prompt(story, ch, None, None, {"num_ctx": 8192})
     check("items: no items arg -> no item block",
           "[ITEM:" not in "\n".join(m["content"] for m in none["messages"]))
+    # Story inventory: items attached to the story by id are ALWAYS injected —
+    # with no mention, and even across a world boundary.
+    inv_items = [
+        {"id": "it1", "name": "Signal Whistle", "type": "Tool", "description": "A brass whistle.", "world": "The Reach"},
+        {"id": "it2", "name": "Far Relic", "type": "Relic", "description": "An odd stone.", "world": "Elsewhere"},
+    ]
+    inv_story = {"world": "The Reach", "item_ids": ["it1", "it2"],
+                 "messages": [{"role": "user", "content": "I say nothing of note."}]}
+    bi = context.assemble_prompt(inv_story, ch, None, None, {"num_ctx": 8192}, items=inv_items)
+    ji = "\n".join(m["content"] for m in bi["messages"])
+    check("items: attached inventory injected without a mention", "[ITEM: Signal Whistle" in ji)
+    check("items: attached inventory bypasses the world filter", "[ITEM: Far Relic" in ji)
 
 
 def test_items_storage():

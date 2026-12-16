@@ -488,22 +488,29 @@ def _item_in_world(item: dict, world: str) -> bool:
 
 
 def scan_items(items: Optional[list], recent_msgs: list[dict], world: str,
-               budget_tokens: int) -> dict:
-    """Return {'block', 'fired'} for items whose name/aliases appear in the recent
-    conversation (world-filtered), rendered as labeled cards within budget. This
-    is what keeps a defined object consistent every time it shows up."""
+               budget_tokens: int, always_ids: Optional[list] = None) -> dict:
+    """Return {'block', 'fired'} for item cards to inject, within budget.
+
+    Two sources, in priority order:
+      1. `always_ids` — items explicitly attached to this story (its inventory).
+         Always included, regardless of world or whether they're mentioned.
+      2. Keyword-triggered — any other item whose name/aliases appear in the recent
+         conversation (world-filtered), which keeps a defined object consistent
+         every time it shows up.
+    """
     result = {"block": "", "fired": []}
     if not items:
         return result
+    always_set = set(always_ids or [])
     text_lower = "\n".join(m.get("content", "") for m in (recent_msgs or [])[-6:]).lower()
-    if not text_lower.strip():
-        return result
     cards: list[str] = []
     used = 0
+    picked: set = set()
+
+    # 1) story inventory — unconditional (world filter + keyword check bypassed).
     for it in items:
-        if not _item_in_world(it, world):
-            continue
-        if not any(_key_matches(text_lower, k, True) for k in item_keys(it)):
+        iid = it.get("id")
+        if not (iid and iid in always_set):
             continue
         card = item_card(it)
         cost = est_tokens(card)
@@ -511,7 +518,27 @@ def scan_items(items: Optional[list], recent_msgs: list[dict], world: str,
             break
         used += cost
         cards.append(card)
+        picked.add(iid)
         result["fired"].append(it.get("name") or "item")
+
+    # 2) keyword-triggered, world-filtered (skip anything already in the inventory).
+    if text_lower.strip():
+        for it in items:
+            iid = it.get("id")
+            if iid and iid in picked:
+                continue
+            if not _item_in_world(it, world):
+                continue
+            if not any(_key_matches(text_lower, k, True) for k in item_keys(it)):
+                continue
+            card = item_card(it)
+            cost = est_tokens(card)
+            if cards and used + cost > budget_tokens:
+                break
+            used += cost
+            cards.append(card)
+            result["fired"].append(it.get("name") or "item")
+
     if cards:
         result["block"] = ("[Items present or referenced — keep each consistent with the "
                            "details below whenever it appears]\n\n" + "\n\n".join(cards))
@@ -820,7 +847,8 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
     # Items: keyword-triggered, world-filtered cards that keep a defined object
     # consistent whenever it's mentioned.
     item_world = (story.get("world") or character.get("world") or "").strip()
-    item_scan = scan_items(items, history_all, item_world, max(256, int(num_ctx * 0.15)))
+    item_scan = scan_items(items, history_all, item_world, max(256, int(num_ctx * 0.15)),
+                           always_ids=story.get("item_ids"))
     items_block = substitute(item_scan.get("block", ""), char_name, user_name)
 
     summaries = summaries_block(story.get("summaries", []), max(256, int(num_ctx * 0.12)))

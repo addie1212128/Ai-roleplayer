@@ -1770,6 +1770,27 @@ async function refreshVaultStatus() {
 }
 
 // ---------- settings drawer ----------
+// The "Items in this story" picker: items in the story's world (or global) with a
+// checkbox each; checked ones become the story's always-on inventory.
+function renderStoryItemsPicker() {
+  const box = $("#s-items"); if (!box) return;
+  box.innerHTML = "";
+  const story = state.story; if (!story) return;
+  const world = (story.world || "").trim();
+  const avail = (state.items || []).filter((it) => !it.world || !world || it.world === world);
+  if (!avail.length) { box.innerHTML = `<div class="hint">No items yet — create some in the sidebar, then attach them here.</div>`; return; }
+  const sel = new Set(story.item_ids || []);
+  for (const it of avail) {
+    const lab = document.createElement("label");
+    lab.className = "group-member";
+    const cb = document.createElement("input");
+    cb.type = "checkbox"; cb.value = it.id; cb.checked = sel.has(it.id); cb.style.width = "auto";
+    lab.appendChild(cb);
+    lab.appendChild(document.createTextNode(" " + (it.name || "item") + (it.type ? ` (${it.type})` : "")));
+    box.appendChild(lab);
+  }
+}
+
 async function openSettings() {
   if (!state.story) return;
   const model = state.modelLocked ? state.model : (state.story.model || state.model || "");
@@ -1801,6 +1822,7 @@ async function openSettings() {
   $("#s-scene").value = state.story.scene || "";
   $("#s-tags").value = (state.story.tags || []).join(", ");
   $("#s-world").value = state.story.world || "";
+  renderStoryItemsPicker();
   renderBgPreview();
   $("#s-ban").value = s.ban_phrases || "";
   $("#s-preset-name").value = "";
@@ -1854,7 +1876,8 @@ async function saveSettings() {
     style: $("#s-style").value, length: $("#s-length").value, vary_openings: $("#s-varyopenings").checked,
   };
   const tags = [...new Set($("#s-tags").value.split(",").map((t) => t.trim()).filter(Boolean))];
-  const patch = { model: $("#s-model").value, persona_id: $("#s-persona").value || null, settings, scene: $("#s-scene").value, tags, world: $("#s-world").value.trim() };
+  const item_ids = [...document.querySelectorAll("#s-items input[type=checkbox]:checked")].map((cb) => cb.value);
+  const patch = { model: $("#s-model").value, persona_id: $("#s-persona").value || null, settings, scene: $("#s-scene").value, tags, world: $("#s-world").value.trim(), item_ids };
   state.story = await api.storyMeta(state.story.id, patch);
   $("#settings-modal").classList.add("hidden");
   updateHeader();
