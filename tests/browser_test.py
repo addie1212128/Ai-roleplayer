@@ -143,6 +143,17 @@ def main():
         check("UI: hub shows pre-made quick-start cards",
               page.locator("#hub .starter-card").count() >= 3)
 
+        # Locations: sidebar "Places" section + rich editor
+        check("UI: sidebar has a Places section",
+              page.locator('#sidebar .section-label[data-sec="locations"]').count() == 1)
+        page.click("#new-location-btn")
+        page.wait_for_selector("#location-modal:not(.hidden)", timeout=3000)
+        check("UI: location editor has name/type/atmosphere/society fields",
+              page.locator("#loc-name").count() == 1 and page.locator("#loc-type").count() == 1
+              and page.locator("#loc-atmosphere").count() == 1 and page.locator("#loc-social_hierarchy").count() == 1)
+        page.click("#location-cancel")
+        page.wait_for_function("document.querySelector('#location-modal').classList.contains('hidden')", timeout=3000)
+
         # starting a quick-start seeds a character + opens a story
         sc_before = page.locator("#character-list .list-item").count()
         page.locator('.starter-card:has-text("Neon Rain") button.st-go').click()
@@ -272,6 +283,7 @@ def main():
               and page.locator("#s-vault-export").count() == 1)
         check("UI: per-story item inventory picker present", page.locator("#s-items").count() == 1)
         check("UI: story-items select-all toggle present", page.locator("#s-items-all").count() == 1)
+        check("UI: per-story places picker present", page.locator("#s-locations").count() == 1)
 
         # upload a scene background -> it paints behind the chat, with a preview
         page.set_input_files("#s-bg-file", str(bg_path))

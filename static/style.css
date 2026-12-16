@@ -684,3 +684,9 @@ body {
   border: 1px dashed var(--border); border-radius: 8px; text-align: center;
 }
 body.dragging-item .item-folder-new { display: block; }
+
+/* ---- Location editor optional sections ------------------------------------ */
+.loc-section { margin: 8px 0; border-top: 1px solid var(--border); padding-top: 8px; }
+.loc-section > summary { cursor: pointer; color: var(--accent); font-weight: 600; font-size: 13px; list-style: revert; }
+.loc-section > summary em { color: var(--muted); font-weight: 400; }
+.loc-section[open] > summary { margin-bottom: 6px; }

@@ -111,6 +111,11 @@
       </div>
       <div id="group-list" class="list"></div>
 
+      <div class="section-label" data-sec="locations">
+        Places <button id="new-location-btn" class="mini" title="Create a location/place">+</button>
+      </div>
+      <div id="location-list" class="list"></div>
+
       <div class="sidebar-footer">
         <div id="ai-status" class="ai-status">
           <span class="dot"></span>
@@ -407,6 +412,12 @@
           <button id="s-items-all" type="button" class="hub-link" style="display:none; margin-left:8px">Select all</button>
         </span>
         <div id="s-items" class="story-items"></div>
+      </div>
+      <div class="field">
+        <span>Places in this story <em>(the AI keeps these locations consistent when a scene is set there)</em>
+          <button id="s-locations-all" type="button" class="hub-link" style="display:none; margin-left:8px">Select all</button>
+        </span>
+        <div id="s-locations" class="story-items"></div>
       </div>
       <div class="row" style="align-items:flex-end">
         <label class="field" style="flex:1">
@@ -782,6 +793,59 @@
       </div>
       <label class="inline confirm-line"><input id="publish-confirm" type="checkbox" style="width:auto" /> <span>I made this or have the right to share it, and it follows the rules — <b>no sexual content involving minors</b>, nothing illegal. I understand it will be public and may be removed.</span></label>
       <div class="modal-actions"><span class="spacer"></span><button id="publish-cancel" class="ghost">Cancel</button><button id="publish-go" class="primary">Publish</button></div>
+    </div>
+  </div>
+
+  <!-- Location / place editor -->
+  <div id="location-modal" class="modal hidden">
+    <div class="modal-card wide">
+      <h3 id="location-modal-title">New Place</h3>
+      <p class="hint">A place a story can happen in — the AI keeps it consistent whenever a scene is set there. Attach it to a <b>World</b> to keep it there, or leave World blank to use it everywhere.</p>
+      <div class="row">
+        <label class="field" style="flex:1"><span>Name</span><input id="loc-name" type="text" placeholder="e.g. Mystic Town" /></label>
+        <label class="field" style="flex:1"><span>Type</span>
+          <select id="loc-type">
+            <option value="">— choose a type —</option>
+            <optgroup label="House &amp; Rooms"><option>House</option><option>Apartment</option><option>Mansion</option><option>Villa</option><option>Penthouse</option><option>Room</option><option>Bedroom</option><option>Bathroom</option><option>Living Room</option><option>Kitchen</option><option>Dining Room</option><option>Study Room</option><option>Office Room</option><option>Attic</option><option>Basement</option><option>Hallway</option><option>Closet</option><option>Nursery</option><option>Guest Room</option><option>Home Theater</option><option>Game Room</option></optgroup>
+            <optgroup label="House Structures"><option>Garden</option><option>Backyard</option><option>Garage</option><option>Balcony</option><option>Porch</option><option>Shed</option><option>Swimming Pool</option></optgroup>
+            <optgroup label="Business &amp; Public"><option>Club</option><option>Gym</option><option>Cafe</option><option>Restaurant</option><option>Bar</option><option>Hotel</option><option>Motel</option><option>Office</option><option>Library</option><option>Clinic</option><option>Hospital</option><option>Shop</option><option>Workshop</option><option>Classroom</option><option>School</option><option>University</option><option>Museum</option><option>Cinema</option><option>Casino</option><option>Arcade</option><option>Bowling Alley</option><option>Ballroom</option><option>Wedding Venue</option><option>City Hall</option><option>Headquarters</option><option>Factory</option><option>Farm</option><option>Barn</option><option>Airport</option><option>Gas Station</option><option>Parking Lot</option><option>Beauty Salon</option><option>Sauna</option><option>Massage Room</option></optgroup>
+            <optgroup label="Fantasy / Adventure"><option>Tavern</option><option>Castle</option><option>Fortress</option><option>Palace</option><option>Tower</option><option>Dungeon</option><option>Cave</option><option>Temple</option><option>Monastery</option><option>Ruins</option><option>Chamber</option><option>Cottage</option><option>Ship</option><option>Spaceship</option><option>Airship</option><option>Yacht</option><option>Laboratory</option><option>Arena</option><option>Skyscraper</option><option>Sewer</option><option>Underground</option><option>Backrooms</option></optgroup>
+            <optgroup label="Settlements"><option>Village</option><option>Town</option><option>City</option><option>District</option><option>Neighborhood</option><option>Street</option></optgroup>
+            <optgroup label="Nature"><option>Forest</option><option>Jungle</option><option>Desert</option><option>Mountain</option><option>Canyon</option><option>Cliff</option><option>Waterfall</option><option>Glacier</option><option>Volcano</option><option>River</option><option>Lake</option><option>Sea</option><option>Ocean</option><option>Beach</option><option>Island</option><option>Swamp</option><option>Wetlands</option><option>Park</option></optgroup>
+            <optgroup label="Large Scale"><option>State</option><option>Country</option><option>Kingdom</option><option>Empire</option><option>Continent</option><option>Planet</option><option>Galaxy</option><option>Universe</option><option>Dimension</option></optgroup>
+            <option value="Other">Other</option>
+          </select>
+        </label>
+      </div>
+      <div class="row">
+        <label class="field" style="flex:1"><span>Also known as <em>(aliases — extra trigger words)</em></span><input id="loc-aliases" type="text" placeholder="e.g. The Hollow, Old Town" /></label>
+        <label class="field" style="flex:1"><span>World <em>(optional — blank = everywhere)</em></span><input id="loc-world" type="text" list="world-options" placeholder="e.g. The Reach" /></label>
+      </div>
+      <label class="field"><span>Description <em>(what this place is, at a glance)</em></span><textarea id="loc-description" rows="2"></textarea></label>
+      <label class="field"><span>Atmosphere <em>(how it looks &amp; feels to stand in)</em></span><textarea id="loc-atmosphere" rows="2"></textarea></label>
+      <label class="field"><span>Notable features</span><textarea id="loc-notable_features" rows="2"></textarea></label>
+      <details class="loc-section">
+        <summary>Lore &amp; history <em>(optional)</em></summary>
+        <label class="field"><span>History</span><textarea id="loc-history" rows="2"></textarea></label>
+        <label class="field"><span>Significant events</span><textarea id="loc-significant_events" rows="2"></textarea></label>
+      </details>
+      <details class="loc-section">
+        <summary>Society <em>(optional — for larger places)</em></summary>
+        <label class="field"><span>Politics</span><textarea id="loc-politics" rows="2"></textarea></label>
+        <label class="field"><span>Social hierarchy</span><textarea id="loc-social_hierarchy" rows="2"></textarea></label>
+        <label class="field"><span>Economy</span><textarea id="loc-economy" rows="2"></textarea></label>
+        <label class="field"><span>Culture</span><textarea id="loc-culture" rows="2"></textarea></label>
+        <label class="field"><span>Traditions &amp; customs</span><textarea id="loc-traditions" rows="2"></textarea></label>
+        <label class="field"><span>Common activities</span><textarea id="loc-activities" rows="2"></textarea></label>
+        <label class="field"><span>Technology</span><textarea id="loc-technology" rows="2"></textarea></label>
+        <label class="field"><span>Flora &amp; fauna</span><textarea id="loc-flora_fauna" rows="2"></textarea></label>
+      </details>
+      <div class="modal-actions">
+        <button id="location-delete" class="danger hidden">Delete</button>
+        <span class="spacer"></span>
+        <button id="location-cancel" class="ghost">Cancel</button>
+        <button id="location-save" class="primary">Save</button>
+      </div>
     </div>
   </div>
 

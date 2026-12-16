@@ -6,7 +6,7 @@
 const $ = (s) => document.querySelector(s);
 
 const state = {
-  characters: [], stories: [], personas: [], lorebooks: [], items: [], groups: [], samplerPresets: [],
+  characters: [], stories: [], personas: [], lorebooks: [], items: [], groups: [], locations: [], samplerPresets: [],
   story: null, model: null,
   streaming: false, abort: null,
   editingCharId: null, editingPersonaId: null, editingLoreId: null,
@@ -111,6 +111,9 @@ const api = {
   items: () => jget("/api/items"),
   saveItem: (it) => jsend(it.id ? `/api/items/${it.id}` : "/api/items", it.id ? "PUT" : "POST", it),
   deleteItem: (id) => fetch(`/api/items/${id}`, { method: "DELETE", headers: authH() }),
+  locations: () => jget("/api/locations"),
+  saveLocation: (lo) => jsend(lo.id ? `/api/locations/${lo.id}` : "/api/locations", lo.id ? "PUT" : "POST", lo),
+  deleteLocation: (id) => fetch(`/api/locations/${id}`, { method: "DELETE", headers: authH() }),
   groups: () => jget("/api/groups"),
   saveGroup: (g) => jsend(g.id ? `/api/groups/${g.id}` : "/api/groups", g.id ? "PUT" : "POST", g),
   deleteGroup: (id) => fetch(`/api/groups/${id}`, { method: "DELETE", headers: authH() }),
@@ -1243,6 +1246,73 @@ function renderGroups() {
   }
 }
 
+// ---------- locations (places a story happens in) ----------
+function _locWorldsCollapsed() { try { return JSON.parse(localStorage.getItem("rp-loc-worlds") || "{}"); } catch (e) { return {}; } }
+function _saveLocWorldsCollapsed(m) { try { localStorage.setItem("rp-loc-worlds", JSON.stringify(m)); } catch (e) {} }
+
+function renderLocations() {
+  const box = $("#location-list"); if (!box) return;
+  box.innerHTML = "";
+  if (!state.locations.length) { box.innerHTML = `<div class="hint">No places yet. Define a location once (a town, tavern, forest…) and the AI keeps it consistent whenever a scene is set there.</div>`; return; }
+  let list = state.locations;
+  if (state.activeWorld) list = list.filter((l) => !l.world || l.world === state.activeWorld);
+  if (!list.length) { box.innerHTML = `<div class="hint">No places in “${escapeHtml(state.activeWorld)}”.</div>`; return; }
+
+  const row = (l) => listItem({ emoji: "📍", title: l.name,
+    sub: [l.type, l.world].filter(Boolean).join(" · "), onClick: () => openLocationModal(l) });
+
+  if (state.activeWorld) { for (const l of list) box.appendChild(row(l)); return; }
+
+  // "All worlds": group places by world, collapsible.
+  const byWorld = new Map();
+  for (const l of list) { const w = (l.world || "").trim(); if (!byWorld.has(w)) byWorld.set(w, []); byWorld.get(w).push(l); }
+  const collapsed = _locWorldsCollapsed();
+  const entries = [...byWorld.entries()].sort((a, b) => a[0] === "" ? 1 : b[0] === "" ? -1 : a[0].localeCompare(b[0]));
+  for (const [w, items] of entries) {
+    const isCol = !!collapsed[w];
+    const head = document.createElement("div");
+    head.className = "item-world" + (isCol ? " collapsed" : "");
+    head.innerHTML = `<span class="if-caret">▾</span><span class="iw-name">${w ? "🌍 " + escapeHtml(w) : "🌍 Everywhere"}</span><span class="if-count">${items.length}</span>`;
+    const wrap = document.createElement("div");
+    wrap.className = "item-world-items" + (isCol ? " sec-hidden" : "");
+    for (const l of items) wrap.appendChild(row(l));
+    head.addEventListener("click", () => {
+      const m = _locWorldsCollapsed(); m[w] = !m[w]; _saveLocWorldsCollapsed(m);
+      head.classList.toggle("collapsed", !!m[w]); wrap.classList.toggle("sec-hidden", !!m[w]);
+    });
+    box.appendChild(head); box.appendChild(wrap);
+  }
+}
+
+const LOCATION_FIELD_MAP = {
+  "loc-name": "name", "loc-type": "type", "loc-aliases": "aliases", "loc-world": "world",
+  "loc-description": "description", "loc-atmosphere": "atmosphere", "loc-notable_features": "notable_features",
+  "loc-history": "history", "loc-significant_events": "significant_events",
+  "loc-politics": "politics", "loc-social_hierarchy": "social_hierarchy", "loc-economy": "economy",
+  "loc-culture": "culture", "loc-traditions": "traditions", "loc-activities": "activities",
+  "loc-technology": "technology", "loc-flora_fauna": "flora_fauna",
+};
+function openLocationModal(loc) {
+  state.editingLocationId = loc ? loc.id : null;
+  $("#location-modal-title").textContent = loc ? `Edit ${loc.name}` : "New Place";
+  const g = (k) => (loc && loc[k] != null ? loc[k] : "");
+  for (const [id, key] of Object.entries(LOCATION_FIELD_MAP)) { const el = $("#" + id); if (el) el.value = g(key); }
+  if (!loc && state.activeWorld) $("#loc-world").value = state.activeWorld;   // new place inherits the active world
+  $("#location-delete").classList.toggle("hidden", !loc);
+  document.querySelectorAll("#location-modal details.loc-section").forEach((d) => { d.open = false; });
+  $("#location-modal").classList.remove("hidden");
+  $("#loc-name").focus();
+}
+async function saveLocationFromModal() {
+  const name = $("#loc-name").value.trim();
+  if (!name) { alert("Name your place."); return; }
+  const lo = { id: state.editingLocationId };
+  for (const [id, key] of Object.entries(LOCATION_FIELD_MAP)) { const el = $("#" + id); lo[key] = el ? el.value.trim() : ""; }
+  try { await api.saveLocation(lo); } catch (e) { showToast("⚠️ Couldn't save place — " + (e.message || "try again")); return; }
+  $("#location-modal").classList.add("hidden");
+  await refreshLocations();
+}
+
 // ---------- social group modal ----------
 function renderGroupMembers() {
   const box = $("#g-members"); if (!box) return;
@@ -1890,6 +1960,45 @@ function toggleAllStoryItems() {
   _updateStoryItemsAllLabel();
 }
 
+// The "Places in this story" picker: locations in the story's world (or global),
+// checked ones become the story's always-on places.
+function renderStoryLocationsPicker() {
+  const box = $("#s-locations"); if (!box) return;
+  box.innerHTML = "";
+  const allBtn = $("#s-locations-all");
+  const story = state.story; if (!story) return;
+  const world = (story.world || "").trim();
+  const avail = (state.locations || []).filter((l) => !l.world || !world || l.world === world);
+  if (!avail.length) {
+    box.innerHTML = `<div class="hint">No places yet — create some (＋ Places in the sidebar), then attach them here.</div>`;
+    if (allBtn) allBtn.style.display = "none";
+    return;
+  }
+  const sel = new Set(story.location_ids || []);
+  for (const l of avail) {
+    const lab = document.createElement("label");
+    lab.className = "group-member";
+    const cb = document.createElement("input");
+    cb.type = "checkbox"; cb.value = l.id; cb.checked = sel.has(l.id); cb.style.width = "auto";
+    cb.addEventListener("change", _updateStoryLocationsAllLabel);
+    lab.appendChild(cb);
+    lab.appendChild(document.createTextNode(" " + (l.name || "place") + (l.type ? ` (${l.type})` : "")));
+    box.appendChild(lab);
+  }
+  if (allBtn) { allBtn.style.display = ""; _updateStoryLocationsAllLabel(); }
+}
+function _updateStoryLocationsAllLabel() {
+  const allBtn = $("#s-locations-all"); if (!allBtn) return;
+  const boxes = [...document.querySelectorAll("#s-locations input[type=checkbox]")];
+  allBtn.textContent = (boxes.length > 0 && boxes.every((cb) => cb.checked)) ? "Clear all" : "Select all";
+}
+function toggleAllStoryLocations() {
+  const boxes = [...document.querySelectorAll("#s-locations input[type=checkbox]")];
+  const allChecked = boxes.length > 0 && boxes.every((cb) => cb.checked);
+  boxes.forEach((cb) => { cb.checked = !allChecked; });
+  _updateStoryLocationsAllLabel();
+}
+
 async function openSettings() {
   if (!state.story) return;
   const model = state.modelLocked ? state.model : (state.story.model || state.model || "");
@@ -1922,6 +2031,7 @@ async function openSettings() {
   $("#s-tags").value = (state.story.tags || []).join(", ");
   $("#s-world").value = state.story.world || "";
   renderStoryItemsPicker();
+  renderStoryLocationsPicker();
   renderBgPreview();
   $("#s-ban").value = s.ban_phrases || "";
   $("#s-preset-name").value = "";
@@ -1976,7 +2086,8 @@ async function saveSettings() {
   };
   const tags = [...new Set($("#s-tags").value.split(",").map((t) => t.trim()).filter(Boolean))];
   const item_ids = [...document.querySelectorAll("#s-items input[type=checkbox]:checked")].map((cb) => cb.value);
-  const patch = { model: $("#s-model").value, persona_id: $("#s-persona").value || null, settings, scene: $("#s-scene").value, tags, world: $("#s-world").value.trim(), item_ids };
+  const location_ids = [...document.querySelectorAll("#s-locations input[type=checkbox]:checked")].map((cb) => cb.value);
+  const patch = { model: $("#s-model").value, persona_id: $("#s-persona").value || null, settings, scene: $("#s-scene").value, tags, world: $("#s-world").value.trim(), item_ids, location_ids };
   state.story = await api.storyMeta(state.story.id, patch);
   $("#settings-modal").classList.add("hidden");
   updateHeader();
@@ -2149,6 +2260,7 @@ async function refreshPersonas() { state.personas = await api.personas(); render
 async function refreshLorebooks() { state.lorebooks = await api.lorebooks(); renderLorebooks(); renderHub(); }
 async function refreshItems() { state.items = await api.items(); renderItems(); }
 async function refreshGroups() { state.groups = await api.groups(); renderGroups(); }
+async function refreshLocations() { state.locations = await api.locations(); renderLocations(); }
 async function refreshStarters() { state.starters = await api.listStarters().catch(() => []); renderHub(); }
 
 // ---------- wiring ----------
@@ -2192,7 +2304,7 @@ function init() {
   { const wsel = $("#world-select"); if (wsel) wsel.addEventListener("change", () => {
     state.activeWorld = wsel.value;
     try { localStorage.setItem("rp-world", wsel.value); } catch {}
-    renderStories(); renderCharacters(); renderPersonas(); renderItems(); renderGroups();
+    renderStories(); renderCharacters(); renderPersonas(); renderItems(); renderGroups(); renderLocations();
   }); }
   $("#theme-btn").addEventListener("click", cycleTheme);
   $("#shortcuts-btn").addEventListener("click", showShortcuts);
@@ -2321,6 +2433,16 @@ function init() {
     $("#item-modal").classList.add("hidden"); await refreshItems();
   };
   bindModal("#item-modal", []);
+  $("#new-location-btn").onclick = () => openLocationModal(null);
+  $("#location-cancel").onclick = () => $("#location-modal").classList.add("hidden");
+  $("#location-save").onclick = saveLocationFromModal;
+  $("#location-delete").onclick = async () => {
+    if (!state.editingLocationId || !confirm("Delete this place?")) return;
+    const r = await api.deleteLocation(state.editingLocationId);
+    if (!r.ok) { showToast("⚠️ Couldn't delete — try again"); return; }
+    $("#location-modal").classList.add("hidden"); await refreshLocations();
+  };
+  bindModal("#location-modal", []);
   $("#new-sgroup-btn").onclick = () => openSGroupModal(null);
   $("#sgroup-cancel").onclick = () => $("#sgroup-modal").classList.add("hidden");
   $("#sgroup-save").onclick = saveSGroupModal;
@@ -2403,6 +2525,7 @@ function init() {
   $("#settings-cancel").onclick = () => $("#settings-modal").classList.add("hidden");
   $("#settings-save").onclick = saveSettings;
   { const b = $("#s-items-all"); if (b) b.onclick = toggleAllStoryItems; }
+  { const b = $("#s-locations-all"); if (b) b.onclick = toggleAllStoryLocations; }
 
   // world memory: reindex the Obsidian vault
   $("#s-vault-reindex").onclick = async () => {
@@ -2541,7 +2664,7 @@ function init() {
 
 async function loadInitialData() {
   await refreshModels();
-  await Promise.all([refreshCharacters(), refreshStories(), refreshPersonas(), refreshLorebooks(), refreshItems(), refreshGroups(), refreshStarters()]);
+  await Promise.all([refreshCharacters(), refreshStories(), refreshPersonas(), refreshLorebooks(), refreshItems(), refreshGroups(), refreshLocations(), refreshStarters()]);
   renderHub();
 }
 
