@@ -70,7 +70,7 @@
         <select id="world-select" title="Switch worlds — show one world at a time"></select>
       </div>
 
-      <div class="section-label">
+      <div class="section-label" data-sec="stories">
         Your Stories
         <span>
           <button id="import-story-btn" class="mini" title="Import a story (.json)">⬆</button>
@@ -81,7 +81,7 @@
       <div id="story-tags" class="tag-bar hidden"></div>
       <div id="story-list" class="list"></div>
 
-      <div class="section-label">
+      <div class="section-label" data-sec="characters">
         Characters
         <span>
           <button id="new-group-btn" class="mini" title="Start a group scene">👥</button>
@@ -91,22 +91,22 @@
       </div>
       <div id="character-list" class="list"></div>
 
-      <div class="section-label">
+      <div class="section-label" data-sec="personas">
         Personas <button id="new-persona-btn" class="mini" title="Create persona">+</button>
       </div>
       <div id="persona-list" class="list"></div>
 
-      <div class="section-label">
+      <div class="section-label" data-sec="worlds">
         Worlds <button id="new-lore-btn" class="mini" title="Create a world">+</button>
       </div>
       <div id="lore-list" class="list"></div>
 
-      <div class="section-label">
+      <div class="section-label" data-sec="items">
         Items <button id="new-item-btn" class="mini" title="Create an item">+</button>
       </div>
       <div id="item-list" class="list"></div>
 
-      <div class="section-label">
+      <div class="section-label" data-sec="groups">
         Groups <button id="new-sgroup-btn" class="mini" title="Create a social group">+</button>
       </div>
       <div id="group-list" class="list"></div>
@@ -569,6 +569,7 @@
       <h3 id="persona-modal-title">New Persona</h3>
       <label class="field"><span>Name</span><input id="p-name" type="text" placeholder="Your character's name" /></label>
       <label class="field"><span>Description <em>(who YOU are in the story)</em></span><textarea id="p-desc" rows="4"></textarea></label>
+      <label class="field"><span>World <em>(optional — blank = available in every world)</em></span><input id="p-world" type="text" list="world-options" placeholder="e.g. The Reach" /></label>
       <div class="modal-actions">
         <button id="persona-delete" class="danger hidden">Delete</button>
         <span class="spacer"></span>

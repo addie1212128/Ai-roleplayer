@@ -959,6 +959,7 @@ function worldsInUse() {
   for (const c of (state.characters || [])) if (c.world) set.add(c.world);
   for (const it of (state.items || [])) if (it.world) set.add(it.world);
   for (const g of (state.groups || [])) if (g.world) set.add(g.world);
+  for (const p of (state.personas || [])) if (p.world) set.add(p.world);
   return [...set].sort((a, b) => a.localeCompare(b));
 }
 function renderWorldPicker() {
@@ -973,6 +974,40 @@ function renderWorldPicker() {
   sel.innerHTML = `<option value="">🌍 All worlds</option>` +
     worlds.map((w) => `<option value="${escapeHtml(w)}">${escapeHtml(w)}</option>`).join("");
   sel.value = state.activeWorld || "";
+}
+
+// ---------- collapsible sidebar sections ----------
+function _collapsedMap() { try { return JSON.parse(localStorage.getItem("rp-collapsed") || "{}"); } catch (e) { return {}; } }
+function _saveCollapsedMap(m) { try { localStorage.setItem("rp-collapsed", JSON.stringify(m)); } catch (e) {} }
+// The elements belonging to a section: everything after its header up to the next
+// header (or the sidebar footer).
+function _sectionSiblings(label) {
+  const out = []; let el = label.nextElementSibling;
+  while (el && !el.classList.contains("section-label") && !el.classList.contains("sidebar-footer")) {
+    out.push(el); el = el.nextElementSibling;
+  }
+  return out;
+}
+function _applyCollapsed(label, collapsed) {
+  label.classList.toggle("collapsed", collapsed);
+  _sectionSiblings(label).forEach((el) => el.classList.toggle("sec-hidden", collapsed));
+}
+function setupCollapsibles() {
+  const saved = _collapsedMap();
+  document.querySelectorAll("#sidebar .section-label[data-sec]").forEach((label) => {
+    if (!label.querySelector(".sec-caret")) {
+      const caret = document.createElement("span");
+      caret.className = "sec-caret"; caret.textContent = "▾"; caret.setAttribute("aria-hidden", "true");
+      label.insertBefore(caret, label.firstChild);
+    }
+    const key = label.dataset.sec;
+    _applyCollapsed(label, !!saved[key]);
+    label.addEventListener("click", (e) => {
+      if (e.target.closest("button")) return;   // the +/import buttons keep working
+      const m = _collapsedMap(); m[key] = !m[key]; _saveCollapsedMap(m);
+      _applyCollapsed(label, !!m[key]);
+    });
+  });
 }
 
 function renderStories() {
@@ -1019,7 +1054,8 @@ function renderCharacters() {
   const box = $("#character-list"); box.innerHTML = "";
   if (!state.characters.length) { box.innerHTML = `<div class="hint">No characters yet.</div>`; return; }
   let list = state.characters;
-  if (state.activeWorld) list = list.filter((c) => (c.world || "") === state.activeWorld);
+  // A world-scoped character shows in its world; a blank-world (global) one everywhere.
+  if (state.activeWorld) list = list.filter((c) => !c.world || c.world === state.activeWorld);
   if (!list.length) { box.innerHTML = `<div class="hint">No characters in “${escapeHtml(state.activeWorld)}”.</div>`; return; }
   for (const c of list) {
     box.appendChild(listItem({
@@ -1037,8 +1073,12 @@ function renderCharacters() {
 function renderPersonas() {
   const box = $("#persona-list"); box.innerHTML = "";
   if (!state.personas.length) { box.innerHTML = `<div class="hint">None. Create one to tell the AI who you are.</div>`; return; }
-  for (const p of state.personas) {
-    box.appendChild(listItem({ emoji: "🧑", title: p.name, sub: p.description || "", onClick: () => openPersonaModal(p) }));
+  let list = state.personas;
+  if (state.activeWorld) list = list.filter((p) => !p.world || p.world === state.activeWorld);
+  if (!list.length) { box.innerHTML = `<div class="hint">No personas in “${escapeHtml(state.activeWorld)}”.</div>`; return; }
+  for (const p of list) {
+    const sub = [p.description, p.world].filter(Boolean).join(" · ");
+    box.appendChild(listItem({ emoji: "🧑", title: p.name, sub, onClick: () => openPersonaModal(p) }));
   }
 }
 
@@ -1279,6 +1319,7 @@ function openPersonaModal(p) {
   $("#persona-modal-title").textContent = p ? `Edit ${p.name}` : "New Persona";
   $("#p-name").value = p ? p.name : "";
   $("#p-desc").value = p ? (p.description || "") : "";
+  $("#p-world").value = p ? (p.world || "") : (state.activeWorld || "");
   $("#persona-delete").classList.toggle("hidden", !p);
   $("#persona-modal").classList.remove("hidden");
   $("#p-name").focus();
@@ -1287,7 +1328,7 @@ async function savePersonaFromModal() {
   const name = $("#p-name").value.trim();
   if (!name) { alert("Name your persona."); return; }
   try {
-    await api.savePersona({ id: state.editingPersonaId, name, description: $("#p-desc").value.trim() });
+    await api.savePersona({ id: state.editingPersonaId, name, description: $("#p-desc").value.trim(), world: $("#p-world").value.trim() });
   } catch (e) { showToast("⚠️ Couldn't save persona — " + (e.message || "try again")); return; }
   $("#persona-modal").classList.add("hidden");
   await refreshPersonas();
@@ -1991,11 +2032,12 @@ function init() {
   { const wsel = $("#world-select"); if (wsel) wsel.addEventListener("change", () => {
     state.activeWorld = wsel.value;
     try { localStorage.setItem("rp-world", wsel.value); } catch {}
-    renderStories(); renderCharacters(); renderItems(); renderGroups();
+    renderStories(); renderCharacters(); renderPersonas(); renderItems(); renderGroups();
   }); }
   $("#theme-btn").addEventListener("click", cycleTheme);
   $("#shortcuts-btn").addEventListener("click", showShortcuts);
   applyTheme(_theme());
+  setupCollapsibles();   // fold/unfold sidebar sections (remembers state)
   // Appearance picker (palette / background switcher).
   applyPalette(_palette());
   const _appBtn = $("#appearance-btn");

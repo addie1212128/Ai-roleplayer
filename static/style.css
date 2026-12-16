@@ -179,7 +179,18 @@ html, body {
   font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted);
   margin-top: 8px; display: flex; align-items: center; justify-content: space-between;
 }
+.section-label[data-sec] { cursor: pointer; user-select: none; }
+.section-label[data-sec]:hover { color: var(--text); }
+.section-label .sec-caret {
+  flex: 0 0 auto; width: 0.9em; margin-right: 2px; font-size: 10px;
+  color: var(--muted); transition: transform .12s;
+}
+.section-label.collapsed .sec-caret { transform: rotate(-90deg); }
 .section-label span { display: flex; gap: 4px; }
+/* push the trailing controls (a buttons <span> or a bare <button>) to the right,
+   leaving the caret + label text on the left — works whichever markup a section uses. */
+.section-label > span:not(.sec-caret), .section-label > button { margin-left: auto; }
+.sec-hidden { display: none !important; }
 .list { display: flex; flex-direction: column; gap: 4px; }
 
 .list-item {
