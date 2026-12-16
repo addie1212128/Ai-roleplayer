@@ -140,6 +140,18 @@ def main():
         check("UI: hub visible on load", page.locator("#hub:not(.hidden)").count() == 1)
         check("UI: hub has stats + character cards",
               page.locator("#hub .hub-stats .stat").count() >= 1 and page.locator("#hub .char-card").count() >= 1)
+        check("UI: hub shows pre-made quick-start cards",
+              page.locator("#hub .starter-card").count() >= 3)
+
+        # starting a quick-start seeds a character + opens a story
+        sc_before = page.locator("#character-list .list-item").count()
+        page.locator('.starter-card:has-text("Neon Rain") button.st-go').click()
+        page.wait_for_selector("#composer:not(.hidden)", timeout=6000)
+        check("UI: quick-start opens a story with its greeting", "Rook" in page.inner_text("#messages"))
+        page.click("#home-btn")
+        page.wait_for_selector("#hub:not(.hidden)", timeout=3000)
+        check("UI: quick-start added its character to the roster",
+              page.locator("#character-list .list-item").count() == sc_before + 1)
 
         # start a story with the first character
         page.locator("#character-list .list-item").first.click()

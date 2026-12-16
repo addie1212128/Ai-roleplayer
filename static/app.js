@@ -65,6 +65,8 @@ const api = {
   getStory: (id) => jget(`/api/stories/${id}`),
   createStory: (s) => jsend("/api/stories", "POST", s),
   importStory: (filename, data_b64) => jsend("/api/stories/import", "POST", { filename, data_b64 }),
+  listStarters: () => jget("/api/starters"),
+  startStarter: (id) => jsend(`/api/starters/${id}/start`, "POST"),
   deleteStory: (id) => fetch(`/api/stories/${id}`, { method: "DELETE", headers: authH() }),
   storyMeta: (id, patch) => jsend(`/api/stories/${id}/meta`, "PUT", patch),
   setBackground: (id, data_b64, ext) => jsend(`/api/stories/${id}/background`, "POST", { data_b64, ext }),
@@ -832,6 +834,43 @@ function hubCharGrid(list) {
   return grid;
 }
 
+// Pre-made roleplay starters — one-click curated scenarios.
+function hubStarterGrid(list) {
+  const grid = document.createElement("div");
+  grid.className = "hub-grid";
+  for (const s of list) {
+    const c = document.createElement("div");
+    c.className = "hub-card starter-card";
+    c.innerHTML =
+      `<div class="st-top"><span class="st-emoji">${escapeHtml(s.emoji || "✨")}</span>` +
+      `<span class="st-genre">${escapeHtml(s.genre || "")}</span></div>` +
+      `<div class="hc-title">${escapeHtml(s.title || "")}</div>` +
+      `<div class="hc-sub">${escapeHtml(s.blurb || "")}</div>`;
+    const go = document.createElement("button");
+    go.className = "primary st-go"; go.textContent = "▶ Start";
+    go.onclick = (e) => { e.stopPropagation(); startStarterById(s.id, go); };
+    c.appendChild(go);
+    c.onclick = () => startStarterById(s.id, go);
+    grid.appendChild(c);
+  }
+  return grid;
+}
+
+async function startStarterById(id, btn) {
+  let orig;
+  if (btn) { btn.disabled = true; orig = btn.textContent; btn.textContent = "Starting…"; }
+  try {
+    const story = await api.startStarter(id);
+    // a starter can add a character + world + items, so refresh those too
+    await Promise.all([refreshStories(), refreshCharacters(), refreshLorebooks()]);
+    await openStory(story.id);
+  } catch (e) {
+    showToast("⚠️ Couldn't start — " + (e.message || "try again"));
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = orig; }
+  }
+}
+
 function renderHub() {
   const hub = $("#hub");
   if (!hub) return;
@@ -858,6 +897,9 @@ function renderHub() {
 
   if (stories.length) {
     hub.appendChild(hubSection("Continue your story", hubStoryGrid(stories.slice(0, 8))));
+  }
+  if ((state.starters || []).length) {
+    hub.appendChild(hubSection("✨ Quick starts — jump right in", hubStarterGrid(state.starters)));
   }
   const manage = document.createElement("button");
   manage.className = "hub-link"; manage.textContent = "Manage characters →";
@@ -1784,6 +1826,7 @@ async function refreshPersonas() { state.personas = await api.personas(); render
 async function refreshLorebooks() { state.lorebooks = await api.lorebooks(); renderLorebooks(); renderHub(); }
 async function refreshItems() { state.items = await api.items(); renderItems(); }
 async function refreshGroups() { state.groups = await api.groups(); renderGroups(); }
+async function refreshStarters() { state.starters = await api.listStarters().catch(() => []); renderHub(); }
 
 // ---------- wiring ----------
 function bindModal(id, closeIds) {
@@ -2165,7 +2208,7 @@ function init() {
 
 async function loadInitialData() {
   await refreshModels();
-  await Promise.all([refreshCharacters(), refreshStories(), refreshPersonas(), refreshLorebooks(), refreshItems(), refreshGroups()]);
+  await Promise.all([refreshCharacters(), refreshStories(), refreshPersonas(), refreshLorebooks(), refreshItems(), refreshGroups(), refreshStarters()]);
   renderHub();
 }
 

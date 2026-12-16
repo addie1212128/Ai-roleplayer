@@ -892,6 +892,33 @@ def test_world_export_idempotent_chapters():
           len(chapter_files) == 1, str([p.name for p in chapter_files]))
 
 
+def test_starters():
+    """Pre-made starters load as cards and instantiate a full playable story
+    (character + optional world + seeded greeting), reusing on replay."""
+    from app import starters
+    cards = starters.list_starters()
+    check("starters: several shipped", len(cards) >= 3)
+    check("starters: cards carry id/title/genre + has_world flag",
+          all(c.get("id") and c.get("title") and ("has_world" in c) for c in cards))
+    sid = next((c["id"] for c in cards if c.get("has_world")), None)
+    check("starters: a world-bearing starter exists", bool(sid))
+    st = starters.instantiate(sid)
+    check("starters: instantiate returns a saved story", bool(st) and bool(st.get("id")))
+    check("starters: story seeded with an assistant greeting (swipe-shaped)",
+          len(st.get("messages", [])) >= 1 and st["messages"][0]["role"] == "assistant"
+          and bool(st["messages"][0].get("swipes")))
+    ch = storage.get_character(st["character_id"])
+    check("starters: character created", bool(ch))
+    check("starters: world lorebook linked to the character", bool(ch.get("lorebook_id")))
+    lb = storage.get_lorebook(ch["lorebook_id"]) if ch.get("lorebook_id") else None
+    check("starters: world carries setting text", bool(lb) and bool(lb.get("setting")))
+    st2 = starters.instantiate(sid)
+    check("starters: replay makes a NEW story", st2["id"] != st["id"])
+    check("starters: replay reuses the character (no duplicate)",
+          sum(1 for c in storage.list_characters() if (c.get("name") or "") == (ch.get("name") or "")) == 1)
+    check("starters: unknown id returns None", starters.instantiate("nope-nope-nope") is None)
+
+
 def test_llm_backend():
     from app import llm
     for k in ("RP_MODEL_BACKEND", "RP_EMBED_BACKEND", "RP_MONTHLY_TOKEN_CAP",
@@ -2068,7 +2095,7 @@ def main():
                test_relationship_logic, test_objectives_logic, test_writing_quality,
                test_card_sections, test_world_sections, test_hard_limits, test_items, test_items_storage, test_relationships, test_social_groups, test_gm_preset, test_chapters, test_vault_logic,
                test_worldvault_logic, test_world_export_character_lore,
-               test_world_export_idempotent_chapters,
+               test_world_export_idempotent_chapters, test_starters,
                test_llm_backend, test_storage_scope,
                test_integration, test_accounts]:
         try:

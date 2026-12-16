@@ -28,7 +28,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 
-from . import auth, cards, chapters, context, llm, memory, objectives, rag, relationship, storage, vault, worldvault
+from . import auth, cards, chapters, context, llm, memory, objectives, rag, relationship, starters, storage, vault, worldvault
 from .samplers import DEFAULTS, build_options, pick_sampler_fields, preset_for
 
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
@@ -1480,6 +1480,23 @@ async def import_story(req: ImportReq):
     obj.setdefault("authors_note", {"text": "", "depth": 4, "role": "system"})
     obj["title"] = str(obj.get("title") or "Imported story")
     return storage.save_story(obj)
+
+
+# --- pre-made roleplay starters ----------------------------------------------
+
+@app.get("/api/starters")
+async def get_starters():
+    """Curated one-click scenarios shipped with the app (lightweight cards)."""
+    return starters.list_starters()
+
+
+@app.post("/api/starters/{sid}/start")
+async def start_starter(sid: str):
+    """Copy a starter into the signed-in user's data and open a fresh story."""
+    story = starters.instantiate(sid)
+    if not story:
+        raise HTTPException(404, "Unknown starter.")
+    return _story_response(story)
 
 
 @app.get("/api/backup")
