@@ -1563,6 +1563,10 @@ async def api_share_publish(req: ShareReq, request: Request):
     payload = sharing.build_payload(req.character_id)
     if not payload:
         raise HTTPException(404, "Character not found.")
+    # Cap the published blob so nobody can share a giant card that bloats every
+    # cloner's storage. A normal character + world + items is a few KB.
+    if len(json.dumps(payload)) > 300_000:
+        raise HTTPException(413, "This character + world is too large to share (max ~300 KB).")
     user = auth.user_for_request(request)
     cid = storage.new_id()
     now = time.time()
