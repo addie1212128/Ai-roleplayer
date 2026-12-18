@@ -455,6 +455,15 @@
       <label class="inline" style="gap:6px; color:var(--muted); font-size:13px"><input id="s-automem" type="checkbox" style="width:auto" /> Auto-memory — the bot extracts &amp; remembers key facts as you play (🧠 to view/edit)</label>
       <label class="inline" style="gap:6px; color:var(--muted); font-size:13px"><input id="s-autorel" type="checkbox" style="width:auto" /> Auto-relationship — the character's feelings &amp; mood drift with how the scene goes (💗 badge to adjust)</label>
       <label class="inline" style="gap:6px; color:var(--muted); font-size:13px"><input id="s-autoobj" type="checkbox" style="width:auto" /> Auto-objectives — the bot marks your goals done/failed as the story resolves them (🎯 to manage)</label>
+      <div class="field" id="s-tts-section">
+        <span>🔊 Read aloud <em>(text-to-speech voice &amp; speed — saved on this device)</em></span>
+        <div class="row" style="align-items:center">
+          <select id="s-tts-voice" style="flex:2"><option value="">Default voice</option></select>
+          <span style="flex:0 0 auto; color:var(--muted); font-size:12px">Speed <output id="s-tts-rate-val">1.0×</output></span>
+          <input id="s-tts-rate" type="range" min="0.5" max="2" step="0.1" value="1" style="flex:1" />
+          <button id="s-tts-test" type="button" class="ghost" style="flex:0 0 auto">▶ Test</button>
+        </div>
+      </div>
       <label class="field"><span>Scene <em>(where / when / who's present — set once for this story)</em></span><textarea id="s-scene" rows="2"></textarea></label>
       <div class="field">
         <span>Scene background <em>(a backdrop image shown behind the chat)</em></span>

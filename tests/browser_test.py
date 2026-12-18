@@ -178,6 +178,8 @@ def main():
         page.wait_for_function("document.querySelector('#messages').innerText.includes('Hello there, traveler.')", timeout=8000)
         check("UI: user message shown", page.locator(".msg.user").count() >= 1)
         check("UI: assistant reply streamed & rendered", "Hello there, traveler." in page.inner_text("#messages"))
+        check("UI: read-aloud (TTS) button on assistant messages",
+              page.locator('.msg.ai .msg-controls button[title="Read aloud"]').count() >= 1)
         check("UI: action rendered as italics", page.locator(".bubble em").count() >= 1)
 
         # context meter updated from real token counts
@@ -284,6 +286,8 @@ def main():
         check("UI: per-story item inventory picker present", page.locator("#s-items").count() == 1)
         check("UI: story-items select-all toggle present", page.locator("#s-items-all").count() == 1)
         check("UI: per-story places picker present", page.locator("#s-locations").count() == 1)
+        check("UI: TTS voice + speed picker present",
+              page.locator("#s-tts-voice").count() == 1 and page.locator("#s-tts-rate").count() == 1)
 
         # upload a scene background -> it paints behind the chat, with a preview
         page.set_input_files("#s-bg-file", str(bg_path))

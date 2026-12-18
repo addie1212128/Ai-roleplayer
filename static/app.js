@@ -144,10 +144,68 @@ function avatarHtml(entity, fallback = "🎭") {
   if (entity && entity.avatar_image) return `<img class="av" src="${escapeHtml(entity.avatar_image)}" alt="" />`;
   return escapeHtml((entity && entity.avatar) || fallback);
 }
-function speak(text) {
+// ---------- text to speech (Web Speech API) ----------
+let _ttsBtn = null;   // the per-message button currently showing "stop"
+function _ttsVoice() {
+  try {
+    const want = localStorage.getItem("rp_tts_voice");
+    if (!want) return null;
+    return (window.speechSynthesis.getVoices() || []).find((v) => v.voiceURI === want || v.name === want) || null;
+  } catch (e) { return null; }
+}
+function _ttsRate() { try { const r = parseFloat(localStorage.getItem("rp_tts_rate")); return (r >= 0.5 && r <= 2) ? r : 1; } catch (e) { return 1; } }
+function stopSpeaking() {
+  try { window.speechSynthesis.cancel(); } catch {}
+  if (_ttsBtn) { _ttsBtn.textContent = "🔊"; _ttsBtn.title = "Read aloud"; _ttsBtn = null; }
+}
+// Speak `text`. If `btnEl` is the button that triggered it, clicking it again
+// while it's playing stops it (play/stop toggle), and it shows ⏹ while active.
+function speak(text, btnEl) {
   if (!("speechSynthesis" in window) || !text) return;
+  const synth = window.speechSynthesis;
+  if (btnEl && _ttsBtn === btnEl && (synth.speaking || synth.pending)) { stopSpeaking(); return; }
+  stopSpeaking();
   const clean = text.replace(/\*([^*]+)\*/g, "$1").replace(/[*_`#>~]/g, "");
-  try { window.speechSynthesis.cancel(); window.speechSynthesis.speak(new SpeechSynthesisUtterance(clean)); } catch {}
+  try {
+    const u = new SpeechSynthesisUtterance(clean);
+    const v = _ttsVoice(); if (v) u.voice = v;
+    u.rate = _ttsRate();
+    if (btnEl) {
+      _ttsBtn = btnEl; btnEl.textContent = "⏹"; btnEl.title = "Stop reading";
+      const restore = () => { if (_ttsBtn === btnEl) { btnEl.textContent = "🔊"; btnEl.title = "Read aloud"; _ttsBtn = null; } };
+      u.onend = restore; u.onerror = restore;
+    }
+    synth.speak(u);
+  } catch {}
+}
+// Voice + speed picker (Settings). Device-local (localStorage); voices come from
+// the browser/OS so the list varies per device and loads asynchronously.
+function _populateTtsVoices() {
+  const sel = $("#s-tts-voice"); if (!sel || !("speechSynthesis" in window)) return;
+  const voices = window.speechSynthesis.getVoices() || [];
+  let saved = ""; try { saved = localStorage.getItem("rp_tts_voice") || ""; } catch (e) {}
+  sel.innerHTML = `<option value="">Default voice</option>` +
+    voices.map((v) => `<option value="${escapeHtml(v.voiceURI)}">${escapeHtml(v.name)}${v.lang ? " (" + escapeHtml(v.lang) + ")" : ""}</option>`).join("");
+  sel.value = saved;
+  const rate = $("#s-tts-rate"), out = $("#s-tts-rate-val");
+  const r = _ttsRate();
+  if (rate) rate.value = r;
+  if (out) out.textContent = r.toFixed(1) + "×";
+}
+function setupTtsControls() {
+  const sec = $("#s-tts-section");
+  if (!("speechSynthesis" in window)) { if (sec) sec.classList.add("hidden"); return; }
+  _populateTtsVoices();
+  try { window.speechSynthesis.onvoiceschanged = _populateTtsVoices; } catch (e) {}
+  const sel = $("#s-tts-voice");
+  if (sel) sel.addEventListener("change", () => { try { localStorage.setItem("rp_tts_voice", sel.value); } catch (e) {} });
+  const rate = $("#s-tts-rate"), out = $("#s-tts-rate-val");
+  if (rate) rate.addEventListener("input", () => {
+    if (out) out.textContent = parseFloat(rate.value).toFixed(1) + "×";
+    try { localStorage.setItem("rp_tts_rate", rate.value); } catch (e) {}
+  });
+  const test = $("#s-tts-test");
+  if (test) test.addEventListener("click", () => speak("This is how the selected voice sounds."));
 }
 
 // ---------- rendering: messages ----------
@@ -209,7 +267,10 @@ function buildControls(m, i, isLast, bubble) {
     ctl.appendChild(btn("🎬", "Guided regenerate — redo this reply with a note", () => startGuide(i, bubble)));
     ctl.appendChild(btn("↳", "Continue", () => chatAction("continue")));
   }
-  if (isAssistant && "speechSynthesis" in window) ctl.appendChild(btn("🔊", "Read aloud", () => speak(m.content)));
+  if (isAssistant && "speechSynthesis" in window) {
+    const sbtn = btn("🔊", "Read aloud", () => speak(m.content, sbtn));   // click again to stop
+    ctl.appendChild(sbtn);
+  }
   ctl.appendChild(btn("📋", "Copy text", () => copyMessage(m)));
   ctl.appendChild(btn("✎", "Edit", () => startEdit(i, bubble)));
   ctl.appendChild(btn("🗑", "Delete from here", () => deleteFrom(i)));
@@ -2032,6 +2093,7 @@ async function openSettings() {
   $("#s-world").value = state.story.world || "";
   renderStoryItemsPicker();
   renderStoryLocationsPicker();
+  _populateTtsVoices();
   renderBgPreview();
   $("#s-ban").value = s.ban_phrases || "";
   $("#s-preset-name").value = "";
@@ -2281,9 +2343,10 @@ function init() {
   $("#tts-btn").onclick = () => {
     state.tts = !state.tts;
     try { localStorage.setItem("rp_tts", state.tts ? "1" : "0"); } catch {}
-    if (!state.tts && "speechSynthesis" in window) window.speechSynthesis.cancel();
+    if (!state.tts) stopSpeaking();
     updateTtsBtn();
   };
+  setupTtsControls();
 
   // story import / full backup
   $("#import-story-btn").onclick = () => $("#import-story-file").click();
