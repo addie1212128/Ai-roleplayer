@@ -1022,6 +1022,21 @@ def test_sharing():
           and storage.shared_get("cards", cid) is None)
 
 
+def test_tts_client():
+    import app.tts as t
+    os.environ.pop("RP_TTS_URL", None)
+    check("tts: disabled when RP_TTS_URL unset", t.enabled() is False)
+    check("tts: clamp trims whitespace", t.clamp_text("  hi  ") == "hi")
+    check("tts: clamp caps length", len(t.clamp_text("x" * (t.MAX_TTS_CHARS + 500))) == t.MAX_TTS_CHARS)
+    import asyncio
+    refused = False
+    try:
+        asyncio.run(t.synthesize("hello"))
+    except RuntimeError:
+        refused = True
+    check("tts: synthesize refuses when unconfigured", refused)
+
+
 def test_llm_backend():
     from app import llm
     for k in ("RP_MODEL_BACKEND", "RP_EMBED_BACKEND", "RP_MONTHLY_TOKEN_CAP",
@@ -1376,6 +1391,53 @@ def test_integration():
                      json={"data_b64": base64.b64encode(png).decode(), "ext": "png"}).json()
     check("api: avatar set", av.get("avatar_image") == f"/avatars/{char['id']}.png")
     check("api: avatar served", client.get(av["avatar_image"]).status_code == 200)
+
+    # --- text to speech (cloned voices via the GPU pod) ---------------------
+    os.environ.pop("RP_TTS_URL", None)
+    check("api: tts status disabled when unset", client.get("/api/tts/status").json() == {"enabled": False})
+    check("api: tts synth 503 when not configured", client.post("/api/tts", json={"text": "hi"}).status_code == 503)
+
+    fake_clip = base64.b64encode(b"RIFF\x00\x00\x00\x00WAVE" + b"\x00" * 2000).decode()
+    vz = client.post(f"/api/characters/{char['id']}/voice", json={"data_b64": fake_clip, "ext": "wav"}).json()
+    check("api: voice sample set", vz.get("voice_sample") == f"/voices/{char['id']}.wav")
+    check("api: voice sample served", client.get(vz["voice_sample"]).status_code == 200)
+    check("api: voice upload rejects tiny clip",
+          client.post(f"/api/characters/{char['id']}/voice",
+                      json={"data_b64": base64.b64encode(b'x').decode(), "ext": "wav"}).status_code == 400)
+    check("api: voice upload rejects bad ext",
+          client.post(f"/api/characters/{char['id']}/voice",
+                      json={"data_b64": fake_clip, "ext": "exe"}).status_code == 400)
+
+    # With a mock pod: synth returns WAV and passes text (incl. NSFW) through VERBATIM.
+    os.environ["RP_TTS_URL"] = "http://127.0.0.1:9/fake"
+    _seen = {}
+    async def _fake_synth(text, ref_bytes=None, ref_ext="", exaggeration=None, cfg_weight=None):
+        _seen["text"] = text
+        _seen["ref_len"] = len(ref_bytes or b"")
+        _seen["ref_ext"] = ref_ext
+        return b"RIFF" + b"\x00" * 64 + b"WAVEfakeaudio"
+    _real_synth = main.tts.synthesize
+    main.tts.synthesize = _fake_synth
+    try:
+        check("api: tts status enabled when configured", client.get("/api/tts/status").json() == {"enabled": True})
+        spicy = "She pulled him down and the rest was all heat and ragged breath."
+        rr = client.post("/api/tts", json={"text": spicy, "character_id": char["id"]})
+        check("api: tts returns wav audio",
+              rr.status_code == 200 and rr.headers.get("content-type", "").startswith("audio/wav")
+              and rr.content[:4] == b"RIFF")
+        check("api: tts passes NSFW text through unmodified", _seen.get("text") == spicy)
+        check("api: tts sent the character's cloned-voice ref",
+              _seen.get("ref_len", 0) > 1000 and _seen.get("ref_ext") == "wav")
+        rr2 = client.post("/api/tts", json={"text": "plain line", "character_id": imp["id"]})
+        check("api: tts works without a per-character sample",
+              rr2.status_code == 200 and _seen.get("ref_len") == 0)
+    finally:
+        main.tts.synthesize = _real_synth
+        os.environ.pop("RP_TTS_URL", None)
+
+    cv = client.delete(f"/api/characters/{char['id']}/voice").json()
+    check("api: voice sample cleared",
+          cv.get("voice_sample") is None and client.get(vz["voice_sample"]).status_code == 404)
 
     # story export -> re-import UPDATES in place (same id), not a duplicate
     exp = client.get(f"/api/stories/{story['id']}/export")
@@ -2199,7 +2261,7 @@ def main():
                test_card_sections, test_world_sections, test_hard_limits, test_items, test_items_storage, test_locations, test_relationships, test_social_groups, test_gm_preset, test_chapters, test_vault_logic,
                test_worldvault_logic, test_world_export_character_lore,
                test_world_export_idempotent_chapters, test_starters, test_sharing,
-               test_llm_backend, test_storage_scope,
+               test_tts_client, test_llm_backend, test_storage_scope,
                test_integration, test_accounts]:
         try:
             fn()

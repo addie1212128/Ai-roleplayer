@@ -39,14 +39,15 @@ AVATAR_DIR = DATA / "avatars"
 VEC_DIR = DATA / "vectors"
 SAMPLER_DIR = DATA / "sampler_presets"
 BG_DIR = DATA / "backgrounds"
+VOICES_DIR = DATA / "voices"        # per-character reference clips for cloned TTS
 PRESET_DIR = ROOT / "presets" / "characters"
 
-_DIRS = (CHAR_DIR, STORY_DIR, LORE_DIR, PERSONA_DIR, ITEM_DIR, GROUP_DIR, LOCATION_DIR, AVATAR_DIR, VEC_DIR, SAMPLER_DIR, BG_DIR)
+_DIRS = (CHAR_DIR, STORY_DIR, LORE_DIR, PERSONA_DIR, ITEM_DIR, GROUP_DIR, LOCATION_DIR, AVATAR_DIR, VEC_DIR, SAMPLER_DIR, BG_DIR, VOICES_DIR)
 
 
 def use_data_dir(path) -> None:
     """Point every store at a new data root (used by tests)."""
-    global DATA, CHAR_DIR, STORY_DIR, LORE_DIR, PERSONA_DIR, ITEM_DIR, GROUP_DIR, LOCATION_DIR, AVATAR_DIR, VEC_DIR, SAMPLER_DIR, BG_DIR, _DIRS
+    global DATA, CHAR_DIR, STORY_DIR, LORE_DIR, PERSONA_DIR, ITEM_DIR, GROUP_DIR, LOCATION_DIR, AVATAR_DIR, VEC_DIR, SAMPLER_DIR, BG_DIR, VOICES_DIR, _DIRS
     DATA = Path(path)
     CHAR_DIR = DATA / "characters"
     STORY_DIR = DATA / "stories"
@@ -59,7 +60,8 @@ def use_data_dir(path) -> None:
     VEC_DIR = DATA / "vectors"
     SAMPLER_DIR = DATA / "sampler_presets"
     BG_DIR = DATA / "backgrounds"
-    _DIRS = (CHAR_DIR, STORY_DIR, LORE_DIR, PERSONA_DIR, ITEM_DIR, GROUP_DIR, LOCATION_DIR, AVATAR_DIR, VEC_DIR, SAMPLER_DIR, BG_DIR)
+    VOICES_DIR = DATA / "voices"
+    _DIRS = (CHAR_DIR, STORY_DIR, LORE_DIR, PERSONA_DIR, ITEM_DIR, GROUP_DIR, LOCATION_DIR, AVATAR_DIR, VEC_DIR, SAMPLER_DIR, BG_DIR, VOICES_DIR)
 
 
 # --- optional per-user scope (multi-tenant prep) -----------------------------

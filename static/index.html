@@ -374,6 +374,16 @@
           <label class="field" style="flex:1"><span>Max reply length (num_predict)</span><input id="c-def-pred" type="number" step="32" min="16" max="8192" placeholder="e.g. 512" /></label>
         </div>
       </details>
+      <details>
+        <summary>Voice (read-aloud) — clone a voice for this character</summary>
+        <p class="hint">Upload a clean ~10-second clip of the voice you want this character to speak in. Used when your server's cloned voices are turned on (Settings → 🔊 Read aloud). Save the character first, then add the clip.</p>
+        <div class="row" style="align-items:center; gap:10px">
+          <button id="c-voice-upload" type="button" class="ghost">🎙️ Upload voice sample</button>
+          <button id="c-voice-clear" type="button" class="ghost">Remove</button>
+          <span id="c-voice-state" class="hint" style="flex:1">No voice sample yet.</span>
+        </div>
+        <input id="voice-file" type="file" accept="audio/*" style="display:none" />
+      </details>
       <div class="modal-actions">
         <button id="char-delete" class="danger hidden">Delete</button>
         <button id="char-export" class="ghost hidden">Export card</button>
@@ -457,6 +467,7 @@
       <label class="inline" style="gap:6px; color:var(--muted); font-size:13px"><input id="s-autoobj" type="checkbox" style="width:auto" /> Auto-objectives — the bot marks your goals done/failed as the story resolves them (🎯 to manage)</label>
       <div class="field" id="s-tts-section">
         <span>🔊 Read aloud <em>(text-to-speech voice &amp; speed — saved on this device)</em></span>
+        <label class="inline hidden" id="s-tts-server-row" style="gap:6px; color:var(--muted); font-size:13px"><input id="s-tts-server" type="checkbox" style="width:auto" /> Use my server's cloned voices (a custom voice per character). Off = this device's built-in voice.</label>
         <div class="row" style="align-items:center">
           <select id="s-tts-voice" style="flex:2"><option value="">Default voice</option></select>
           <span style="flex:0 0 auto; color:var(--muted); font-size:12px">Speed <output id="s-tts-rate-val">1.0×</output></span>

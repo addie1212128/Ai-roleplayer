@@ -10,7 +10,7 @@ const state = {
   story: null, model: null,
   streaming: false, abort: null,
   editingCharId: null, editingPersonaId: null, editingLoreId: null,
-  editingCharImage: null, loreDraft: null, tts: false,
+  editingCharImage: null, editingCharVoice: null, loreDraft: null, tts: false, ttsServer: false,
   storyQuery: "", storyTag: "", activeWorld: "",
 };
 
@@ -63,6 +63,9 @@ const api = {
   importCharacter: (filename, data_b64) => jsend("/api/characters/import", "POST", { filename, data_b64 }),
   setAvatar: (cid, data_b64, ext) => jsend(`/api/characters/${cid}/avatar`, "POST", { data_b64, ext }),
   clearAvatarImg: (cid) => fetch(`/api/characters/${cid}/avatar`, { method: "DELETE", headers: authH() }),
+  setVoice: (cid, data_b64, ext) => jsend(`/api/characters/${cid}/voice`, "POST", { data_b64, ext }),
+  clearVoice: (cid) => fetch(`/api/characters/${cid}/voice`, { method: "DELETE", headers: authH() }),
+  ttsStatus: () => jget("/api/tts/status"),
   stories: () => jget("/api/stories"),
   getStory: (id) => jget(`/api/stories/${id}`),
   createStory: (s) => jsend("/api/stories", "POST", s),
@@ -144,8 +147,32 @@ function avatarHtml(entity, fallback = "🎭") {
   if (entity && entity.avatar_image) return `<img class="av" src="${escapeHtml(entity.avatar_image)}" alt="" />`;
   return escapeHtml((entity && entity.avatar) || fallback);
 }
-// ---------- text to speech (Web Speech API) ----------
-let _ttsBtn = null;   // the per-message button currently showing "stop"
+// ---------- text to speech ----------
+// Two voices: the browser's built-in Web Speech API (device voices, always on),
+// and — when the operator has set up a GPU voice service — server-side cloned
+// voices (a custom voice per character). The 🔊 button is a play/stop toggle for
+// whichever path is active; clicking it again stops. The server path falls back
+// to the browser voice if the pod is unreachable.
+let _ttsBtn = null;     // the per-message button currently in its "stop" state
+let _ttsAudio = null;   // <audio> element for the server path, while it plays
+let _ttsAbort = null;   // AbortController for an in-flight /api/tts request
+const _ttsCache = new Map();      // "charId|text" -> blob URL (skip re-synth on replay)
+const _TTS_CACHE_MAX = 16;
+
+function cleanForTTS(text) {
+  return (text || "").replace(/\*([^*]+)\*/g, "$1").replace(/[*_`#>~]/g, "").trim();
+}
+function ttsAvailable() { return state.ttsServer || ("speechSynthesis" in window); }
+function _ttsServerPref() { try { return localStorage.getItem("rp_tts_server") !== "0"; } catch (e) { return true; } }
+function ttsServerOn() { return !!state.ttsServer && _ttsServerPref(); }
+function _ttsCachePut(key, url) {
+  _ttsCache.set(key, url);
+  while (_ttsCache.size > _TTS_CACHE_MAX) {
+    const oldKey = _ttsCache.keys().next().value;
+    const u = _ttsCache.get(oldKey); _ttsCache.delete(oldKey);
+    try { URL.revokeObjectURL(u); } catch (e) {}
+  }
+}
 function _ttsVoice() {
   try {
     const want = localStorage.getItem("rp_tts_voice");
@@ -154,18 +181,28 @@ function _ttsVoice() {
   } catch (e) { return null; }
 }
 function _ttsRate() { try { const r = parseFloat(localStorage.getItem("rp_tts_rate")); return (r >= 0.5 && r <= 2) ? r : 1; } catch (e) { return 1; } }
+
+// Stop whatever is playing or loading (either path) and reset the active button.
 function stopSpeaking() {
-  try { window.speechSynthesis.cancel(); } catch {}
+  try { if ("speechSynthesis" in window) window.speechSynthesis.cancel(); } catch {}
+  if (_ttsAbort) { try { _ttsAbort.abort(); } catch {} _ttsAbort = null; }
+  if (_ttsAudio) { try { _ttsAudio.pause(); } catch {} _ttsAudio = null; }
   if (_ttsBtn) { _ttsBtn.textContent = "🔊"; _ttsBtn.title = "Read aloud"; _ttsBtn = null; }
 }
-// Speak `text`. If `btnEl` is the button that triggered it, clicking it again
-// while it's playing stops it (play/stop toggle), and it shows ⏹ while active.
-function speak(text, btnEl) {
-  if (!("speechSynthesis" in window) || !text) return;
-  const synth = window.speechSynthesis;
-  if (btnEl && _ttsBtn === btnEl && (synth.speaking || synth.pending)) { stopSpeaking(); return; }
+
+// Speak `text`. `btnEl` (the button that triggered it) becomes a stop toggle and
+// shows ⏳/⏹ while active; `charId` picks that character's cloned voice (server path).
+function speak(text, btnEl, charId) {
+  if (btnEl && _ttsBtn === btnEl) { stopSpeaking(); return; }   // same button → stop
   stopSpeaking();
-  const clean = text.replace(/\*([^*]+)\*/g, "$1").replace(/[*_`#>~]/g, "");
+  const clean = cleanForTTS(text);
+  if (!clean) return;
+  if (ttsServerOn()) { _speakServer(clean, btnEl, charId); return; }
+  _speakBrowser(clean, btnEl);
+}
+
+function _speakBrowser(clean, btnEl) {
+  if (!("speechSynthesis" in window)) return;
   try {
     const u = new SpeechSynthesisUtterance(clean);
     const v = _ttsVoice(); if (v) u.voice = v;
@@ -175,9 +212,47 @@ function speak(text, btnEl) {
       const restore = () => { if (_ttsBtn === btnEl) { btnEl.textContent = "🔊"; btnEl.title = "Read aloud"; _ttsBtn = null; } };
       u.onend = restore; u.onerror = restore;
     }
-    synth.speak(u);
+    window.speechSynthesis.speak(u);
   } catch {}
 }
+
+async function _speakServer(clean, btnEl, charId) {
+  const key = (charId || "") + "|" + clean;
+  if (btnEl) { _ttsBtn = btnEl; btnEl.textContent = "⏳"; btnEl.title = "Loading… (click to stop)"; }
+  let url = _ttsCache.get(key);
+  if (!url) {
+    try {
+      _ttsAbort = new AbortController();
+      const res = await fetch("/api/tts", {
+        method: "POST",
+        headers: authH({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ text: clean, character_id: charId || null }),
+        signal: _ttsAbort.signal,
+      });
+      _ttsAbort = null;
+      if (!res.ok) throw new Error("tts " + res.status);
+      url = URL.createObjectURL(await res.blob());
+      _ttsCachePut(key, url);
+    } catch (e) {
+      _ttsAbort = null;
+      if (e && e.name === "AbortError") return;               // user stopped it mid-load
+      if (_ttsBtn === btnEl) { _ttsBtn = null; if (btnEl) { btnEl.textContent = "🔊"; btnEl.title = "Read aloud"; } }
+      _speakBrowser(clean, btnEl);                            // pod asleep → browser voice
+      return;
+    }
+  }
+  if (btnEl && _ttsBtn !== btnEl) return;    // user started/stopped something else while loading
+  const audio = new Audio(url);
+  _ttsAudio = audio;
+  if (btnEl) { btnEl.textContent = "⏹"; btnEl.title = "Stop reading"; }
+  const done = () => {
+    if (_ttsAudio === audio) _ttsAudio = null;
+    if (btnEl && _ttsBtn === btnEl) { btnEl.textContent = "🔊"; btnEl.title = "Read aloud"; _ttsBtn = null; }
+  };
+  audio.onended = done; audio.onerror = done;
+  audio.play().catch(() => done());
+}
+
 // Voice + speed picker (Settings). Device-local (localStorage); voices come from
 // the browser/OS so the list varies per device and loads asynchronously.
 function _populateTtsVoices() {
@@ -192,20 +267,38 @@ function _populateTtsVoices() {
   if (rate) rate.value = r;
   if (out) out.textContent = r.toFixed(1) + "×";
 }
+
+// Show the character editor's current voice sample (an audio preview) or a hint.
+function renderVoicePreview() {
+  const el = $("#c-voice-state"); if (!el) return;
+  if (state.editingCharVoice) {
+    el.innerHTML = `<audio controls preload="none" src="${escapeHtml(state.editingCharVoice)}" style="height:30px; vertical-align:middle; max-width:100%"></audio>`;
+  } else {
+    el.textContent = "No voice sample yet.";
+  }
+}
+
 function setupTtsControls() {
   const sec = $("#s-tts-section");
-  if (!("speechSynthesis" in window)) { if (sec) sec.classList.add("hidden"); return; }
-  _populateTtsVoices();
-  try { window.speechSynthesis.onvoiceschanged = _populateTtsVoices; } catch (e) {}
-  const sel = $("#s-tts-voice");
-  if (sel) sel.addEventListener("change", () => { try { localStorage.setItem("rp_tts_voice", sel.value); } catch (e) {} });
-  const rate = $("#s-tts-rate"), out = $("#s-tts-rate-val");
-  if (rate) rate.addEventListener("input", () => {
-    if (out) out.textContent = parseFloat(rate.value).toFixed(1) + "×";
-    try { localStorage.setItem("rp_tts_rate", rate.value); } catch (e) {}
-  });
+  const hasBrowser = "speechSynthesis" in window;
+  if (sec) sec.classList.toggle("hidden", !hasBrowser && !state.ttsServer);
+  const srvRow = $("#s-tts-server-row");
+  if (srvRow) srvRow.classList.toggle("hidden", !state.ttsServer);
+  const srvcb = $("#s-tts-server");
+  if (srvcb) {
+    srvcb.checked = _ttsServerPref();
+    if (!srvcb._wired) { srvcb._wired = true; srvcb.addEventListener("change", () => { try { localStorage.setItem("rp_tts_server", srvcb.checked ? "1" : "0"); } catch (e) {} }); }
+  }
+  if (hasBrowser) {
+    _populateTtsVoices();
+    try { window.speechSynthesis.onvoiceschanged = _populateTtsVoices; } catch (e) {}
+    const sel = $("#s-tts-voice");
+    if (sel && !sel._wired) { sel._wired = true; sel.addEventListener("change", () => { try { localStorage.setItem("rp_tts_voice", sel.value); } catch (e) {} }); }
+    const rate = $("#s-tts-rate"), out = $("#s-tts-rate-val");
+    if (rate && !rate._wired) { rate._wired = true; rate.addEventListener("input", () => { if (out) out.textContent = parseFloat(rate.value).toFixed(1) + "×"; try { localStorage.setItem("rp_tts_rate", rate.value); } catch (e) {} }); }
+  }
   const test = $("#s-tts-test");
-  if (test) test.addEventListener("click", () => speak("This is how the selected voice sounds."));
+  if (test && !test._wired) { test._wired = true; test.addEventListener("click", () => speak("This is how the selected voice sounds.")); }
 }
 
 // ---------- rendering: messages ----------
@@ -267,8 +360,10 @@ function buildControls(m, i, isLast, bubble) {
     ctl.appendChild(btn("🎬", "Guided regenerate — redo this reply with a note", () => startGuide(i, bubble)));
     ctl.appendChild(btn("↳", "Continue", () => chatAction("continue")));
   }
-  if (isAssistant && "speechSynthesis" in window) {
-    const sbtn = btn("🔊", "Read aloud", () => speak(m.content, sbtn));   // click again to stop
+  if (isAssistant && ttsAvailable()) {
+    const vc = isGroupStory() ? (msgCharacter(m) || currentCharacter()) : currentCharacter();
+    const cid = vc ? vc.id : null;
+    const sbtn = btn("🔊", "Read aloud", () => speak(m.content, sbtn, cid));   // click again to stop
     ctl.appendChild(sbtn);
   }
   ctl.appendChild(btn("📋", "Copy text", () => copyMessage(m)));
@@ -528,7 +623,10 @@ async function chatAction(action, userText, charId, note) {
     // Read the finished reply aloud if TTS is on.
     if (state.tts && !errorMsg && !aborted && state.story) {
       const last = state.story.messages[state.story.messages.length - 1];
-      if (last && last.role === "assistant") speak(last.content);
+      if (last && last.role === "assistant") {
+        const vc = isGroupStory() ? (msgCharacter(last) || currentCharacter()) : currentCharacter();
+        speak(last.content, null, vc ? vc.id : null);
+      }
     }
   }
 }
@@ -1466,6 +1564,8 @@ function openCharModal(char) {
   $("#c-avatar").value = g("avatar", "🎭");
   state.editingCharImage = (char && char.avatar_image) || null;
   renderAvatarPreview();
+  state.editingCharVoice = (char && char.voice_sample) || null;
+  renderVoicePreview();
   $("#c-altgreet").value = ((char && char.alternate_greetings) || []).join("\n---\n");
   $("#c-name").value = g("name");
   $("#c-description").value = g("description");
@@ -1531,6 +1631,7 @@ async function saveCharFromModal() {
     lorebook_id: $("#c-lorebook").value || null,
     alternate_greetings: parseAltGreetings($("#c-altgreet").value),
     avatar_image: state.editingCharImage,
+    voice_sample: state.editingCharVoice,
     age: $("#c-age").value.trim(), gender: $("#c-gender").value.trim(),
     pronouns: $("#c-pronouns").value.trim(), role: $("#c-role").value.trim(),
     character_type: $("#c-ctype").value, aliases: $("#c-aliases").value.trim(),
@@ -2339,7 +2440,7 @@ function init() {
   // text-to-speech toggle
   try { state.tts = localStorage.getItem("rp_tts") === "1"; } catch { state.tts = false; }
   updateTtsBtn();
-  if (!("speechSynthesis" in window)) $("#tts-btn").classList.add("hidden");
+  if (!ttsAvailable()) $("#tts-btn").classList.add("hidden");
   $("#tts-btn").onclick = () => {
     state.tts = !state.tts;
     try { localStorage.setItem("rp_tts", state.tts ? "1" : "0"); } catch {}
@@ -2347,6 +2448,13 @@ function init() {
     updateTtsBtn();
   };
   setupTtsControls();
+  // Discover whether the operator set up server-side cloned voices, then reveal
+  // those controls (and the read-aloud toggle) once we know.
+  api.ttsStatus().then((s) => {
+    state.ttsServer = !!(s && s.enabled);
+    if (ttsAvailable()) $("#tts-btn").classList.remove("hidden");
+    setupTtsControls();
+  }).catch(() => {});
 
   // story import / full backup
   $("#import-story-btn").onclick = () => $("#import-story-file").click();
@@ -2437,6 +2545,32 @@ function init() {
       catch (e) { alert("Couldn't clear the image: " + e.message); return; }
     }
     state.editingCharImage = null; renderAvatarPreview(); await refreshCharacters();
+  };
+  $("#c-voice-upload").onclick = () => {
+    if (!state.editingCharId) { alert("Save the character first, then add a voice sample."); return; }
+    $("#voice-file").click();
+  };
+  $("#voice-file").addEventListener("change", (e) => {
+    const f = e.target.files[0]; e.target.value = "";
+    if (!f || !state.editingCharId) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const b64 = String(reader.result).split(",").pop();
+      const ext = (f.name.split(".").pop() || "wav").toLowerCase();
+      try {
+        const updated = await api.setVoice(state.editingCharId, b64, ext);
+        state.editingCharVoice = updated.voice_sample; renderVoicePreview(); await refreshCharacters();
+        showToast("🎙️ Voice sample saved");
+      } catch (err) { alert("Voice upload failed: " + (err.message || err)); }
+    };
+    reader.readAsDataURL(f);
+  });
+  $("#c-voice-clear").onclick = async () => {
+    if (state.editingCharId && state.editingCharVoice) {
+      try { const r = await api.clearVoice(state.editingCharId); if (!r.ok) throw new Error("server " + r.status); }
+      catch (e) { alert("Couldn't clear the voice: " + e.message); return; }
+    }
+    state.editingCharVoice = null; renderVoicePreview(); await refreshCharacters();
   };
   $("#char-delete").onclick = async () => {
     if (!state.editingCharId || !confirm("Delete this character? Saved stories keep working.")) return;

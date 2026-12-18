@@ -182,6 +182,33 @@ def main():
               page.locator('.msg.ai .msg-controls button[title="Read aloud"]').count() >= 1)
         check("UI: action rendered as italics", page.locator(".bubble em").count() >= 1)
 
+        # server (cloned-voice) path: stub the pod fetch + Audio and force server
+        # mode on, then the 🔊 button should POST /api/tts and play the audio; a
+        # second click stops it. (The real pod is covered by the backend self-test.)
+        page.evaluate("""() => {
+          window.__origFetch = window.fetch; window.__origAudio = window.Audio; window.__origSrvOn = window.ttsServerOn;
+          window.__ttsUrl = ""; window.__played = 0; window.__paused = 0;
+          window.ttsServerOn = () => true;
+          window.fetch = (u) => { window.__ttsUrl = String(u);
+            return Promise.resolve({ ok: true, status: 200,
+              blob: () => Promise.resolve(new Blob([new Uint8Array([82,73,70,70])], { type: "audio/wav" })) }); };
+          window.Audio = function(src){ this.src = src;
+            this.play = () => { window.__played++; return Promise.resolve(); };
+            this.pause = () => { window.__paused++; }; };
+        }""")
+        page.locator('.msg.ai .msg-controls button[title="Read aloud"]').last.click()
+        page.wait_for_function("window.__played === 1", timeout=5000)
+        check("UI: cloned-voice 🔊 posts to /api/tts", "/api/tts" in page.evaluate("window.__ttsUrl"))
+        check("UI: cloned-voice audio plays + button shows stop",
+              page.locator('.msg.ai .msg-controls button[title="Stop reading"]').count() >= 1)
+        page.locator('.msg.ai .msg-controls button[title="Stop reading"]').last.click()
+        page.wait_for_function("window.__paused >= 1", timeout=3000)
+        check("UI: clicking again stops cloned-voice playback",
+              page.locator('.msg.ai .msg-controls button[title="Read aloud"]').count() >= 1)
+        page.evaluate("""() => { window.fetch = window.__origFetch; window.Audio = window.__origAudio;
+          if (window.__origSrvOn) window.ttsServerOn = window.__origSrvOn;
+          try { window.speechSynthesis && window.speechSynthesis.cancel(); } catch(e){} }""")
+
         # context meter updated from real token counts
         page.wait_for_function("!document.querySelector('#ctx-meter').classList.contains('hidden')", timeout=3000)
         check("UI: ctx meter shows tokens", "210" in page.inner_text("#ctx-meter"), page.inner_text("#ctx-meter"))
@@ -288,6 +315,8 @@ def main():
         check("UI: per-story places picker present", page.locator("#s-locations").count() == 1)
         check("UI: TTS voice + speed picker present",
               page.locator("#s-tts-voice").count() == 1 and page.locator("#s-tts-rate").count() == 1)
+        check("UI: cloned-voice (server TTS) toggle present",
+              page.locator("#s-tts-server").count() == 1 and page.locator("#s-tts-server-row").count() == 1)
 
         # upload a scene background -> it paints behind the chat, with a preview
         page.set_input_files("#s-bg-file", str(bg_path))
@@ -397,6 +426,9 @@ def main():
         check("UI: char editor has example field", page.locator("#c-example").count() == 1)
         check("UI: char editor has profile fields", page.locator("#c-career").count() == 1)
         check("UI: char editor has intimate/GM guidance", page.locator("#c-intimate").count() == 1)
+        check("UI: char editor has voice-clone upload controls",
+              page.locator("#c-voice-upload").count() == 1 and page.locator("#c-voice-clear").count() == 1
+              and page.locator("#voice-file").count() == 1 and page.locator("#c-voice-state").count() == 1)
         # Worldbuilding (setting / rules / NPCs) lives in the World editor now, not
         # per-character; the fields are in the DOM (inside the hidden lore modal).
         check("UI: world editor has setting/rules/npcs sections",

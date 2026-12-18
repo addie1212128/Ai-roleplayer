@@ -3,6 +3,44 @@
 LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod via the
 SSH tunnel, built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## Shipped 2026-12-18 — cloned voices (Chatterbox GPU TTS)  [CODE PUSHED; POD NOT YET SET UP]
+Per-character expressive voice cloning, fully local. The voice model (Chatterbox,
+MIT) runs on the SAME RunPod A6000 as the LLM and is reached over Tailscale like
+Ollama; no content filter (reads NSFW fine). Owner chose cloning over Piper/edge.
+- `app/tts.py` — httpx client to the pod; dormant unless `RP_TTS_URL` set.
+  `enabled()`, `clamp_text()` (4000-char cap), `synthesize(text, ref_bytes, ref_ext,
+  exaggeration, cfg_weight)`, `health()`.
+- Endpoints (main.py): `GET /api/tts/status` → {enabled}; `POST /api/tts`
+  ({text, character_id}) → streams audio/wav, 502 when the pod is down so the client
+  falls back; `POST/DELETE /api/characters/{cid}/voice` (upload/clear a reference
+  clip, ≤10 MB, wav/mp3/m4a/ogg/flac/webm); `GET /voices/{name}` (scoped serve);
+  `GET /pod/{name}` (serves the two pod scripts, whitelisted, non-secret).
+- Character gains `voice_sample` (servable path; preserved on profile save like
+  avatar_image). Storage: per-user `VOICES_DIR` (data/voices).
+- Pod service: `scripts/pod_tts_server.py` (FastAPI + Chatterbox, /health + /tts,
+  single-GPU asyncio lock, ref cached by content hash) + `scripts/pod_tts_setup.sh`
+  (installs into /workspace, curls the server from the site, runs on :5005).
+- Frontend: `speak(text, btnEl, charId)` gained a server path (fetch /api/tts → play
+  WAV via Audio; ⏳/⏹ states; click-again stops; blob cache; browser-voice fallback
+  if the pod is unreachable). Settings `#s-tts-server` toggle ("Use my server's
+  cloned voices", `rp_tts_server` pref, default on when available). Char editor
+  "Voice (read-aloud)" upload/preview/clear. Status probed once at init →
+  `state.ttsServer`.
+Tests: selftest `test_tts_client` + integration (status, synth w/ mocked pod, NSFW
+text passed VERBATIM, voice upload/serve/clear); browser_test (editor voice
+controls, server toggle, stubbed 🔊 → /api/tts → Audio play/stop). Both suites green.
+
+### To turn it on (owner — one-time)
+1. On the POD (GPU): `curl -s https://playlantern.world/pod/pod_tts_setup.sh | bash`
+   — installs Chatterbox into /workspace, runs on :5005 (first run downloads ~2 GB).
+   Add a Tailscale ACL for :5005 like :11434. Keep it running (tmux / pod startup).
+2. On the VPS: add `RP_TTS_URL=http://<pod-host>:5005` to /etc/lantern.env (same host
+   as OLLAMA_URL, port 5005), then `sudo systemctl restart lantern`.
+3. In app: Settings → 🔊 Read aloud → tick "Use my server's cloned voices"; per
+   character, upload a ~10s clip under "Voice (read-aloud)". 🔊 on a reply plays it.
+Code deploy is the usual git pull + restart; the pod step is the extra bit.
+Full steps: deploy/README.md §6.
+
 ## Shipped 2026-12-16 — bug sweep + 5 new features (all live)
 Full bug sweep first (commits 48b9f3b, 8e49d7b, d8c2bfc, 730cbd4 — export dedup,
 avatar XSS, lorebook macros, silent-save toasts, context-overflow cap, content-

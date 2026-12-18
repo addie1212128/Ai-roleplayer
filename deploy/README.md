@@ -106,6 +106,34 @@ or it won't have permission to apply inbound changes from your PC. Then open the
 Obsidian and turn on the graph → each tester's world is a solar system you can curate.
 Full Obsidian walkthrough: **[`../docs/OBSIDIAN_SETUP.md`](../docs/OBSIDIAN_SETUP.md)**.
 
+## 6. Cloned voices — expressive per-character TTS (optional)
+Give each character its own voice, cloned from a short clip and read aloud in the
+browser. The voice model (**Chatterbox**, MIT licence) runs on the **same GPU pod as
+your model** and is reached over Tailscale — nothing leaves your machines, and it
+reads anything (no content filter). Needs a GPU on the pod (an RTX A6000 runs it
+alongside a 32B model with room to spare).
+
+**On the pod** (one command — installs into `/workspace` so it survives restarts,
+grabs the server script from your site, downloads the model once (~2 GB) and runs it
+on `:5005`):
+```bash
+curl -s https://your-domain/pod/pod_tts_setup.sh | bash
+```
+Keep it running next to Ollama (its own `tmux`/`screen`, or add it to your pod
+startup). Allow the VPS to reach the pod's `:5005` in your Tailscale ACL, exactly
+like `:11434`.
+
+**On the VPS**, point LANTERN at it and restart:
+```bash
+sudo nano /etc/lantern.env     # add:  RP_TTS_URL=http://<same-pod-host>:5005
+sudo systemctl restart lantern
+```
+
+**In the app:** Settings → 🔊 Read aloud → tick **“Use my server’s cloned voices”**,
+then in each **character editor → Voice (read-aloud)** upload a clean ~10-second clip.
+The 🔊 on any reply plays that character’s voice (click again to stop). If the pod is
+off it silently falls back to the browser voice.
+
 ---
 
 ## Updating

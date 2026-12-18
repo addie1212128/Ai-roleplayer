@@ -28,7 +28,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 
-from . import auth, cards, chapters, context, llm, memory, objectives, rag, relationship, sharing, starters, storage, vault, worldvault
+from . import auth, cards, chapters, context, llm, memory, objectives, rag, relationship, sharing, starters, storage, tts, vault, worldvault
 from .samplers import DEFAULTS, build_options, pick_sampler_fields, preset_for
 
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
@@ -140,6 +140,7 @@ class Character(BaseModel):
     pov: str = ""
     alternate_greetings: Optional[List[str]] = None
     avatar_image: Optional[str] = None
+    voice_sample: Optional[str] = None   # servable path to a reference clip for cloned TTS
     # Optional structured profile (SimsChat three-tier: pre-defined / personal / social)
     age: str = ""
     gender: str = ""
@@ -363,6 +364,18 @@ class AvatarReq(BaseModel):
     ext: str = "png"
 
 
+class VoiceSampleReq(BaseModel):
+    data_b64: str
+    ext: str = "wav"
+
+
+class TtsReq(BaseModel):
+    text: str
+    character_id: Optional[str] = None
+    exaggeration: Optional[float] = None
+    cfg_weight: Optional[float] = None
+
+
 class MemoryCreate(BaseModel):
     text: str
 
@@ -394,6 +407,8 @@ class GenCharReq(BaseModel):
 _IMG_EXTS = {"png", "jpg", "jpeg", "gif", "webp"}
 MAX_AVATAR_BYTES = 8_000_000
 MAX_BG_BYTES = 12_000_000          # scene backgrounds can be a bit larger
+_AUDIO_EXTS = {"wav", "mp3", "m4a", "ogg", "flac", "webm"}
+MAX_VOICE_BYTES = 10_000_000       # a ~10-30s reference clip for cloned TTS
 
 
 def _save_avatar(cid: str, raw: bytes, ext: str) -> str:
@@ -421,6 +436,33 @@ def _save_background(sid: str, raw: bytes, ext: str) -> str:
             pass
     (d / f"{sid}.{ext}").write_bytes(raw)
     return f"/backgrounds/{sid}.{ext}"
+
+
+def _save_voice(cid: str, raw: bytes, ext: str) -> str:
+    """Write a character's reference voice clip; returns the servable path.
+    Scoped per user, exactly like the avatar."""
+    d = storage.scoped_dir(storage.VOICES_DIR)
+    d.mkdir(parents=True, exist_ok=True)
+    for p in d.glob(f"{cid}.*"):      # drop any previous clip (ext may differ)
+        try:
+            p.unlink()
+        except OSError:
+            pass
+    (d / f"{cid}.{ext}").write_bytes(raw)
+    return f"/voices/{cid}.{ext}"
+
+
+def _voice_ref_bytes(char: dict) -> Optional[bytes]:
+    """Read a character's stored reference clip (for cloning), or None.
+    Resolved inside the active user scope set by the request gate."""
+    name = os.path.basename((char or {}).get("voice_sample") or "")
+    if not name or "/" in name or "\\" in name or ".." in name:
+        return None
+    p = storage.scoped_dir(storage.VOICES_DIR) / name
+    try:
+        return p.read_bytes() if p.is_file() else None
+    except OSError:
+        return None
 
 
 # --- helpers ------------------------------------------------------------------
@@ -1267,6 +1309,10 @@ async def update_character(cid: str, char: Character):
         data["pinned"] = existing["pinned"]
     if data.get("avatar_image") is None and existing.get("avatar_image"):
         data["avatar_image"] = existing["avatar_image"]
+    # Voice sample (cloned-TTS reference clip) is managed by its own upload
+    # endpoint, like the avatar — never let a profile save wipe it.
+    if data.get("voice_sample") is None and existing.get("voice_sample"):
+        data["voice_sample"] = existing["voice_sample"]
     return storage.save_character(data)
 
 
@@ -1342,6 +1388,77 @@ async def clear_avatar(cid: str):
             pass
     char["avatar_image"] = None
     return storage.save_character(char)
+
+
+@app.post("/api/characters/{cid}/voice")
+async def set_voice(cid: str, req: VoiceSampleReq):
+    char = storage.get_character(cid)
+    if not char:
+        raise HTTPException(404, "Character not found")
+    ext = (req.ext or "wav").lower().lstrip(".")
+    if ext == "jpeg":
+        ext = "jpg"
+    if ext not in _AUDIO_EXTS:
+        raise HTTPException(400, "Unsupported audio type (use wav, mp3, m4a, ogg, flac or webm).")
+    try:
+        raw = base64.b64decode(req.data_b64)
+    except Exception:
+        raise HTTPException(400, "Could not decode the audio.")
+    if len(raw) < 1000:
+        raise HTTPException(400, "That clip is empty or far too short — aim for ~10 seconds.")
+    if len(raw) > MAX_VOICE_BYTES:
+        raise HTTPException(400, "Audio too large (max 10 MB — a short clip is plenty).")
+    char["voice_sample"] = _save_voice(cid, raw, ext)
+    return storage.save_character(char)
+
+
+@app.delete("/api/characters/{cid}/voice")
+async def clear_voice(cid: str):
+    char = storage.get_character(cid)
+    if not char:
+        raise HTTPException(404, "Character not found")
+    for p in storage.scoped_dir(storage.VOICES_DIR).glob(f"{cid}.*"):
+        try:
+            p.unlink()
+        except OSError:
+            pass
+    char["voice_sample"] = None
+    return storage.save_character(char)
+
+
+@app.get("/api/tts/status")
+async def tts_status():
+    """Whether server-side cloned voices are configured. Cheap (no pod probe);
+    the browser falls back to built-in speech if a synth call later fails."""
+    return {"enabled": tts.enabled()}
+
+
+@app.post("/api/tts")
+async def tts_speak(req: TtsReq):
+    if not tts.enabled():
+        raise HTTPException(503, "Server voices aren't set up — using the browser voice.")
+    text = tts.clamp_text(req.text)
+    if not text:
+        raise HTTPException(400, "No text to speak.")
+    ref = None
+    ref_ext = ""
+    if req.character_id:
+        char = storage.get_character(req.character_id)
+        if char:
+            ref = _voice_ref_bytes(char)
+            if ref:
+                ref_ext = os.path.splitext(char.get("voice_sample") or "")[1].lstrip(".")
+    exag = None if req.exaggeration is None else max(0.0, min(2.0, req.exaggeration))
+    cfg = None if req.cfg_weight is None else max(0.0, min(1.0, req.cfg_weight))
+    try:
+        audio = await tts.synthesize(text, ref_bytes=ref, ref_ext=ref_ext,
+                                     exaggeration=exag, cfg_weight=cfg)
+    except Exception as e:
+        # Pod asleep / unreachable / model error — let the client fall back.
+        raise HTTPException(502, f"The voice service didn't respond ({e}).")
+    if not audio:
+        raise HTTPException(502, "The voice service returned no audio.")
+    return Response(content=audio, media_type="audio/wav", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/characters/{cid}/export")
@@ -1884,6 +2001,27 @@ async def serve_background(name: str, request: Request):
     if not p:
         raise HTTPException(404, "Not found")
     return FileResponse(str(p))
+
+
+@app.get("/voices/{name}")
+async def serve_voice(name: str, request: Request):
+    p = _media_file(storage.VOICES_DIR, name, request)
+    if not p:
+        raise HTTPException(404, "Not found")
+    return FileResponse(str(p))
+
+
+@app.get("/pod/{name}")
+async def pod_script(name: str):
+    """Serve the GPU-pod TTS helper scripts (non-secret) so the pod can grab
+    them with a plain curl, e.g. `curl -s https://<domain>/pod/pod_tts_setup.sh`.
+    Whitelisted filenames only — never an arbitrary path."""
+    if name not in ("pod_tts_server.py", "pod_tts_setup.sh"):
+        raise HTTPException(404, "Not found")
+    p = ROOT / "scripts" / name
+    if not p.is_file():
+        raise HTTPException(404, "Not found")
+    return FileResponse(str(p), media_type="text/plain")
 
 
 # --- world memory (read an Obsidian vault) ------------------------------------
