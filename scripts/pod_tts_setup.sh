@@ -27,15 +27,25 @@ if command -v apt-get >/dev/null 2>&1; then
     echo "[lantern-tts] note: couldn't apt-get ffmpeg; wav clips will still work"
 fi
 
-# Isolated venv so it never fights the image's system Python / torch.
+# Venv WITH system site-packages, so it reuses the RunPod image's CUDA-enabled
+# PyTorch instead of pip pulling a CPU-only wheel (which would ignore the GPU).
 if [ ! -d venv ]; then
-  python3 -m venv venv
+  python3 -m venv --system-site-packages venv
 fi
 # shellcheck disable=SC1091
 . venv/bin/activate
 pip install --upgrade pip >/dev/null
-echo "[lantern-tts] installing chatterbox-tts + server deps (first run pulls torch — a few minutes)…"
+echo "[lantern-tts] installing chatterbox-tts + server deps (first run can take a few minutes)…"
 pip install chatterbox-tts fastapi "uvicorn[standard]" soundfile
+
+# Show whether CUDA is visible — you want cuda=True to use the A6000.
+python - <<'PY' || true
+try:
+    import torch
+    print(f"[lantern-tts] torch {torch.__version__}  cuda={torch.cuda.is_available()}")
+except Exception as e:
+    print(f"[lantern-tts] torch check failed: {e}")
+PY
 
 # Always fetch the current server script from your site (keeps pod in sync).
 echo "[lantern-tts] fetching server script from $APP_URL/pod/pod_tts_server.py"
