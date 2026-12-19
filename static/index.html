@@ -375,12 +375,13 @@
         </div>
       </details>
       <details>
-        <summary>Voice (read-aloud) — clone a voice for this character</summary>
-        <p class="hint">Upload a clean ~10-second clip of the voice you want this character to speak in. Used when your server's cloned voices are turned on (Settings → 🔊 Read aloud). Save the character first, then add the clip.</p>
-        <div class="row" style="align-items:center; gap:10px">
-          <button id="c-voice-upload" type="button" class="ghost">🎙️ Upload voice sample</button>
-          <button id="c-voice-clear" type="button" class="ghost">Remove</button>
-          <span id="c-voice-state" class="hint" style="flex:1">No voice sample yet.</span>
+        <summary>Voice (read-aloud) — pick a cloned voice for this character</summary>
+        <p class="hint">Choose a voice from your library. Used when server cloned voices are on (Settings → 🔊 Read aloud). "Use the default voice" falls back to whichever voice you ⭐ in Manage.</p>
+        <div class="row" style="align-items:center; gap:8px">
+          <select id="c-voice" style="flex:1"><option value="">Use the default voice</option></select>
+          <button id="c-voice-preview" type="button" class="ghost" title="Hear this voice">▶</button>
+          <button id="c-voice-add" type="button" class="ghost" title="Add a new voice from a clip">＋ Add</button>
+          <button id="c-voice-manage" type="button" class="ghost">Manage…</button>
         </div>
         <input id="voice-file" type="file" accept="audio/*" style="display:none" />
       </details>
@@ -813,6 +814,20 @@
       </div>
       <label class="inline confirm-line"><input id="publish-confirm" type="checkbox" style="width:auto" /> <span>I made this or have the right to share it, and it follows the rules — <b>no sexual content involving minors</b>, nothing illegal. I understand it will be public and may be removed.</span></label>
       <div class="modal-actions"><span class="spacer"></span><button id="publish-cancel" class="ghost">Cancel</button><button id="publish-go" class="primary">Publish</button></div>
+    </div>
+  </div>
+
+  <!-- Voice library -->
+  <div id="voices-modal" class="modal hidden">
+    <div class="modal-card">
+      <h3>Voice library</h3>
+      <p class="hint">Voices you can assign to any character. ⭐ one as the default for characters you haven't set. Used when server cloned voices are on (Settings → 🔊 Read aloud).</p>
+      <div id="voices-list"></div>
+      <div class="modal-actions">
+        <button id="voices-add" class="ghost" type="button">🎙️ Add a voice</button>
+        <span class="spacer"></span>
+        <button id="voices-close" class="primary" type="button">Done</button>
+      </div>
     </div>
   </div>
 

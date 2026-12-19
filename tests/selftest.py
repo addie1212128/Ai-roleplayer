@@ -1439,6 +1439,49 @@ def test_integration():
     check("api: voice sample cleared",
           cv.get("voice_sample") is None and client.get(vz["voice_sample"]).status_code == 404)
 
+    # --- voice library (named, reusable voices) -----------------------------
+    v1 = client.post("/api/voices", json={"data_b64": fake_clip, "ext": "wav", "name": "Gravelly man"}).json()
+    check("api: voice created", v1.get("name") == "Gravelly man" and v1.get("file") == f"/voices/{v1['id']}.wav")
+    check("api: voice clip served", client.get(v1["file"]).status_code == 200)
+    check("api: voices listed", any(x["id"] == v1["id"] for x in client.get("/api/voices").json()))
+    check("api: voice create rejects tiny clip",
+          client.post("/api/voices", json={"data_b64": base64.b64encode(b'x').decode(), "ext": "wav", "name": "x"}).status_code == 400)
+
+    client.put(f"/api/characters/{char['id']}", json={"name": "Aria", "voice_id": v1["id"]})
+    os.environ["RP_TTS_URL"] = "http://127.0.0.1:9/fake"
+    seen2 = {}
+    async def _fake2(text, ref_bytes=None, ref_ext="", exaggeration=None, cfg_weight=None):
+        seen2["len"] = len(ref_bytes or b""); seen2["ext"] = ref_ext
+        return b"RIFF" + b"\x00" * 16 + b"WAVE"
+    _real2 = main.tts.synthesize
+    main.tts.synthesize = _fake2
+    try:
+        client.post("/api/tts", json={"text": "hi", "character_id": char["id"]})
+        check("api: tts uses the character's library voice", seen2.get("len", 0) > 1000 and seen2.get("ext") == "wav")
+        seen2.clear()
+        client.post("/api/tts", json={"text": "hi", "voice_id": v1["id"]})
+        check("api: tts preview uses the given voice_id", seen2.get("len", 0) > 1000)
+        # default voice: a second voice marked default; a character with no pick uses it
+        v2 = client.post("/api/voices", json={"data_b64": fake_clip, "ext": "wav", "name": "Warm woman"}).json()
+        client.put(f"/api/voices/{v2['id']}", json={"default": True})
+        defaults = [x for x in client.get("/api/voices").json() if x.get("default")]
+        check("api: exactly one default voice", len(defaults) == 1 and defaults[0]["id"] == v2["id"])
+        plain = client.post("/api/characters", json={"name": "NoVoice"}).json()
+        seen2.clear()
+        client.post("/api/tts", json={"text": "hi", "character_id": plain["id"]})
+        check("api: tts falls back to the default voice when a character has none", seen2.get("len", 0) > 1000)
+    finally:
+        main.tts.synthesize = _real2
+        os.environ.pop("RP_TTS_URL", None)
+
+    client.put(f"/api/voices/{v1['id']}", json={"name": "Deke"})
+    check("api: voice renamed",
+          next(x for x in client.get("/api/voices").json() if x["id"] == v1["id"])["name"] == "Deke")
+    check("api: voice deleted + clip removed",
+          client.delete(f"/api/voices/{v1['id']}").status_code == 200
+          and client.get(v1["file"]).status_code == 404
+          and not any(x["id"] == v1["id"] for x in client.get("/api/voices").json()))
+
     # story export -> re-import UPDATES in place (same id), not a duplicate
     exp = client.get(f"/api/stories/{story['id']}/export")
     check("api: story export ok", exp.status_code == 200 and "messages" in exp.json())

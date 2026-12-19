@@ -426,9 +426,16 @@ def main():
         check("UI: char editor has example field", page.locator("#c-example").count() == 1)
         check("UI: char editor has profile fields", page.locator("#c-career").count() == 1)
         check("UI: char editor has intimate/GM guidance", page.locator("#c-intimate").count() == 1)
-        check("UI: char editor has voice-clone upload controls",
-              page.locator("#c-voice-upload").count() == 1 and page.locator("#c-voice-clear").count() == 1
-              and page.locator("#voice-file").count() == 1 and page.locator("#c-voice-state").count() == 1)
+        check("UI: char editor has the voice dropdown + add/manage",
+              page.locator("#c-voice").count() == 1 and page.locator("#c-voice-add").count() == 1
+              and page.locator("#c-voice-manage").count() == 1 and page.locator("#voice-file").count() == 1)
+        page.evaluate("document.querySelectorAll('#char-modal details').forEach(d => d.open = true)")  # Voice lives in a <details>
+        page.click("#c-voice-manage")
+        page.wait_for_selector("#voices-modal:not(.hidden)", timeout=3000)
+        check("UI: voice library modal opens",
+              page.locator("#voices-add").count() == 1 and page.locator("#voices-list").count() == 1)
+        page.click("#voices-close")
+        page.wait_for_function("document.querySelector('#voices-modal').classList.contains('hidden')", timeout=3000)
         # Worldbuilding (setting / rules / NPCs) lives in the World editor now, not
         # per-character; the fields are in the DOM (inside the hidden lore modal).
         check("UI: world editor has setting/rules/npcs sections",

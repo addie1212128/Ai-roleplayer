@@ -39,8 +39,13 @@ so the script uninstalls torchvision (else "operator torchvision::nms does not e
 breaks the transformers import). HF model cache lands on /workspace (persists across
 restarts). ON A POD RESTART: re-run `curl -s https://playlantern.world/pod/pod_tts_setup.sh | bash`
 (pip installs reset with the container; the model itself is still cached, so it's quick).
-NEXT ASK (owner, 2026-12-19): a reusable voice LIBRARY — upload & name voices once, pick
-per character from a dropdown + a default, instead of one clip per character. Not built yet.
+VOICE LIBRARY (shipped 2026-12-19): reusable named voices. `voicelib` store + /api/voices
+CRUD (create = name+clip, PUT rename/world/default with a single-default invariant, DELETE
+removes the clip); clips reuse VOICES_DIR keyed by voice id. Character gained `voice_id`;
+/api/tts resolves voice_id → legacy voice_sample → ⭐default → pod default (TtsReq.voice_id
+drives previews). UI: char-editor Voice `<details>` → dropdown (+ "Use default") + ▶ preview
++ ＋Add + "Manage…" (#voices-modal: list, ⭐ default, rename, delete, add). Shared
+_resetTtsBtn (data-idle) so ▶/🔊 buttons restore their own glyph. selftest + browser_test green.
 
 ### Original one-time steps
 1. On the POD (GPU): `curl -s https://playlantern.world/pod/pod_tts_setup.sh | bash`

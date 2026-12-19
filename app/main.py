@@ -140,7 +140,8 @@ class Character(BaseModel):
     pov: str = ""
     alternate_greetings: Optional[List[str]] = None
     avatar_image: Optional[str] = None
-    voice_sample: Optional[str] = None   # servable path to a reference clip for cloned TTS
+    voice_sample: Optional[str] = None   # legacy: a reference clip uploaded to this character
+    voice_id: Optional[str] = None       # chosen voice from the reusable library
     # Optional structured profile (SimsChat three-tier: pre-defined / personal / social)
     age: str = ""
     gender: str = ""
@@ -372,8 +373,22 @@ class VoiceSampleReq(BaseModel):
 class TtsReq(BaseModel):
     text: str
     character_id: Optional[str] = None
+    voice_id: Optional[str] = None       # explicit library voice (e.g. preview); wins over the character's
     exaggeration: Optional[float] = None
     cfg_weight: Optional[float] = None
+
+
+class VoiceCreate(BaseModel):
+    name: str
+    data_b64: str
+    ext: str = "wav"
+    world: str = ""
+
+
+class VoiceEdit(BaseModel):
+    name: Optional[str] = None
+    world: Optional[str] = None
+    default: Optional[bool] = None
 
 
 class MemoryCreate(BaseModel):
@@ -452,10 +467,10 @@ def _save_voice(cid: str, raw: bytes, ext: str) -> str:
     return f"/voices/{cid}.{ext}"
 
 
-def _voice_ref_bytes(char: dict) -> Optional[bytes]:
-    """Read a character's stored reference clip (for cloning), or None.
-    Resolved inside the active user scope set by the request gate."""
-    name = os.path.basename((char or {}).get("voice_sample") or "")
+def _voice_bytes(path) -> Optional[bytes]:
+    """Read a stored clip by its servable path (/voices/<name>), scoped to the
+    active user. Safe against traversal."""
+    name = os.path.basename(path or "")
     if not name or "/" in name or "\\" in name or ".." in name:
         return None
     p = storage.scoped_dir(storage.VOICES_DIR) / name
@@ -463,6 +478,40 @@ def _voice_ref_bytes(char: dict) -> Optional[bytes]:
         return p.read_bytes() if p.is_file() else None
     except OSError:
         return None
+
+
+def _voice_ext(path) -> str:
+    return os.path.splitext(path or "")[1].lstrip(".")
+
+
+def _default_voice() -> Optional[dict]:
+    for v in storage.list_voices():
+        if v.get("default"):
+            return v
+    return None
+
+
+def _resolve_voice(char, voice_id: str = ""):
+    """Pick the reference clip for a synth call, in priority order: an explicit
+    voice_id (preview), the character's chosen library voice, its legacy own clip,
+    then the library default. Returns (bytes|None, ext)."""
+    if voice_id:
+        v = storage.get_voice(voice_id)
+        if v and v.get("file"):
+            return _voice_bytes(v["file"]), _voice_ext(v["file"])
+    char = char or {}
+    vid = char.get("voice_id")
+    if vid:
+        v = storage.get_voice(vid)
+        if v and v.get("file"):
+            return _voice_bytes(v["file"]), _voice_ext(v["file"])
+    vs = char.get("voice_sample")
+    if vs:
+        return _voice_bytes(vs), _voice_ext(vs)
+    dv = _default_voice()
+    if dv and dv.get("file"):
+        return _voice_bytes(dv["file"]), _voice_ext(dv["file"])
+    return None, ""
 
 
 # --- helpers ------------------------------------------------------------------
@@ -1440,14 +1489,8 @@ async def tts_speak(req: TtsReq):
     text = tts.clamp_text(req.text)
     if not text:
         raise HTTPException(400, "No text to speak.")
-    ref = None
-    ref_ext = ""
-    if req.character_id:
-        char = storage.get_character(req.character_id)
-        if char:
-            ref = _voice_ref_bytes(char)
-            if ref:
-                ref_ext = os.path.splitext(char.get("voice_sample") or "")[1].lstrip(".")
+    char = storage.get_character(req.character_id) if req.character_id else None
+    ref, ref_ext = _resolve_voice(char, req.voice_id or "")
     exag = None if req.exaggeration is None else max(0.0, min(2.0, req.exaggeration))
     cfg = None if req.cfg_weight is None else max(0.0, min(1.0, req.cfg_weight))
     try:
@@ -1459,6 +1502,70 @@ async def tts_speak(req: TtsReq):
     if not audio:
         raise HTTPException(502, "The voice service returned no audio.")
     return Response(content=audio, media_type="audio/wav", headers={"Cache-Control": "no-store"})
+
+
+# --- voice library (named, reusable cloned-TTS voices) ------------------------
+
+@app.get("/api/voices")
+async def get_voices():
+    return storage.list_voices()
+
+
+@app.post("/api/voices")
+async def create_voice(req: VoiceCreate):
+    name = (req.name or "").strip() or "Voice"
+    ext = (req.ext or "wav").lower().lstrip(".")
+    if ext == "jpeg":
+        ext = "jpg"
+    if ext not in _AUDIO_EXTS:
+        raise HTTPException(400, "Unsupported audio type (use wav, mp3, m4a, ogg, flac or webm).")
+    try:
+        raw = base64.b64decode(req.data_b64)
+    except Exception:
+        raise HTTPException(400, "Could not decode the audio.")
+    if len(raw) < 1000:
+        raise HTTPException(400, "That clip is empty or far too short — aim for ~10 seconds.")
+    if len(raw) > MAX_VOICE_BYTES:
+        raise HTTPException(400, "Audio too large (max 10 MB — a short clip is plenty).")
+    vid = storage.new_id()
+    path = _save_voice(vid, raw, ext)   # clip stored under VOICES_DIR as <vid>.<ext>
+    return storage.save_voice({"id": vid, "name": name[:80],
+                               "world": (req.world or "").strip(), "file": path})
+
+
+@app.put("/api/voices/{vid}")
+async def edit_voice(vid: str, req: VoiceEdit):
+    v = storage.get_voice(vid)
+    if not v:
+        raise HTTPException(404, "Voice not found")
+    if req.name is not None:
+        v["name"] = (req.name or "").strip()[:80] or v.get("name", "Voice")
+    if req.world is not None:
+        v["world"] = (req.world or "").strip()
+    if req.default is not None:
+        if req.default:
+            for other in storage.list_voices():   # single default across the library
+                if other.get("id") != vid and other.get("default"):
+                    other["default"] = False
+                    storage.save_voice(other)
+            v["default"] = True
+        else:
+            v["default"] = False
+    return storage.save_voice(v)
+
+
+@app.delete("/api/voices/{vid}")
+async def remove_voice(vid: str):
+    v = storage.get_voice(vid)
+    if not v:
+        raise HTTPException(404, "Voice not found")
+    for p in storage.scoped_dir(storage.VOICES_DIR).glob(f"{vid}.*"):
+        try:
+            p.unlink()
+        except OSError:
+            pass
+    storage.delete_voice(vid)
+    return {"ok": True}
 
 
 @app.get("/api/characters/{cid}/export")

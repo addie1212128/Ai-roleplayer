@@ -39,15 +39,16 @@ AVATAR_DIR = DATA / "avatars"
 VEC_DIR = DATA / "vectors"
 SAMPLER_DIR = DATA / "sampler_presets"
 BG_DIR = DATA / "backgrounds"
-VOICES_DIR = DATA / "voices"        # per-character reference clips for cloned TTS
+VOICES_DIR = DATA / "voices"        # reference clips for cloned TTS (per-character + library)
+VOICELIB_DIR = DATA / "voicelib"    # named, reusable voice records (the voice library)
 PRESET_DIR = ROOT / "presets" / "characters"
 
-_DIRS = (CHAR_DIR, STORY_DIR, LORE_DIR, PERSONA_DIR, ITEM_DIR, GROUP_DIR, LOCATION_DIR, AVATAR_DIR, VEC_DIR, SAMPLER_DIR, BG_DIR, VOICES_DIR)
+_DIRS = (CHAR_DIR, STORY_DIR, LORE_DIR, PERSONA_DIR, ITEM_DIR, GROUP_DIR, LOCATION_DIR, AVATAR_DIR, VEC_DIR, SAMPLER_DIR, BG_DIR, VOICES_DIR, VOICELIB_DIR)
 
 
 def use_data_dir(path) -> None:
     """Point every store at a new data root (used by tests)."""
-    global DATA, CHAR_DIR, STORY_DIR, LORE_DIR, PERSONA_DIR, ITEM_DIR, GROUP_DIR, LOCATION_DIR, AVATAR_DIR, VEC_DIR, SAMPLER_DIR, BG_DIR, VOICES_DIR, _DIRS
+    global DATA, CHAR_DIR, STORY_DIR, LORE_DIR, PERSONA_DIR, ITEM_DIR, GROUP_DIR, LOCATION_DIR, AVATAR_DIR, VEC_DIR, SAMPLER_DIR, BG_DIR, VOICES_DIR, VOICELIB_DIR, _DIRS
     DATA = Path(path)
     CHAR_DIR = DATA / "characters"
     STORY_DIR = DATA / "stories"
@@ -61,7 +62,8 @@ def use_data_dir(path) -> None:
     SAMPLER_DIR = DATA / "sampler_presets"
     BG_DIR = DATA / "backgrounds"
     VOICES_DIR = DATA / "voices"
-    _DIRS = (CHAR_DIR, STORY_DIR, LORE_DIR, PERSONA_DIR, ITEM_DIR, GROUP_DIR, LOCATION_DIR, AVATAR_DIR, VEC_DIR, SAMPLER_DIR, BG_DIR, VOICES_DIR)
+    VOICELIB_DIR = DATA / "voicelib"
+    _DIRS = (CHAR_DIR, STORY_DIR, LORE_DIR, PERSONA_DIR, ITEM_DIR, GROUP_DIR, LOCATION_DIR, AVATAR_DIR, VEC_DIR, SAMPLER_DIR, BG_DIR, VOICES_DIR, VOICELIB_DIR)
 
 
 # --- optional per-user scope (multi-tenant prep) -----------------------------
@@ -357,6 +359,26 @@ def save_location(loc: dict) -> dict:
 
 def delete_location(lid: str) -> bool:
     return _doc_delete(LOCATION_DIR, lid)
+
+
+# ----- voice library (named, reusable cloned-TTS voices) ----------------------
+
+def list_voices() -> list[dict]:
+    voices = _list(VOICELIB_DIR)
+    voices.sort(key=lambda v: v.get("name", "").lower())
+    return voices
+
+
+def get_voice(vid: str) -> Optional[dict]:
+    return _doc_get(VOICELIB_DIR, vid)
+
+
+def save_voice(voice: dict) -> dict:
+    return _doc_save(VOICELIB_DIR, voice)
+
+
+def delete_voice(vid: str) -> bool:
+    return _doc_delete(VOICELIB_DIR, vid)
 
 
 # ----- sampler presets (named generation-setting bundles) ---------------------
