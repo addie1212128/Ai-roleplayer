@@ -58,6 +58,16 @@ _resetTtsBtn (data-idle) so ▶/🔊 buttons restore their own glyph. selftest +
 Code deploy is the usual git pull + restart; the pod step is the extra bit.
 Full steps: deploy/README.md §6.
 
+## Shipped 2026-12-19 — sticky / collapsible layout (sidebar + top bar)
+Owner: on mobile the sidebar + header scrolled out of reach; wanted them pinned and hideable.
+- `#app` now uses `height:100dvh` (was 100vh) — fixes the mobile page-overflow that pushed the
+  sidebar (top, ≤42vh) and header off-screen; both stay pinned while the chat scrolls in its own region.
+- New thin control strip `#header-tab` under the header (always visible, outside the scroller):
+  `#sidebar-toggle` (☰) hides/shows the sidebar, `#header-collapse` (▴/▾ pull-tab) hides/shows the top
+  bar. State is `:root.nosidebar` / `:root.header-min` classes, set pre-paint (index.html) and remembered
+  in `rp-nosidebar` / `rp-header-min`. CSS `:root.nosidebar #app{grid-template-columns:1fr;grid-template-rows:1fr}`.
+  JS: toggleSidebar / toggleHeaderBar / _applyLayoutToggles (init-wired). browser_test asserts both toggles.
+
 ## Shipped 2026-12-16 — bug sweep + 5 new features (all live)
 Full bug sweep first (commits 48b9f3b, 8e49d7b, d8c2bfc, 730cbd4 — export dedup,
 avatar XSS, lorebook macros, silent-save toasts, context-overflow cap, content-

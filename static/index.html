@@ -18,6 +18,8 @@
         if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
         var p = localStorage.getItem("rp-palette");
         if (p && /^[a-z]+$/.test(p) && p !== "violet") document.documentElement.setAttribute("data-palette", p);
+        if (localStorage.getItem("rp-nosidebar") === "1") document.documentElement.classList.add("nosidebar");
+        if (localStorage.getItem("rp-header-min") === "1") document.documentElement.classList.add("header-min");
       } catch (e) {}
     })();
   </script>
@@ -163,6 +165,12 @@
           <button id="edit-active-char" class="ghost hidden">Edit character</button>
         </div>
       </header>
+
+      <!-- Thin always-visible control strip: hide/show the sidebar & the top bar -->
+      <div id="header-tab" class="header-tab">
+        <button id="sidebar-toggle" type="button" class="tab-btn" title="Hide the sidebar" aria-pressed="false">☰</button>
+        <button id="header-collapse" type="button" class="tab-btn" title="Hide the top bar" aria-expanded="true">▴</button>
+      </div>
 
       <!-- Appearance picker popover (palette / background switcher) -->
       <div id="appearance-pop" class="appearance-pop hidden" role="dialog" aria-label="Appearance">
