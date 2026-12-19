@@ -3,7 +3,7 @@
 LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod via the
 SSH tunnel, built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
-## Shipped 2026-12-18 — cloned voices (Chatterbox GPU TTS)  [CODE PUSHED; POD NOT YET SET UP]
+## Shipped 2026-12-18 — cloned voices (Chatterbox GPU TTS)  [LIVE 2026-12-19 ✅]
 Per-character expressive voice cloning, fully local. The voice model (Chatterbox,
 MIT) runs on the SAME RunPod A6000 as the LLM and is reached over Tailscale like
 Ollama; no content filter (reads NSFW fine). Owner chose cloning over Piper/edge.
@@ -30,7 +30,19 @@ Tests: selftest `test_tts_client` + integration (status, synth w/ mocked pod, NS
 text passed VERBATIM, voice upload/serve/clear); browser_test (editor voice
 controls, server toggle, stubbed 🔊 → /api/tts → Audio play/stop). Both suites green.
 
-### To turn it on (owner — one-time)
+### LIVE as of 2026-12-19 — confirmed working on the pod (A6000, device=cuda).
+Pod host 100.109.84.121; VPS /etc/lantern.env has RP_TTS_URL=http://100.109.84.121:5005.
+Setup gotchas, now handled in scripts/pod_tts_setup.sh: RunPod's python is conda/system
+(no venv — `python3 -m venv` produced no activate; we install into the system python
+directly), and its torchvision is built for torch 2.8 while Chatterbox pins torch 2.6,
+so the script uninstalls torchvision (else "operator torchvision::nms does not exist"
+breaks the transformers import). HF model cache lands on /workspace (persists across
+restarts). ON A POD RESTART: re-run `curl -s https://playlantern.world/pod/pod_tts_setup.sh | bash`
+(pip installs reset with the container; the model itself is still cached, so it's quick).
+NEXT ASK (owner, 2026-12-19): a reusable voice LIBRARY — upload & name voices once, pick
+per character from a dropdown + a default, instead of one clip per character. Not built yet.
+
+### Original one-time steps
 1. On the POD (GPU): `curl -s https://playlantern.world/pod/pod_tts_setup.sh | bash`
    — installs Chatterbox into /workspace, runs on :5005 (first run downloads ~2 GB).
    Add a Tailscale ACL for :5005 like :11434. Keep it running (tmux / pod startup).
