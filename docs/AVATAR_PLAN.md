@@ -78,3 +78,30 @@ Blender is the long game.
 - Confirm **anime/VRM** as the primary art direction (realistic is much heavier on assets + phones).
 - When ready to BUILD, start at **Foundation** above (not started).
 - Optional: a curated, current shortlist of Blender-for-characters courses + teachers.
+
+## Courses & teachers shortlist (researched Dec 2026 — prices move, verify before buying)
+**Free start:**
+- **Blender Guru "Donut"** (YouTube, free) — interface + fundamentals; the standard first step.
+- **Grant Abbitt** (YouTube, free) — beginner-friendly character content (browse the channel).
+- **VRM pipeline, free 2026 videos:** "VRoid → VRM → VSeeFace/Warudo" rig guide, and
+  "VRoid Studio → Blender 5.0.1 VRM import workflow" (covers rig + shape keys).
+
+**Paid, structured (teacher-like), most on-point first:**
+- **GameDev.tv — Blender Anime Character Creator** — purpose-built for anime characters; best
+  fit for our look. (~$10s on sale, ~$195 list.)
+- **GameDev.tv — Blender Character Creator (Blender 5)** — full beginner→advanced pipeline
+  (model → sculpt → retopo → texture → rig), ~17h; often ~$10–50 on sale.
+- **CGBoost — Master 3D Characters in Blender** — ~$99, step-by-step, beginner + intermediate.
+- **Udemy** — many character courses, cheapest on sale (~$12–20); pick high-rated + recent,
+  never pay list price.
+- (Skip for now: learn-blender.org "Blender 3D Character Creation" ~$198, enrollment closed.)
+
+**VRM tools:** VRoid Studio (free) to create; the **VRM add-on** for Blender to import/export `.vrm`.
+
+**1:1 teacher (optional; many give a free first lesson):**
+- **Wyzant** — ~$50–80/hr typical for Blender (range ~$34–175), pay per hour.
+- **Superprof** — ~$49/hr (US), cheaper in the UK; ~91% offer a free first lesson.
+- **Fiverr** — freelance Blender tutoring ~$50–65/hr.
+
+**Suggested order:** Donut → one structured course (GameDev.tv anime or CGBoost) → the
+VRoid + VRM pipeline videos — while making avatars in VRoid in parallel (don't wait).
