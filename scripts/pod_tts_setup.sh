@@ -38,6 +38,13 @@ echo "[lantern-tts] installing chatterbox-tts + server deps into $PY (first run 
 "$PY" -m pip install --upgrade pip >/dev/null
 "$PY" -m pip install chatterbox-tts fastapi "uvicorn[standard]" soundfile
 
+# Chatterbox pins its own torch/torchaudio; a leftover, mismatched torchvision from
+# the base image then fails to load ("operator torchvision::nms does not exist") and
+# breaks transformers' imports. Chatterbox is audio-only and never uses torchvision,
+# so drop it rather than chase a matching build.
+"$PY" -m pip uninstall -y torchvision >/dev/null 2>&1 && \
+  echo "[lantern-tts] removed mismatched torchvision" || true
+
 # Show whether CUDA is visible — you want cuda=True to use the A6000.
 "$PY" - <<'PYEOF' || true
 try:
