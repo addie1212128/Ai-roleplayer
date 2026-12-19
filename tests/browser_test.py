@@ -172,16 +172,6 @@ def main():
               page.locator("#hub.hidden").count() == 1 and page.locator("#home-btn:not(.hidden)").count() == 1)
         check("UI: greeting rendered", page.locator(".msg.ai .bubble").count() >= 1)
 
-        # sidebar + top-bar hide toggles (restore after, so later steps are unaffected)
-        page.click("#sidebar-toggle")
-        check("UI: sidebar hides on toggle", page.locator("#sidebar").is_visible() is False)
-        page.click("#sidebar-toggle")
-        check("UI: sidebar shows again", page.locator("#sidebar").is_visible() is True)
-        page.click("#header-collapse")
-        check("UI: top bar hides on pull-tab", page.locator("#chat-header").is_visible() is False)
-        page.click("#header-collapse")
-        check("UI: top bar shows again", page.locator("#chat-header").is_visible() is True)
-
         # send a message
         page.fill("#input", "I step inside out of the rain.")
         page.keyboard.press("Enter")

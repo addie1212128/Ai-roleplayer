@@ -2510,37 +2510,6 @@ function bindModal(id, closeIds) {
   $(id).addEventListener("click", (e) => { if (e.target.id === id.slice(1)) $(id).classList.add("hidden"); });
 }
 
-// ---------- collapsible sidebar + top bar ----------
-// State is kept as classes on <html> (also set pre-paint in index.html so there's
-// no flash); the thin control strip under the header toggles them, and the choice
-// is remembered on this device.
-function _applyLayoutToggles() {
-  const root = document.documentElement;
-  const hc = $("#header-collapse");
-  if (hc) {
-    const hidden = root.classList.contains("header-min");
-    hc.textContent = hidden ? "▾" : "▴";
-    hc.title = hidden ? "Show the top bar" : "Hide the top bar";
-    hc.setAttribute("aria-expanded", hidden ? "false" : "true");
-  }
-  const st = $("#sidebar-toggle");
-  if (st) {
-    const off = root.classList.contains("nosidebar");
-    st.title = off ? "Show the sidebar" : "Hide the sidebar";
-    st.setAttribute("aria-pressed", off ? "true" : "false");
-  }
-}
-function toggleSidebar() {
-  const on = document.documentElement.classList.toggle("nosidebar");
-  try { localStorage.setItem("rp-nosidebar", on ? "1" : "0"); } catch (e) {}
-  _applyLayoutToggles();
-}
-function toggleHeaderBar() {
-  const on = document.documentElement.classList.toggle("header-min");
-  try { localStorage.setItem("rp-header-min", on ? "1" : "0"); } catch (e) {}
-  _applyLayoutToggles();
-}
-
 function init() {
   $("#model-select").addEventListener("change", (e) => { state.model = e.target.value; prefs.model = e.target.value; });
   $("#retry-ollama").addEventListener("click", (e) => { e.preventDefault(); refreshModels(); });
@@ -2587,9 +2556,6 @@ function init() {
     renderStories(); renderCharacters(); renderPersonas(); renderItems(); renderGroups(); renderLocations();
   }); }
   $("#theme-btn").addEventListener("click", cycleTheme);
-  { const b = $("#sidebar-toggle"); if (b) b.addEventListener("click", toggleSidebar); }
-  { const b = $("#header-collapse"); if (b) b.addEventListener("click", toggleHeaderBar); }
-  _applyLayoutToggles();
   $("#shortcuts-btn").addEventListener("click", showShortcuts);
   applyTheme(_theme());
   setupCollapsibles();   // fold/unfold sidebar sections (remembers state)

@@ -150,25 +150,7 @@ html, body {
 .tag-chip:hover { border-color: var(--accent); color: var(--text); }
 .tag-chip.active { background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #fff; border-color: transparent; }
 
-#app { display: grid; grid-template-columns: 300px 1fr; height: 100vh; height: 100dvh; }
-
-/* ---------- Collapsible sidebar + top bar ---------- */
-/* A thin, always-visible strip under the header: ☰ hides the sidebar, ▴/▾ hides
-   the top bar. State lives on <html> (set pre-paint in index.html) so no flash.
-   Default = everything shown; the strip stays put while the chat scrolls. */
-.header-tab {
-  flex: none; display: flex; align-items: center; gap: 8px;
-  padding: 3px 12px; background: var(--panel); border-bottom: 1px solid var(--border);
-}
-.header-tab .tab-btn {
-  background: var(--panel-2); border: 1px solid var(--border); color: var(--muted);
-  border-radius: 7px; padding: 2px 11px; font-size: 13px; line-height: 1.5; cursor: pointer;
-}
-.header-tab .tab-btn:hover { color: var(--text); border-color: var(--accent); }
-#header-collapse { margin: 0 auto; }   /* center the pull-tab */
-:root.header-min #chat-header { display: none; }
-:root.nosidebar #sidebar { display: none; }
-:root.nosidebar #app { grid-template-columns: 1fr; grid-template-rows: 1fr; }
+#app { display: grid; grid-template-columns: 300px 1fr; height: 100vh; }
 
 /* ---------- Banner ---------- */
 .banner {
