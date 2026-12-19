@@ -150,12 +150,7 @@ html, body {
 .tag-chip:hover { border-color: var(--accent); color: var(--text); }
 .tag-chip.active { background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #fff; border-color: transparent; }
 
-/* Lock the page so it never scrolls as a whole — only the sidebar and the chat
-   scroll, each in its own region. This is what keeps the sidebar + top bar fixed
-   in view while you scroll the conversation (and kills the mobile rubber-band /
-   address-bar scroll that pushed them off-screen). */
-html, body { height: 100%; margin: 0; overflow: hidden; }
-#app { display: grid; grid-template-columns: 300px 1fr; height: 100vh; height: 100dvh; overflow: hidden; }
+#app { display: grid; grid-template-columns: 300px 1fr; height: 100vh; height: 100dvh; }
 
 /* ---------- Collapsible sidebar + top bar ---------- */
 /* A thin, always-visible strip under the header: ☰ hides the sidebar, ▴/▾ hides
