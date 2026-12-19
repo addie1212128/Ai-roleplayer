@@ -105,3 +105,28 @@ Blender is the long game.
 
 **Suggested order:** Donut → one structured course (GameDev.tv anime or CGBoost) → the
 VRoid + VRM pipeline videos — while making avatars in VRoid in parallel (don't wait).
+
+## Hiring an avatar artist — search terms + spec
+**Where the talent is:** VTuber/anime 3D artists concentrate on **VGen** (the VTuber-commission
+hub — and it allows NSFW, marked) and **Fiverr**; **Upwork** is good for game-ready/rigging
+pros; **ArtStation** to browse portfolios and DM; **CGTrader / Sketchfab** to *buy* pre-made
+modular assets instead of commissioning. NOTE: **Upwork & Fiverr restrict explicit adult
+content** per their ToS — for NSFW models use VGen or contact artists directly.
+
+**Search terms:** `VTuber 3D model`, `VRM model artist`, `VRoid commission`, `anime 3D
+character artist`, `game-ready character artist Blender`, `character rigging blendshapes VRM`,
+`stylized character modeler`, `modular 3D character clothing`. (Optional dev help, though
+Claude covers the code: `Three.js developer`, `react-three-fiber`, `WebGL avatar developer`.)
+
+**Upwork filters / skills:** 3D Modeling, Character Design, 3D Rigging, Blender, Unity, VTuber, VRoid.
+
+**Put these words in the brief (gets the right bids):** VRM 1.0; **game-ready / real-time**
+(not film-res); humanoid rig; **blendshapes for expressions + visemes (lip-sync) + blink**;
+spring bones (hair/cloth); mobile poly budget; deliver **.vrm + source (.blend / .vroid)**;
+**full commercial license / work-for-hire** for use in a hosted multi-user app; "18+/mature" if applicable.
+
+**Portfolio check:** real VRM/VTuber deliverables, rigged with blendshapes, game-ready (not just
+pretty render stills), Unity/VSeeFace experience.
+
+**Rough budget (varies a lot):** VRoid-based custom model ~$100–400; a bespoke rigged VTuber VRM
+with expressions ~$300–1500+; modular outfit sets extra; realistic = much more.
