@@ -72,6 +72,7 @@ have shared) and a **Quick starts** picker (one-click ready-made scenarios).
 ### The chat / story screen
 The main stage. It shows the conversation as a stream of messages. Per reply the
 user can:
+
 - **Regenerate** ("swipe") to get an alternative take, and page between takes.
 - **Edit** any message (theirs or the AI's).
 - **Branch** the story to explore a different path without losing the original.
