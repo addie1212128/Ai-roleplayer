@@ -127,7 +127,7 @@ other per-user preferences.
 
 ## 6. Memory & your world knowledge base (the part that makes it feel alive)
 
-LANTERN's answer to "the AI just forgets everything" is a three-layer memory system.
+LANTERN's answer to "the AI just forgets everything" is a four-layer memory system.
 It's background plumbing — not something to redesign — but it explains several things
 you'll see in the UI (the **Worlds** section, the **World memory** settings, and the
 **Re-index** and **🌌 Export world** buttons), so here's the shape of it.
@@ -135,7 +135,20 @@ you'll see in the UI (the **Worlds** section, the **World memory** settings, and
 **Layer 1 — the live window.** The most recent messages are always sent to the AI
 verbatim, as in any chat.
 
-**Layer 2 — semantic recall within a story (RAG).** Older messages and running
+**Layer 2 — persistent memory (the facts it keeps).** This is the one you asked
+about: LANTERN keeps a curated bank of short, durable facts — names, appearance,
+preferences, relationships, promises, secrets, big decisions. There are two kinds:
+**story memories** (tied to the current story) and **character memories, which travel
+with a character across *every* story you play with them — so a character genuinely
+remembers you from one chat to the next**, not just within a single session. They're
+built two ways: the user can add, edit and **pin** facts by hand (pinned ones are
+never dropped), and the AI **auto-captures** new durable facts on its own every few
+turns. Unlike the recall systems below (which fetch old text on demand), these facts
+are short and *always* kept in context — the character's standing knowledge of you
+and the world. They live inside the story/character itself, so they ride along in
+exports and backups.
+
+**Layer 3 — semantic recall within a story (RAG).** Older messages and running
 summaries are turned into mathematical "fingerprints" (embeddings) by a local model
 and saved next to the story. Each turn, the app finds the handful of *past moments
 most relevant to what's happening right now* — even if they were worded completely
@@ -143,9 +156,9 @@ differently — and slips them back into context as "[Relevant earlier moments].
 500-message story can still call back to something from message 12. It's automatic
 and always on; there's nothing for the user to manage.
 
-**Layer 3 — your Obsidian world, read in as memory.** This is the distinctive one.
-The two layers above are per-story; this one is a whole *world knowledge base* the AI
-draws from:
+**Layer 4 — your Obsidian world, read in as memory.** This is the distinctive one.
+The layers above are tied to a story or a character; this one is a whole *world
+knowledge base* the AI draws from:
 
 - **Play flows OUT into an Obsidian vault.** A session can be saved as a clean
   Markdown "chapter," and an entire world can be exported as a self-contained "solar
@@ -201,8 +214,9 @@ third-party service.
   privately over a VPN — not a third-party cloud API.
 - **Voice:** a local voice-cloning model on the same GPU.
 - **Memory & sync:** a local embedding model turns stories and vault notes into
-  vectors (saved as lightweight sidecar files); the Obsidian vault is mirrored
-  between a NAS and the live server with Syncthing over the private network (§6).
+  vectors (saved as lightweight sidecar files); curated persistent memories live
+  right inside each story and character file; the Obsidian vault is mirrored between
+  a NAS and the live server with Syncthing over the private network (§6).
 
 The hand-rolled frontend matters for your review: there's no component library
 imposing structure, so the information architecture, spacing, and interaction
