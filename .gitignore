@@ -25,3 +25,6 @@ Thumbs.db
 
 # Local agent/session tooling state (not part of the project)
 .anchor/
+
+# Reviewer / tester login note — contains a shared password, never commit it
+/TESTER_ACCOUNT.md
