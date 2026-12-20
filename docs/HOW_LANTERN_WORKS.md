@@ -111,17 +111,10 @@ other per-user preferences.
 
 ## 5. The clever bits under the hood (they shape the UX)
 
-- **Long-term memory (automatic).** The app quietly summarizes and indexes past
-  scenes and recalls the relevant ones later, so a 500-message story doesn't forget
-  chapter one. Always on.
 - **Objectives.** The AI can track in-story goals ("find the diamond," "earn the
   captain's trust") and knows when they're met.
 - **Relationship tracking.** The evolving state between the player and a character
   is kept and fed back in, so rapport (or hostility) carries forward.
-- **Chapters & vault export.** Long stories can be exported as clean Markdown
-  "chapters," and whole worlds can be exported into an Obsidian-style knowledge
-  vault (a linked "galaxy" of notes) for people who want to keep a bible of their
-  canon.
 - **Cloned voices (text-to-speech).** Any reply can be read aloud in a *cloned*
   voice. Users upload a short reference clip once, name it, and reuse it from a
   **voice library** — pick a voice per character, or set a default. Runs on the same
@@ -132,7 +125,59 @@ other per-user preferences.
 
 ---
 
-## 6. Accounts & safety
+## 6. Memory & your world knowledge base (the part that makes it feel alive)
+
+LANTERN's answer to "the AI just forgets everything" is a three-layer memory system.
+It's background plumbing — not something to redesign — but it explains several things
+you'll see in the UI (the **Worlds** section, the **World memory** settings, and the
+**Re-index** and **🌌 Export world** buttons), so here's the shape of it.
+
+**Layer 1 — the live window.** The most recent messages are always sent to the AI
+verbatim, as in any chat.
+
+**Layer 2 — semantic recall within a story (RAG).** Older messages and running
+summaries are turned into mathematical "fingerprints" (embeddings) by a local model
+and saved next to the story. Each turn, the app finds the handful of *past moments
+most relevant to what's happening right now* — even if they were worded completely
+differently — and slips them back into context as "[Relevant earlier moments]." So a
+500-message story can still call back to something from message 12. It's automatic
+and always on; there's nothing for the user to manage.
+
+**Layer 3 — your Obsidian world, read in as memory.** This is the distinctive one.
+The two layers above are per-story; this one is a whole *world knowledge base* the AI
+draws from:
+
+- **Play flows OUT into an Obsidian vault.** A session can be saved as a clean
+  Markdown "chapter," and an entire world can be exported as a self-contained "solar
+  system" of notes — characters, lore, places, chapters — with a `_Galaxy.md` index
+  linking every world. In Obsidian's graph view each world clusters into its own
+  little galaxy you can browse and curate.
+- **The vault is read BACK IN as live memory.** The same local embedder indexes every
+  note in the vault, and during play the AI pulls in the most relevant passages as
+  "[From your world notes]." Edit a character's note in Obsidian and the AI "knows"
+  the change the next scene.
+- So it's **bidirectional**: the server writes worlds out, you curate them in
+  Obsidian, and your edits feed straight back in as memory.
+
+**Where the NAS fits.** In the hosted setup the Obsidian vault lives on a **NAS** —
+always-on storage that holds the durable, canonical copy of the whole knowledge base.
+**Syncthing** keeps the NAS copy and the live server's copy mirrored over the private
+**Tailscale** network, which means:
+
+- You can open the vault in Obsidian from any device, edit the world, and the change
+  syncs to the server and re-indexes into memory.
+- Everything the server generates (chapters, world exports) syncs back to the NAS, so
+  it's stored safely off the ephemeral server and kept in one place.
+- In multi-tenant mode each player's worlds live in their own prefixed folder, so one
+  tester's world memory never bleeds into another's.
+
+**It all stays private.** The embeddings are produced by a local model on the same
+hardware as the main AI — world notes and story history aren't sent to any
+third-party service.
+
+---
+
+## 7. Accounts & safety
 
 - **Invite-only signup.** No open registration; you need an invite code. Each user's
   data is fully **isolated** from everyone else's.
@@ -148,13 +193,16 @@ other per-user preferences.
 
 ---
 
-## 7. Under the hood, briefly (for context)
+## 8. Under the hood, briefly (for context)
 
 - **Backend:** Python (FastAPI). **Frontend:** a hand-written vanilla-JavaScript
   single-page app (no React/framework). **Storage:** per-user JSON files.
 - **AI model:** a self-hosted 32B roleplay model on a dedicated GPU server, reached
   privately over a VPN — not a third-party cloud API.
 - **Voice:** a local voice-cloning model on the same GPU.
+- **Memory & sync:** a local embedding model turns stories and vault notes into
+  vectors (saved as lightweight sidecar files); the Obsidian vault is mirrored
+  between a NAS and the live server with Syncthing over the private network (§6).
 
 The hand-rolled frontend matters for your review: there's no component library
 imposing structure, so the information architecture, spacing, and interaction
@@ -162,7 +210,7 @@ patterns are all bespoke and open to redesign.
 
 ---
 
-## 8. What I'd love your eyes on
+## 9. What I'd love your eyes on
 
 The branding/logo is **not** up for change — this is about **layout, structure, and
 UX**. Specifically:
