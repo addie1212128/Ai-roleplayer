@@ -60,6 +60,8 @@ const api = {
   // profiles & social (account page)
   myProfile: () => jget("/api/profile"),
   editProfile: (b) => jsend("/api/profile", "PUT", b),
+  changePassword: (current, newpw) => jsend("/api/account/password", "POST", { current, new: newpw }),
+  adminSetPassword: (uid, newpw) => jsend(`/api/admin/users/${uid}/password`, "POST", { new: newpw }),
   uploadProfilePhoto: (data_b64, ext) => jsend("/api/profile/photo", "POST", { data_b64, ext }),
   clearProfilePhoto: () => jsend("/api/profile/photo", "DELETE"),
   searchUsers: (q) => jget(`/api/users?q=${encodeURIComponent(q || "")}`),
@@ -3026,6 +3028,18 @@ function init() {
   const _accWho = $("#account-who");
   if (_accWho) { _accWho.style.cursor = "pointer"; _accWho.title = "Your profile"; _accWho.onclick = () => openProfile(); }
   const _peSave = $("#pe-save"); if (_peSave) _peSave.onclick = saveProfile;
+  const _pePwSave = $("#pe-pw-save");
+  if (_pePwSave) _pePwSave.onclick = async () => {
+    const cur = $("#pe-pw-cur").value, nw = $("#pe-pw-new").value, msg = $("#pe-pw-msg");
+    if (!cur || !nw) { msg.textContent = "Fill in both fields."; return; }
+    _pePwSave.disabled = true; msg.textContent = "";
+    try {
+      await api.changePassword(cur, nw);
+      msg.textContent = "✓ Password updated — other devices were signed out.";
+      $("#pe-pw-cur").value = ""; $("#pe-pw-new").value = "";
+    } catch (e) { msg.textContent = "⚠️ " + (e.message || "Couldn't change password."); }
+    finally { _pePwSave.disabled = false; }
+  };
   const _pePick = $("#pe-photo-btn"); if (_pePick) _pePick.onclick = () => $("#profile-photo-file").click();
   const _peClear = $("#pe-photo-clear"); if (_peClear) _peClear.onclick = () => { state._editPhoto = null; _renderEditPhoto(null); };
   const _ppf = $("#profile-photo-file");
@@ -3365,7 +3379,15 @@ async function renderAdminUsers() {
           try { await api.suspendUser(u.id, !u.suspended); await renderAdminUsers(); }
           catch (e) { showToast("⚠️ " + e.message); }
         };
-        acts.append(cont, peek, susp);
+        const pw = document.createElement("button");
+        pw.className = "mini"; pw.textContent = "🔑"; pw.title = "Reset password";
+        pw.onclick = async () => {
+          const np = prompt(`New password for @${u.username} (8+ chars). They'll be signed out and must log in with it.`);
+          if (!np) return;
+          try { await api.adminSetPassword(u.id, np); showToast("✓ Password reset for @" + u.username); }
+          catch (e) { showToast("⚠️ " + e.message); }
+        };
+        acts.append(cont, peek, susp, pw);
       }
       row.appendChild(acts);
       box.appendChild(row);

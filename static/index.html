@@ -832,6 +832,13 @@
       <label class="field"><span>Display name</span><input id="pe-name" type="text" maxlength="40" placeholder="Shown on your profile" autocapitalize="off" /></label>
       <label class="field"><span>Bio</span><textarea id="pe-bio" rows="4" maxlength="500" placeholder="Tell people about yourself…"></textarea></label>
       <label class="inline" style="gap:8px; margin-top:6px"><input type="checkbox" id="pe-hidden" style="width:auto" /> Hide my profile from other users</label>
+      <details class="pe-pw">
+        <summary>🔑 Change password</summary>
+        <label class="field"><span>Current password</span><input id="pe-pw-cur" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" /></label>
+        <label class="field"><span>New password (8+ characters)</span><input id="pe-pw-new" type="password" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false" /></label>
+        <button id="pe-pw-save" class="ghost" type="button">Update password</button>
+        <div id="pe-pw-msg" class="hint"></div>
+      </details>
       <div class="modal-actions"><button id="pe-cancel" class="ghost">Cancel</button><span class="spacer"></span><button id="pe-save" class="primary">Save</button></div>
     </div>
   </div>

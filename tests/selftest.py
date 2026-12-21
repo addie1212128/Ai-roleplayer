@@ -2300,12 +2300,12 @@ def test_social():
     from app import auth
     os.environ["LANTERN_ACCOUNTS"] = "1"
 
-    def mk(username):
+    def mk(username, role="user"):
         uid = storage.new_id()
         salt, ph = auth.hash_password("pw-" + username)
         storage.account_save("users", uid, {
             "id": uid, "username": username, "salt": salt, "password_hash": ph,
-            "role": "user", "content_allowed": False, "suspended": False,
+            "role": role, "content_allowed": False, "suspended": False,
             "created": time.time()})
         return uid
 
@@ -2402,6 +2402,23 @@ def test_social():
     check("social: search excludes users who blocked you",
           not any(u["username"] == "socib" for u in ca.get("/api/users?q=socib").json()["users"]))
     cb.delete("/api/users/socia/block")
+
+    # password change (self) + admin reset
+    check("pw: wrong current rejected",
+          ca.post("/api/account/password", json={"current": "nope", "new": "newpass12"}).status_code == 400)
+    ca2 = client("socia")   # a second device/session for socia
+    check("pw: change ok", ca.post("/api/account/password", json={"current": "pw-socia", "new": "newpass12"}).status_code == 200)
+    check("pw: this session still valid after change", ca.get("/api/profile").status_code == 200)
+    check("pw: other sessions invalidated by change", ca2.get("/api/profile").status_code == 401)
+    check("pw: can log in with the new password",
+          TestClient(main.app).post("/api/login", json={"username": "socia", "password": "newpass12"}).status_code == 200)
+    mk("socadm", role="admin"); cadmin = client("socadm")
+    check("pw: admin reset ok",
+          cadmin.post(f"/api/admin/users/{uid_b}/password", json={"new": "resetpw99"}).status_code == 200)
+    check("pw: non-admin can't reset others",
+          ca.post(f"/api/admin/users/{uid_b}/password", json={"new": "hackpw999"}).status_code == 403)
+    check("pw: user logs in with admin-set password",
+          TestClient(main.app).post("/api/login", json={"username": "socib", "password": "resetpw99"}).status_code == 200)
 
 
 def main():

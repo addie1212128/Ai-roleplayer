@@ -366,6 +366,15 @@ class ProfileEditReq(BaseModel):
     hidden: Optional[bool] = None
 
 
+class ChangePwReq(BaseModel):
+    current: str = ""
+    new: str = ""
+
+
+class AdminPwReq(BaseModel):
+    new: str = ""
+
+
 class FavoriteReq(BaseModel):
     kind: str = ""
     ref_id: str = ""
@@ -980,6 +989,16 @@ async def api_admin_suspend(uid: str, req: SuspendReq, request: Request):
     if not user:
         raise HTTPException(404, "User not found.")
     return {"ok": True, "user": auth.public_user(user)}
+
+
+@app.post("/api/admin/users/{uid}/password")
+async def api_admin_set_password(uid: str, req: AdminPwReq, request: Request):
+    """Admin reset of a locked-out user's password (signs them out everywhere)."""
+    _require_admin(request)
+    ok, err = auth.admin_set_password(uid, req.new)
+    if not ok:
+        raise HTTPException(400, err)
+    return {"ok": True}
 
 
 @app.post("/api/admin/users/{uid}/content")
@@ -2036,6 +2055,19 @@ async def api_edit_profile(req: ProfileEditReq, request: Request):
     me = _require_user(request)
     auth.set_profile(me["id"], display_name=req.display_name, bio=req.bio, hidden=req.hidden)
     return {"ok": True, "user": auth.public_user(auth.get_user(me["id"]))}
+
+
+@app.post("/api/account/password")
+async def api_change_password(req: ChangePwReq, request: Request, response: Response):
+    me = _require_user(request)
+    ok, err = auth.change_password(me["id"], req.current, req.new)
+    if not ok:
+        raise HTTPException(400, err)
+    # Changing the password signs out every session, then re-issues one for THIS
+    # device so the person stays logged in here but is logged out elsewhere.
+    auth.destroy_user_sessions(me["id"])
+    _set_session_cookie(response, auth.create_session(me["id"]))
+    return {"ok": True}
 
 
 @app.post("/api/profile/photo")

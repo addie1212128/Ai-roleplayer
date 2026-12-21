@@ -237,6 +237,34 @@ def set_profile(uid: str, *, display_name=None, bio=None, hidden=None) -> Option
     return user
 
 
+def change_password(uid: str, current: str, new: str) -> tuple[bool, Optional[str]]:
+    """Self-serve password change: verify the current password first."""
+    user = get_user(uid)
+    if not user:
+        return False, "Account not found."
+    if not verify_password(current or "", user.get("salt", ""), user.get("password_hash", "")):
+        return False, "Current password is incorrect."
+    if len(new or "") < 8:
+        return False, "New password must be at least 8 characters."
+    user["salt"], user["password_hash"] = hash_password(new)
+    storage.account_save("users", uid, user)
+    return True, None
+
+
+def admin_set_password(uid: str, new: str) -> tuple[bool, Optional[str]]:
+    """Admin reset: set a user's password without the old one, and sign them out
+    of every session so they must log in again with the new password."""
+    user = get_user(uid)
+    if not user:
+        return False, "Account not found."
+    if len(new or "") < 8:
+        return False, "Password must be at least 8 characters."
+    user["salt"], user["password_hash"] = hash_password(new)
+    storage.account_save("users", uid, user)
+    destroy_user_sessions(uid)
+    return True, None
+
+
 def set_avatar(uid: str, path: Optional[str]) -> Optional[dict]:
     """Set (or clear, with path=None) a user's profile-photo servable path."""
     user = get_user(uid)
