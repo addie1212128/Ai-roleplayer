@@ -28,7 +28,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 
-from . import auth, cards, chapters, context, llm, memory, objectives, rag, relationship, sharing, social, starters, storage, tts, vault, worldvault
+from . import auth, cards, chapters, context, images, llm, memory, objectives, rag, relationship, sharing, social, starters, storage, tts, vault, worldvault
 from .samplers import DEFAULTS, build_options, pick_sampler_fields, preset_for
 
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
@@ -373,6 +373,15 @@ class ChangePwReq(BaseModel):
 
 class AdminPwReq(BaseModel):
     new: str = ""
+
+
+class ImgGenReq(BaseModel):
+    prompt: str = ""
+    negative: str = ""
+    steps: Optional[int] = None
+    width: Optional[int] = None
+    height: Optional[int] = None
+    seed: Optional[int] = None
 
 
 class FavoriteReq(BaseModel):
@@ -1541,6 +1550,48 @@ async def tts_speak(req: TtsReq):
     return Response(content=audio, media_type="audio/wav", headers={"Cache-Control": "no-store"})
 
 
+# --- image generation (Stable Diffusion on the GPU pod) -----------------------
+_IMG_LAST: dict = {}
+_IMG_MIN_INTERVAL = 8.0   # seconds between generations per user (shared GPU)
+
+
+def _img_rate_limited(uid: str) -> bool:
+    now = time.time()
+    if now - _IMG_LAST.get(uid, 0) < _IMG_MIN_INTERVAL:
+        return True
+    _IMG_LAST[uid] = now
+    return False
+
+
+@app.get("/api/images/status")
+async def images_status():
+    """Whether server-side image generation is configured (RP_IMG_URL)."""
+    return {"enabled": images.enabled()}
+
+
+@app.post("/api/images/generate")
+async def images_generate(req: ImgGenReq, request: Request):
+    if not images.enabled():
+        raise HTTPException(503, "Image generation isn't enabled on this server.")
+    uid = "_local"
+    if auth.accounts_enabled():
+        uid = _require_user(request)["id"]
+    if not (req.prompt or "").strip():
+        raise HTTPException(400, "Enter a prompt.")
+    if _img_rate_limited(uid):
+        raise HTTPException(429, "One image at a time — give it a few seconds.")
+    try:
+        png = await images.generate(req.prompt, req.negative, req.steps,
+                                    req.width, req.height, req.seed)
+    except RuntimeError as e:
+        raise HTTPException(503, str(e))
+    except Exception as e:
+        raise HTTPException(502, f"The image service didn't respond ({e}).")
+    if not png:
+        raise HTTPException(502, "The image service returned nothing.")
+    return Response(content=png, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
 # --- voice library (named, reusable cloned-TTS voices) ------------------------
 
 @app.get("/api/voices")
@@ -2510,7 +2561,8 @@ async def pod_script(name: str):
     """Serve the GPU-pod TTS helper scripts (non-secret) so the pod can grab
     them with a plain curl, e.g. `curl -s https://<domain>/pod/pod_tts_setup.sh`.
     Whitelisted filenames only — never an arbitrary path."""
-    if name not in ("pod_tts_server.py", "pod_tts_setup.sh"):
+    if name not in ("pod_tts_server.py", "pod_tts_setup.sh",
+                    "pod_sd_server.py", "pod_sd_setup.sh"):
         raise HTTPException(404, "Not found")
     p = ROOT / "scripts" / name
     if not p.is_file():

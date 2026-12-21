@@ -2439,6 +2439,49 @@ def test_social():
     check("report: non-admin can't read reports", ca.get("/api/admin/user-reports").status_code == 403)
 
 
+def test_images():
+    """Image-generation client helpers + endpoint gating (pod mocked)."""
+    import os
+    import app.main as main
+    from app import images as img
+    from fastapi.testclient import TestClient
+
+    check("img: disabled without RP_IMG_URL", img.enabled() is False)
+    check("img: prompt clamped", len(img.clamp_prompt("x" * 5000)) == img.MAX_PROMPT_CHARS)
+    check("img: dims clamped to [256,1024], multiple of 8",
+          img._clamp_dim(99999, 768) == 1024 and img._clamp_dim(10, 768) == 256
+          and img._clamp_dim(770, 768) == 768)
+
+    saved_acc = os.environ.get("LANTERN_ACCOUNTS")
+    os.environ["LANTERN_ACCOUNTS"] = ""   # local mode → endpoint needs no login
+    c = TestClient(main.app)
+    check("img: generate 503 when unconfigured",
+          c.post("/api/images/generate", json={"prompt": "a cat"}).status_code == 503)
+    check("img: status reflects disabled", c.get("/api/images/status").json().get("enabled") is False)
+
+    os.environ["RP_IMG_URL"] = "http://127.0.0.1:9/fake"
+    orig = img.generate
+
+    async def fake_gen(*a, **k):
+        return b"\x89PNGFAKE"
+    img.generate = fake_gen
+    try:
+        r = c.post("/api/images/generate", json={"prompt": "a neon city at night"})
+        check("img: generate returns a png",
+              r.status_code == 200 and r.content == b"\x89PNGFAKE"
+              and r.headers.get("content-type", "").startswith("image/png"))
+        check("img: empty prompt rejected",
+              c.post("/api/images/generate", json={"prompt": "   "}).status_code == 400)
+        check("img: status reflects enabled", c.get("/api/images/status").json().get("enabled") is True)
+    finally:
+        img.generate = orig
+        os.environ.pop("RP_IMG_URL", None)
+        if saved_acc is None:
+            os.environ.pop("LANTERN_ACCOUNTS", None)
+        else:
+            os.environ["LANTERN_ACCOUNTS"] = saved_acc
+
+
 def main():
     print("Running AI Roleplayer backend self-test...\n")
     for fn in [test_samplers, test_strip_think, test_substitute, test_examples,
@@ -2452,7 +2495,7 @@ def main():
                test_worldvault_logic, test_world_export_character_lore,
                test_world_export_idempotent_chapters, test_starters, test_sharing,
                test_tts_client, test_llm_backend, test_storage_scope,
-               test_integration, test_accounts, test_social]:
+               test_integration, test_accounts, test_social, test_images]:
         try:
             fn()
         except Exception as e:
