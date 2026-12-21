@@ -2403,6 +2403,17 @@ def test_social():
           not any(u["username"] == "socib" for u in ca.get("/api/users?q=socib").json()["users"]))
     cb.delete("/api/users/socia/block")
 
+    # notifications (follow / favorite / clone)
+    ca.post("/api/users/socib/follow")                                   # notifies socib
+    ca.post("/api/favorites", json={"kind": "card", "ref_id": card_id})  # notifies the card's author (socib)
+    notif = cb.get("/api/notifications").json()
+    check("notif: recipient has unread", notif.get("unread", 0) >= 1)
+    check("notif: follow + favorite recorded",
+          {"follow", "favorite"} <= {n.get("kind") for n in notif.get("items", [])})
+    check("notif: no self-notification", all(n.get("actor") != "socib" for n in notif.get("items", [])))
+    check("notif: mark-read ok", cb.post("/api/notifications/read").status_code == 200)
+    check("notif: unread is 0 after read", cb.get("/api/notifications").json().get("unread") == 0)
+
     # password change (self) + admin reset
     check("pw: wrong current rejected",
           ca.post("/api/account/password", json={"current": "nope", "new": "newpass12"}).status_code == 400)

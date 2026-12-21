@@ -172,3 +172,37 @@ def interactions_received(uid: str) -> int:
         if c.get("author_uid") == uid:
             total += int(c.get("clones") or 0) + int(c.get("favorites") or 0)
     return total
+
+
+# --- notifications ------------------------------------------------------------
+# One doc per notification in the global account store: {uid (recipient), kind
+# (follow|favorite|clone), actor (username, for click-through), text, ref, read}.
+
+def notify(uid: str, kind: str, actor: str, text: str, ref: Optional[str] = None) -> None:
+    if not uid or not actor:
+        return
+    nid = storage.new_id()
+    storage.account_save("notifications", nid, {
+        "id": nid, "uid": uid, "kind": kind, "actor": actor, "text": text,
+        "ref": ref, "read": False, "created": time.time()})
+
+
+def notifications(uid: str) -> list[dict]:
+    out = [n for n in storage.account_list("notifications") if n.get("uid") == uid]
+    out.sort(key=lambda n: n.get("created", 0), reverse=True)
+    return out
+
+
+def unread_count(uid: str) -> int:
+    return sum(1 for n in storage.account_list("notifications")
+               if n.get("uid") == uid and not n.get("read"))
+
+
+def mark_all_read(uid: str) -> int:
+    n = 0
+    for note in storage.account_list("notifications"):
+        if note.get("uid") == uid and not note.get("read"):
+            note["read"] = True
+            storage.account_save("notifications", note["id"], note)
+            n += 1
+    return n

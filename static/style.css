@@ -754,3 +754,9 @@ body.dragging-item .item-folder-new { display: block; }
   border: none; background: var(--accent); color: #fff; cursor: pointer; }
 .fu-row .follow-btn.following { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); }
 .fu-row .fu-followers { color: var(--muted); font-size: 12px; flex: none; margin-right: 6px; }
+
+/* Notifications */
+.notif-badge { position: absolute; top: -4px; right: -4px; background: var(--danger); color: #fff;
+  font-size: 10px; font-weight: 700; min-width: 16px; height: 16px; line-height: 16px; border-radius: 8px;
+  padding: 0 3px; text-align: center; box-sizing: border-box; }
+.fu-row.unread { background: color-mix(in srgb, var(--accent) 9%, transparent); }

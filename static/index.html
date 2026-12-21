@@ -63,6 +63,7 @@
       <div id="account-bar" class="account-bar hidden">
         <span id="account-who" class="account-who"></span>
         <span class="account-actions">
+          <button id="notif-btn" class="mini" title="Notifications" style="position:relative">🔔<span id="notif-badge" class="notif-badge hidden"></span></button>
           <button id="profile-btn" class="mini" title="Your profile">👤</button>
           <button id="people-btn" class="mini" title="Find people">🔍</button>
           <button id="admin-btn" class="mini" title="Admin dashboard" style="display:none">🛠️</button>
@@ -853,6 +854,15 @@
       <div class="modal-head"><h3 id="follow-list-title">Followers</h3></div>
       <div id="follow-list" class="follow-list"></div>
       <div class="modal-actions"><span class="spacer"></span><button id="follow-list-close" class="ghost">Close</button></div>
+    </div>
+  </div>
+
+  <!-- Notifications -->
+  <div id="notif-modal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head"><h3>🔔 Notifications</h3></div>
+      <div id="notif-list" class="follow-list"></div>
+      <div class="modal-actions"><span class="spacer"></span><button id="notif-close" class="ghost">Close</button></div>
     </div>
   </div>
 

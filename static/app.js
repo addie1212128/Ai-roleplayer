@@ -74,6 +74,8 @@ const api = {
   unblockUser: (u) => jsend(`/api/users/${encodeURIComponent(u)}/block`, "DELETE"),
   reportUser: (u, reason) => jsend(`/api/users/${encodeURIComponent(u)}/report`, "POST", { reason }),
   adminUserReports: () => jget("/api/admin/user-reports"),
+  notifications: () => jget("/api/notifications"),
+  markNotifsRead: () => jsend("/api/notifications/read", "POST"),
   favorites: () => jget("/api/favorites"),
   addFavorite: (kind, ref_id) => jsend("/api/favorites", "POST", { kind, ref_id }),
   removeFavorite: (kind, ref_id) => jsend(`/api/favorites/${kind}/${encodeURIComponent(ref_id)}`, "DELETE"),
@@ -2628,6 +2630,36 @@ async function openFollowList(username, which) {
   } catch (e) { box.innerHTML = `<div class="profile-empty">⚠️ ${escapeHtml(e.message || "")}</div>`; }
 }
 
+// --- notifications ---
+const _NOTIF_ICON = { follow: "👤", favorite: "⭐", clone: "⇩" };
+async function refreshNotifBadge() {
+  if (!(state.accounts && state.me)) return;
+  try {
+    const r = await api.notifications();
+    const b = $("#notif-badge"); if (!b) return;
+    if (r.unread > 0) { b.textContent = r.unread > 9 ? "9+" : String(r.unread); b.classList.remove("hidden"); }
+    else b.classList.add("hidden");
+  } catch {}
+}
+async function openNotifications() {
+  const box = $("#notif-list"); box.innerHTML = `<div class="hint">Loading…</div>`;
+  $("#notif-modal").classList.remove("hidden");
+  try {
+    const items = (await api.notifications()).items || [];
+    box.innerHTML = items.length ? "" : `<div class="profile-empty">No notifications yet.</div>`;
+    for (const n of items) {
+      const row = document.createElement("div"); row.className = "fu-row" + (n.read ? "" : " unread");
+      const when = n.created ? new Date(n.created * 1000).toLocaleString() : "";
+      row.innerHTML = `<div class="fu-ava">${_NOTIF_ICON[n.kind] || "🔔"}</div>` +
+        `<div class="fu-name"><b>${escapeHtml(n.text || "")}</b><span>${escapeHtml(when)}</span></div>`;
+      if (n.actor) row.onclick = () => { $("#notif-modal").classList.add("hidden"); openProfile(n.actor); };
+      box.appendChild(row);
+    }
+    await api.markNotifsRead();
+    const b = $("#notif-badge"); if (b) b.classList.add("hidden");
+  } catch (e) { box.innerHTML = `<div class="profile-empty">⚠️ ${escapeHtml(e.message || "")}</div>`; }
+}
+
 // --- find people (search / discovery) ---
 let _peopleTimer = null;
 async function openPeople() {
@@ -3067,6 +3099,8 @@ function init() {
     clearTimeout(_peopleTimer);
     _peopleTimer = setTimeout(() => runPeopleSearch(_peopleInp.value), 250);
   });
+  const _notifBtn = $("#notif-btn"); if (_notifBtn) _notifBtn.onclick = () => openNotifications();
+  bindModal("#notif-modal", ["#notif-close"]);
 
   // settings drawer
   $("#settings-btn").onclick = openSettings;
@@ -3225,6 +3259,7 @@ function init() {
 async function loadInitialData() {
   await refreshModels();
   await loadFavorites();   // so story / community stars render correct on first paint
+  refreshNotifBadge();     // background: light up the 🔔 badge if anything's waiting
   await Promise.all([refreshCharacters(), refreshStories(), refreshPersonas(), refreshLorebooks(), refreshItems(), refreshGroups(), refreshLocations(), refreshStarters()]);
   renderHub();
 }

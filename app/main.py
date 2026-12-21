@@ -1887,6 +1887,11 @@ async def api_share_clone(cid: str, request: Request):
         raise HTTPException(400, "This card has no usable character.")
     card["clones"] = int(card.get("clones") or 0) + 1
     storage.shared_save("cards", cid, card)
+    user = auth.user_for_request(request)
+    author = card.get("author_uid")
+    if user and author and author != user["id"]:
+        social.notify(author, "clone", user["username"],
+                      f"@{user['username']} cloned your “{card.get('title') or 'card'}”", cid)
     return {"ok": True, "character_id": created["id"], "name": created.get("name", "")}
 
 
@@ -2153,8 +2158,11 @@ async def api_follow(username: str, request: Request):
         raise HTTPException(404, "User not found.")
     if target["id"] == me["id"]:
         raise HTTPException(400, "You can't follow yourself.")
+    already = social.is_following(me["id"], target["id"])
     if not social.follow(me["id"], target["id"]):
         raise HTTPException(400, "Can't follow this user.")
+    if not already:
+        social.notify(target["id"], "follow", me["username"], f"@{me['username']} followed you")
     return {"ok": True, "following": True, "followers": len(social.followers(target["id"]))}
 
 
@@ -2246,8 +2254,14 @@ async def api_favorite_add(req: FavoriteReq, request: Request):
     else:  # a story must be your own (stories are per-user scoped)
         if not storage.get_story(ref):
             raise HTTPException(404, "Story not found.")
+    was = social.is_favorite(me["id"], kind, ref)
     if not social.add_favorite(me["id"], kind, ref):
         raise HTTPException(400, "Could not add favorite.")
+    if not was and kind == "card":
+        author = c.get("author_uid")
+        if author and author != me["id"]:
+            social.notify(author, "favorite", me["username"],
+                          f"@{me['username']} favorited your “{c.get('title') or 'card'}”", ref)
     return {"ok": True, "faved": True}
 
 
@@ -2256,6 +2270,19 @@ async def api_favorite_remove(kind: str, ref_id: str, request: Request):
     me = _require_user(request)
     social.remove_favorite(me["id"], kind, ref_id)
     return {"ok": True, "faved": False}
+
+
+@app.get("/api/notifications")
+async def api_notifications(request: Request):
+    me = _require_user(request)
+    return {"items": social.notifications(me["id"])[:50], "unread": social.unread_count(me["id"])}
+
+
+@app.post("/api/notifications/read")
+async def api_notifications_read(request: Request):
+    me = _require_user(request)
+    social.mark_all_read(me["id"])
+    return {"ok": True}
 
 
 @app.get("/api/backup")
