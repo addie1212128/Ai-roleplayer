@@ -34,6 +34,8 @@ TERMS_VERSION = "2026-12-04"
 _PBKDF2_ROUNDS = 200_000
 _USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,32}$")
 _INVITE_RE = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
+MAX_BIO = 500              # profile bio cap
+MAX_DISPLAY_NAME = 40      # profile display-name cap
 
 
 def accounts_enabled() -> bool:
@@ -89,7 +91,11 @@ def public_user(user: Optional[dict]) -> Optional[dict]:
         return None
     return {"id": user.get("id"), "username": user.get("username"),
             "role": user.get("role", "user"), "content_allowed": bool(user.get("content_allowed")),
-            "suspended": bool(user.get("suspended"))}
+            "suspended": bool(user.get("suspended")),
+            "display_name": (user.get("display_name") or user.get("username")),
+            "avatar_image": user.get("avatar_image"),
+            "bio": user.get("bio", ""),
+            "profile_hidden": bool(user.get("profile_hidden"))}
 
 
 def _valid_username(name: str) -> bool:
@@ -209,6 +215,37 @@ def set_content_allowed(uid: str, allowed: bool) -> Optional[dict]:
     if not user:
         return None
     user["content_allowed"] = bool(allowed)
+    storage.account_save("users", uid, user)
+    return user
+
+
+# ---- profile (bio / display name / photo / privacy) --------------------------
+
+def set_profile(uid: str, *, display_name=None, bio=None, hidden=None) -> Optional[dict]:
+    """Update a user's editable profile fields. Only the args that are passed
+    (not None) are changed; strings are trimmed and capped. Returns the user."""
+    user = get_user(uid)
+    if not user:
+        return None
+    if display_name is not None:
+        user["display_name"] = (display_name or "").strip()[:MAX_DISPLAY_NAME]
+    if bio is not None:
+        user["bio"] = (bio or "").strip()[:MAX_BIO]
+    if hidden is not None:
+        user["profile_hidden"] = bool(hidden)
+    storage.account_save("users", uid, user)
+    return user
+
+
+def set_avatar(uid: str, path: Optional[str]) -> Optional[dict]:
+    """Set (or clear, with path=None) a user's profile-photo servable path."""
+    user = get_user(uid)
+    if not user:
+        return None
+    if path:
+        user["avatar_image"] = path
+    else:
+        user.pop("avatar_image", None)
     storage.account_save("users", uid, user)
     return user
 

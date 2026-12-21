@@ -476,3 +476,49 @@ def shared_delete(kind: str, key: str) -> bool:
         f.unlink()
         return True
     return False
+
+
+# ----- profile photos (GLOBAL — a user's public avatar, keyed by uid) ----------
+# Profile photos are shown to OTHER users (social profiles), so unlike per-user
+# character avatars they must live outside anyone's scope. They sit under the
+# global accounts root and are served (to signed-in users) via /pfp/<uid>.<ext>.
+
+def profile_photo_dir() -> Path:
+    return _accounts_root() / "profile_photos"
+
+
+def save_profile_photo(uid: str, raw: bytes, ext: str) -> Optional[str]:
+    """Write a user's profile photo; returns the servable filename (<uid>.<ext>)."""
+    if not _safe_id(uid):
+        return None
+    d = profile_photo_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    for p in d.glob(f"{uid}.*"):   # drop any previous photo (ext may differ)
+        try:
+            p.unlink()
+        except OSError:
+            pass
+    (d / f"{uid}.{ext}").write_bytes(raw)
+    return f"{uid}.{ext}"
+
+
+def find_profile_photo(uid: str) -> Optional[Path]:
+    if not _safe_id(uid):
+        return None
+    d = profile_photo_dir()
+    hits = sorted(d.glob(f"{uid}.*")) if d.exists() else []
+    return hits[0] if hits else None
+
+
+def delete_profile_photo(uid: str) -> bool:
+    if not _safe_id(uid):
+        return False
+    d = profile_photo_dir()
+    gone = False
+    for p in (d.glob(f"{uid}.*") if d.exists() else []):
+        try:
+            p.unlink()
+            gone = True
+        except OSError:
+            pass
+    return gone

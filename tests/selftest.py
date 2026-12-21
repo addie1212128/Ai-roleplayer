@@ -2292,6 +2292,105 @@ def auth_find_uid(username):
     return u["id"] if u else None
 
 
+def test_social():
+    """Full social layer: profiles, follow/unfollow, blocks, favorites, photo, stats."""
+    import time
+    import app.main as main
+    from fastapi.testclient import TestClient
+    from app import auth
+    os.environ["LANTERN_ACCOUNTS"] = "1"
+
+    def mk(username):
+        uid = storage.new_id()
+        salt, ph = auth.hash_password("pw-" + username)
+        storage.account_save("users", uid, {
+            "id": uid, "username": username, "salt": salt, "password_hash": ph,
+            "role": "user", "content_allowed": False, "suspended": False,
+            "created": time.time()})
+        return uid
+
+    def client(username):
+        c = TestClient(main.app)
+        r = c.post("/api/login", json={"username": username, "password": "pw-" + username})
+        check(f"social: login {username}", r.status_code == 200, r.text[:120])
+        return c
+
+    uid_a, uid_b = mk("socia"), mk("socib")
+    ca, cb = client("socia"), client("socib")
+
+    check("social: profile needs login", TestClient(main.app).get("/api/profile").status_code == 401)
+
+    # self profile + edit
+    prof = ca.get("/api/profile").json()
+    check("social: own profile is_me", prof.get("is_me") is True and "counts" in prof)
+    ca.put("/api/profile", json={"display_name": "Soc A", "bio": "hello world"})
+    prof = ca.get("/api/profile").json()
+    check("social: profile edit saved",
+          prof.get("display_name") == "Soc A" and prof.get("bio") == "hello world")
+
+    # view another + follow/unfollow
+    check("social: view other profile",
+          ca.get("/api/users/socib").json().get("is_following") is False)
+    check("social: unknown user 404", ca.get("/api/users/nobody").status_code == 404)
+    f = ca.post("/api/users/socib/follow").json()
+    check("social: follow ok", f.get("following") is True and f.get("followers") == 1)
+    check("social: now following", ca.get("/api/users/socib").json().get("is_following") is True)
+    check("social: b sees a follower", cb.get("/api/profile").json()["counts"]["followers"] == 1)
+    check("social: a following count", ca.get("/api/profile").json()["counts"]["following"] == 1)
+    check("social: followers list has a",
+          any(u["username"] == "socia" for u in cb.get("/api/users/socib/followers").json()["users"]))
+    check("social: can't follow self", ca.post("/api/users/socia/follow").status_code == 400)
+    ca.delete("/api/users/socib/follow")
+    check("social: unfollow drops count", cb.get("/api/profile").json()["counts"]["followers"] == 0)
+
+    # favorites — a community card authored by B, and A's own story
+    card_id = storage.new_id()
+    storage.shared_save("cards", card_id, {"id": card_id, "title": "B's Card", "author": "socib",
+        "author_uid": uid_b, "nsfw": False, "clones": 0, "created": time.time(),
+        "payload": {"character": {"name": "Zed", "avatar": "\U0001f3ad"}}})
+    check("social: favorite a card",
+          ca.post("/api/favorites", json={"kind": "card", "ref_id": card_id}).status_code == 200)
+    check("social: favorites lists the card",
+          any(c["id"] == card_id for c in ca.get("/api/favorites").json().get("cards", [])))
+    check("social: card favorite bumps author interactions",
+          cb.get("/api/profile").json()["counts"]["interactions"] >= 1)
+    with storage.using_scope(uid_a):
+        sid = storage.save_story({"title": "A Tale", "messages": []})["id"]
+    check("social: favorite own story",
+          ca.post("/api/favorites", json={"kind": "story", "ref_id": sid}).status_code == 200)
+    check("social: own favorites_stories shown to owner",
+          any(s["id"] == sid for s in ca.get("/api/profile").json().get("favorites_stories", [])))
+    check("social: can't favorite a story you don't own",
+          cb.post("/api/favorites", json={"kind": "story", "ref_id": sid}).status_code == 404)
+    check("social: card favorites public on profile",
+          any(c["id"] == card_id for c in ca.get("/api/users/socia").json().get("favorites_cards", [])))
+    ca.delete(f"/api/favorites/card/{card_id}")
+    check("social: unfavorite removes it",
+          not any(c["id"] == card_id for c in ca.get("/api/favorites").json().get("cards", [])))
+
+    # profile photo is GLOBAL (visible to other signed-in users, unlike char avatars)
+    png = ("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8"
+           "z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
+    ph = ca.post("/api/profile/photo", json={"data_b64": png, "ext": "png"}).json()
+    check("social: photo set", str(ph.get("photo", "")).startswith("/pfp/"))
+    check("social: other signed-in user can see the photo", cb.get(ph["photo"]).status_code == 200)
+    check("social: anon can't fetch profile photo",
+          TestClient(main.app).get(ph["photo"]).status_code == 401)
+
+    # block severs view + follow; unblock restores
+    cb.post("/api/users/socia/block")
+    check("social: blocked user sees hidden profile", ca.get("/api/users/socib").json().get("hidden") is True)
+    check("social: blocked user can't follow", ca.post("/api/users/socib/follow").status_code == 400)
+    cb.delete("/api/users/socia/block")
+    check("social: unblock restores view", ca.get("/api/users/socib").json().get("hidden") is False)
+
+    # hidden-profile toggle
+    cb.put("/api/profile", json={"hidden": True})
+    check("social: hidden profile hidden from others", ca.get("/api/users/socib").json().get("hidden") is True)
+    check("social: owner still sees own hidden profile", cb.get("/api/profile").json().get("is_me") is True)
+    cb.put("/api/profile", json={"hidden": False})
+
+
 def main():
     print("Running AI Roleplayer backend self-test...\n")
     for fn in [test_samplers, test_strip_think, test_substitute, test_examples,
@@ -2305,7 +2404,7 @@ def main():
                test_worldvault_logic, test_world_export_character_lore,
                test_world_export_idempotent_chapters, test_starters, test_sharing,
                test_tts_client, test_llm_backend, test_storage_scope,
-               test_integration, test_accounts]:
+               test_integration, test_accounts, test_social]:
         try:
             fn()
         except Exception as e:

@@ -28,7 +28,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 
-from . import auth, cards, chapters, context, llm, memory, objectives, rag, relationship, sharing, starters, storage, tts, vault, worldvault
+from . import auth, cards, chapters, context, llm, memory, objectives, rag, relationship, sharing, social, starters, storage, tts, vault, worldvault
 from .samplers import DEFAULTS, build_options, pick_sampler_fields, preset_for
 
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
@@ -358,6 +358,17 @@ class ShareReq(BaseModel):
 
 class ReportReq(BaseModel):
     reason: str = ""
+
+
+class ProfileEditReq(BaseModel):
+    display_name: Optional[str] = None
+    bio: Optional[str] = None
+    hidden: Optional[bool] = None
+
+
+class FavoriteReq(BaseModel):
+    kind: str = ""
+    ref_id: str = ""
 
 
 class AvatarReq(BaseModel):
@@ -907,6 +918,13 @@ async def api_contact(req: ContactReq, request: Request):
         "read": False,
     })
     return {"ok": True}
+
+
+def _require_user(request: Request) -> dict:
+    user = auth.user_for_request(request)
+    if not user:
+        raise HTTPException(401, "Please sign in.")
+    return user
 
 
 def _require_admin(request: Request) -> dict:
@@ -1915,6 +1933,248 @@ async def api_admin_share_hide(cid: str, request: Request):
     return {"ok": True, "hidden": card["hidden"]}
 
 
+# --- profiles & social (the account / profile page) ---------------------------
+# Full social layer: a public (signed-in-only) profile per user with photo, bio,
+# follower/following graph, favorites (own stories + community cards), and the
+# "interactions" engagement stat. Safety baseline: a hidden-profile toggle and a
+# per-user block that severs follows and hides the profile from the blocked user.
+
+def _mini_user(u: dict, viewer_uid: Optional[str]) -> dict:
+    """Compact user card for follower/following lists."""
+    return {
+        "username": u.get("username"),
+        "display_name": u.get("display_name") or u.get("username"),
+        "photo": u.get("avatar_image"),
+        "is_me": viewer_uid == u.get("id"),
+        "is_following": bool(viewer_uid and viewer_uid != u.get("id")
+                             and social.is_following(viewer_uid, u.get("id"))),
+    }
+
+
+def _profile_view(target: dict, viewer: dict) -> dict:
+    """The profile payload for `viewer` looking at `target` (may be themselves)."""
+    tid, vid = target.get("id"), viewer.get("id")
+    is_me = (tid == vid)
+    # Privacy gate: a hidden profile (not your own) or a block either way → a
+    # minimal view, so the UI can show "this profile is private/unavailable".
+    if not is_me and (target.get("profile_hidden") or social.blocked_between(vid, tid)):
+        return {"username": target.get("username"),
+                "display_name": target.get("display_name") or target.get("username"),
+                "hidden": True, "is_me": False,
+                "blocked_by_me": social.is_blocked(vid, tid)}
+
+    with storage.using_scope(tid):
+        n_stories = len(storage.list_stories())
+        n_chars = len(storage.list_characters())
+    pub = social.published_cards(tid)
+    fav_cards = []
+    for ref in social.favorite_refs(tid, "card"):
+        c = storage.shared_get("cards", ref)
+        if c and not c.get("hidden"):
+            fav_cards.append(_share_card_public(c, vid))
+
+    view = {
+        "username": target.get("username"),
+        "display_name": target.get("display_name") or target.get("username"),
+        "bio": target.get("bio", ""),
+        "photo": target.get("avatar_image"),
+        "role": target.get("role", "user"),
+        "created": target.get("created"),
+        "hidden": False,
+        "is_me": is_me,
+        "profile_hidden": bool(target.get("profile_hidden")),
+        "is_following": (not is_me) and social.is_following(vid, tid),
+        "follows_me": (not is_me) and social.is_following(tid, vid),
+        "blocked_by_me": (not is_me) and social.is_blocked(vid, tid),
+        "counts": {
+            "followers": len(social.followers(tid)),
+            "following": len(social.following(tid)),
+            "interactions": social.interactions_received(tid),
+            "stories": n_stories,
+            "characters": n_chars,
+            "published": len(pub),
+        },
+        "published": [_share_card_public(c, vid) for c in pub],
+        "favorites_cards": fav_cards,
+    }
+    # Favorited OWN stories are private — shown only to the owner (scope is theirs).
+    if is_me:
+        favs = []
+        for ref in social.favorite_refs(tid, "story"):
+            s = storage.get_story(ref)
+            if s:
+                favs.append({"id": s.get("id"), "title": s.get("title", "Untitled")})
+        view["favorites_stories"] = favs
+    return view
+
+
+def _follow_list(username: str, request: Request, which: str) -> dict:
+    me = _require_user(request)
+    target = auth.find_user_by_username(username)
+    if not target:
+        raise HTTPException(404, "User not found.")
+    tid = target["id"]
+    if tid != me["id"] and (target.get("profile_hidden") or social.blocked_between(me["id"], tid)):
+        raise HTTPException(404, "User not found.")
+    ids = social.followers(tid) if which == "followers" else social.following(tid)
+    out = []
+    for uid in ids:
+        u = auth.get_user(uid)
+        if u and not social.blocked_between(me["id"], uid):
+            out.append(_mini_user(u, me["id"]))
+    return {"users": out}
+
+
+@app.get("/api/profile")
+async def api_my_profile(request: Request):
+    me = _require_user(request)
+    return _profile_view(me, me)
+
+
+@app.put("/api/profile")
+async def api_edit_profile(req: ProfileEditReq, request: Request):
+    me = _require_user(request)
+    auth.set_profile(me["id"], display_name=req.display_name, bio=req.bio, hidden=req.hidden)
+    return {"ok": True, "user": auth.public_user(auth.get_user(me["id"]))}
+
+
+@app.post("/api/profile/photo")
+async def api_profile_photo(req: AvatarReq, request: Request):
+    me = _require_user(request)
+    ext = (req.ext or "png").lower().lstrip(".")
+    if ext == "jpeg":
+        ext = "jpg"
+    if ext not in _IMG_EXTS:
+        raise HTTPException(400, "Unsupported image type")
+    try:
+        raw = base64.b64decode(req.data_b64)
+    except Exception:
+        raise HTTPException(400, "Could not decode the image.")
+    if len(raw) > MAX_AVATAR_BYTES:
+        raise HTTPException(400, "Image is too large.")
+    name = storage.save_profile_photo(me["id"], raw, ext)
+    if not name:
+        raise HTTPException(400, "Could not save the photo.")
+    auth.set_avatar(me["id"], f"/pfp/{name}")
+    return {"ok": True, "photo": f"/pfp/{name}", "user": auth.public_user(auth.get_user(me["id"]))}
+
+
+@app.delete("/api/profile/photo")
+async def api_profile_photo_clear(request: Request):
+    me = _require_user(request)
+    storage.delete_profile_photo(me["id"])
+    auth.set_avatar(me["id"], None)
+    return {"ok": True, "user": auth.public_user(auth.get_user(me["id"]))}
+
+
+@app.get("/api/users/{username}")
+async def api_user_profile(username: str, request: Request):
+    me = _require_user(request)
+    target = auth.find_user_by_username(username)
+    if not target:
+        raise HTTPException(404, "User not found.")
+    return _profile_view(target, me)
+
+
+@app.get("/api/users/{username}/followers")
+async def api_user_followers(username: str, request: Request):
+    return _follow_list(username, request, "followers")
+
+
+@app.get("/api/users/{username}/following")
+async def api_user_following(username: str, request: Request):
+    return _follow_list(username, request, "following")
+
+
+@app.post("/api/users/{username}/follow")
+async def api_follow(username: str, request: Request):
+    me = _require_user(request)
+    target = auth.find_user_by_username(username)
+    if not target:
+        raise HTTPException(404, "User not found.")
+    if target["id"] == me["id"]:
+        raise HTTPException(400, "You can't follow yourself.")
+    if not social.follow(me["id"], target["id"]):
+        raise HTTPException(400, "Can't follow this user.")
+    return {"ok": True, "following": True, "followers": len(social.followers(target["id"]))}
+
+
+@app.delete("/api/users/{username}/follow")
+async def api_unfollow(username: str, request: Request):
+    me = _require_user(request)
+    target = auth.find_user_by_username(username)
+    if not target:
+        raise HTTPException(404, "User not found.")
+    social.unfollow(me["id"], target["id"])
+    return {"ok": True, "following": False, "followers": len(social.followers(target["id"]))}
+
+
+@app.post("/api/users/{username}/block")
+async def api_block(username: str, request: Request):
+    me = _require_user(request)
+    target = auth.find_user_by_username(username)
+    if not target:
+        raise HTTPException(404, "User not found.")
+    if target["id"] == me["id"]:
+        raise HTTPException(400, "You can't block yourself.")
+    social.block(me["id"], target["id"])
+    return {"ok": True, "blocked": True}
+
+
+@app.delete("/api/users/{username}/block")
+async def api_unblock(username: str, request: Request):
+    me = _require_user(request)
+    target = auth.find_user_by_username(username)
+    if not target:
+        raise HTTPException(404, "User not found.")
+    social.unblock(me["id"], target["id"])
+    return {"ok": True, "blocked": False}
+
+
+@app.get("/api/favorites")
+async def api_favorites(request: Request):
+    me = _require_user(request)
+    cards_, stories_, refs = [], [], []
+    for f in social.list_favorites(me["id"]):
+        kind, ref = f.get("kind"), f.get("ref_id")
+        refs.append(f"{kind}:{ref}")
+        if kind == "card":
+            c = storage.shared_get("cards", ref)
+            if c and not c.get("hidden"):
+                cards_.append(_share_card_public(c, me["id"]))
+        elif kind == "story":
+            s = storage.get_story(ref)
+            if s:
+                stories_.append({"id": s.get("id"), "title": s.get("title", "Untitled")})
+    return {"cards": cards_, "stories": stories_, "refs": refs}
+
+
+@app.post("/api/favorites")
+async def api_favorite_add(req: FavoriteReq, request: Request):
+    me = _require_user(request)
+    kind = (req.kind or "").strip()
+    ref = (req.ref_id or "").strip()
+    if kind not in social.FAV_KINDS:
+        raise HTTPException(400, "Unknown favorite type.")
+    if kind == "card":
+        c = storage.shared_get("cards", ref)
+        if not c or c.get("hidden"):
+            raise HTTPException(404, "Card not found.")
+    else:  # a story must be your own (stories are per-user scoped)
+        if not storage.get_story(ref):
+            raise HTTPException(404, "Story not found.")
+    if not social.add_favorite(me["id"], kind, ref):
+        raise HTTPException(400, "Could not add favorite.")
+    return {"ok": True, "faved": True}
+
+
+@app.delete("/api/favorites/{kind}/{ref_id}")
+async def api_favorite_remove(kind: str, ref_id: str, request: Request):
+    me = _require_user(request)
+    social.remove_favorite(me["id"], kind, ref_id)
+    return {"ok": True, "faved": False}
+
+
 @app.get("/api/backup")
 async def backup():
     """Download every piece of local data (characters, stories, lorebooks,
@@ -2114,6 +2374,23 @@ async def serve_background(name: str, request: Request):
 async def serve_voice(name: str, request: Request):
     p = _media_file(storage.VOICES_DIR, name, request)
     if not p:
+        raise HTTPException(404, "Not found")
+    return FileResponse(str(p))
+
+
+@app.get("/pfp/{name}")
+async def serve_profile_photo(name: str, request: Request):
+    """Serve a user's profile photo. These are GLOBAL (shown on cross-user
+    profiles), so they bypass the per-user media scope — but only to signed-in
+    users. The <img> sends the session cookie, so this gate works for images."""
+    _require_user(request)
+    if "/" in name or "\\" in name or ".." in name:
+        raise HTTPException(404, "Not found")
+    stem, _, ext = name.partition(".")
+    if not storage.is_safe_id(stem) or ext.lower() not in _IMG_EXTS:
+        raise HTTPException(404, "Not found")
+    p = storage.profile_photo_dir() / name
+    if not p.exists() or not p.is_file():
         raise HTTPException(404, "Not found")
     return FileResponse(str(p))
 
