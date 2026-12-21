@@ -72,6 +72,8 @@ const api = {
   unfollow: (u) => jsend(`/api/users/${encodeURIComponent(u)}/follow`, "DELETE"),
   blockUser: (u) => jsend(`/api/users/${encodeURIComponent(u)}/block`, "POST"),
   unblockUser: (u) => jsend(`/api/users/${encodeURIComponent(u)}/block`, "DELETE"),
+  reportUser: (u, reason) => jsend(`/api/users/${encodeURIComponent(u)}/report`, "POST", { reason }),
+  adminUserReports: () => jget("/api/admin/user-reports"),
   favorites: () => jget("/api/favorites"),
   addFavorite: (kind, ref_id) => jsend("/api/favorites", "POST", { kind, ref_id }),
   removeFavorite: (kind, ref_id) => jsend(`/api/favorites/${kind}/${encodeURIComponent(ref_id)}`, "DELETE"),
@@ -2547,7 +2549,8 @@ function renderProfile(p) {
   const actions = p.is_me
     ? `<button class="primary" id="pf-edit">✎ Edit profile</button>`
     : `<button class="primary follow-btn${p.is_following ? " following" : ""}" id="pf-follow">${p.is_following ? "✓ Following" : "+ Follow"}</button>` +
-      `<button class="ghost" id="pf-block">${p.blocked_by_me ? "Unblock" : "Block"}</button>`;
+      `<button class="ghost" id="pf-block">${p.blocked_by_me ? "Unblock" : "Block"}</button>` +
+      `<button class="ghost" id="pf-report">⚑ Report</button>`;
   const chips = (arr, make) => arr.map(make).join("");
   const cardChip = (x) => { const pv = x.preview || {}; return `<div class="fav-chip"><span class="fc-emoji">${escapeHtml(pv.avatar || "🎭")}</span><span class="fc-title">${escapeHtml(x.title || "Untitled")}</span><span class="fc-by">by ${escapeHtml(x.author || "?")}</span></div>`; };
   const favCards = p.favorites_cards || [], favStories = p.favorites_stories || [], pub = p.published || [];
@@ -2596,6 +2599,13 @@ function renderProfile(p) {
         else { if (!confirm(`Block @${p.username}? They won't be able to see your profile or follow you.`)) return; await api.blockUser(p.username); }
         openProfile(p.username);
       } catch (e) { showToast("⚠️ " + (e.message || "")); }
+    };
+    const _pfRep = $("#pf-report");
+    if (_pfRep) _pfRep.onclick = async () => {
+      const reason = prompt(`Report @${p.username}? Add a reason (optional) — this flags them for the operator to review.`);
+      if (reason === null) return;
+      try { await api.reportUser(p.username, reason || ""); showToast("✓ Reported — thanks for flagging."); }
+      catch (e) { showToast("⚠️ " + (e.message || "")); }
     };
   }
 }
@@ -3306,7 +3316,33 @@ async function createInviteFlow() {
 async function openAdmin() {
   $("#admin-peek").classList.add("hidden");
   $("#admin-modal").classList.remove("hidden");
-  await Promise.all([renderAdminUsers(), renderAdminInvites(), renderAdminContacts(), renderAdminShare()]);
+  await Promise.all([renderAdminUsers(), renderAdminInvites(), renderAdminContacts(), renderAdminShare(), renderAdminUserReports()]);
+}
+
+async function renderAdminUserReports() {
+  const box = $("#admin-user-reports"); const head = $("#admin-user-reports-head");
+  if (!box) return;
+  box.textContent = "Loading…";
+  try {
+    const reps = (await api.adminUserReports()).reports || [];
+    if (head) head.textContent = "User reports" + (reps.length ? ` · ${reps.length}` : "");
+    box.innerHTML = reps.length ? "" : "No user reports.";
+    reps.forEach((r) => {
+      const row = document.createElement("div"); row.className = "admin-row";
+      const when = r.created ? new Date(r.created * 1000).toLocaleString() : "";
+      row.innerHTML =
+        `<div class="admin-row-main"><b>@${escapeHtml(r.target_username || "?")}</b>` +
+        `<div class="admin-row-sub">reported by @${escapeHtml(r.by || "?")}${when ? " · " + escapeHtml(when) : ""}</div>` +
+        (r.reason ? `<div class="admin-msg-body">${escapeHtml(r.reason)}</div>` : "") + `</div>`;
+      const acts = document.createElement("div"); acts.className = "admin-row-acts";
+      const view = document.createElement("button");
+      view.className = "mini"; view.textContent = "👤"; view.title = "View profile";
+      view.onclick = () => { $("#admin-modal").classList.add("hidden"); openProfile(r.target_username); };
+      acts.appendChild(view);
+      row.appendChild(acts);
+      box.appendChild(row);
+    });
+  } catch (e) { box.textContent = "⚠️ " + e.message; }
 }
 
 async function renderAdminShare() {

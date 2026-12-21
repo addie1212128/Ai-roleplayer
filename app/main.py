@@ -2190,6 +2190,30 @@ async def api_unblock(username: str, request: Request):
     return {"ok": True, "blocked": False}
 
 
+@app.post("/api/users/{username}/report")
+async def api_report_user(username: str, req: ReportReq, request: Request):
+    """Flag a user/profile for the operator to review."""
+    me = _require_user(request)
+    target = auth.find_user_by_username(username)
+    if not target:
+        raise HTTPException(404, "User not found.")
+    if target["id"] == me["id"]:
+        raise HTTPException(400, "You can't report yourself.")
+    rid = storage.new_id()
+    storage.shared_save("user_reports", rid, {
+        "id": rid, "target_uid": target["id"], "target_username": target.get("username"),
+        "reason": (req.reason or "").strip()[:1000], "by": me.get("username"),
+        "created": time.time()})
+    return {"ok": True}
+
+
+@app.get("/api/admin/user-reports")
+async def api_admin_user_reports(request: Request):
+    _require_admin(request)
+    reps = sorted(storage.shared_list("user_reports"), key=lambda r: r.get("created", 0), reverse=True)
+    return {"reports": reps}
+
+
 @app.get("/api/favorites")
 async def api_favorites(request: Request):
     me = _require_user(request)

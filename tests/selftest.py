@@ -2420,6 +2420,13 @@ def test_social():
     check("pw: user logs in with admin-set password",
           TestClient(main.app).post("/api/login", json={"username": "socib", "password": "resetpw99"}).status_code == 200)
 
+    # report a user → admin moderation queue
+    check("report: can't report self", ca.post("/api/users/socia/report", json={"reason": "x"}).status_code == 400)
+    check("report: report ok", ca.post("/api/users/socib/report", json={"reason": "spam"}).status_code == 200)
+    check("report: admin sees the report",
+          any(r.get("target_username") == "socib" for r in cadmin.get("/api/admin/user-reports").json()["reports"]))
+    check("report: non-admin can't read reports", ca.get("/api/admin/user-reports").status_code == 403)
+
 
 def main():
     print("Running AI Roleplayer backend self-test...\n")
