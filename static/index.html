@@ -63,6 +63,7 @@
       <div id="account-bar" class="account-bar hidden">
         <span id="account-who" class="account-who"></span>
         <span class="account-actions">
+          <button id="profile-btn" class="mini" title="Your profile">👤</button>
           <button id="admin-btn" class="mini" title="Admin dashboard" style="display:none">🛠️</button>
           <button id="invite-btn" class="mini" title="Create an invite code for a tester">🎟️</button>
           <button id="logout-btn" class="mini" title="Log out">⎋</button>
@@ -805,6 +806,41 @@
       <div id="community-grid" class="hub-grid community-grid"></div>
       <div id="community-empty" class="hint hidden" style="text-align:center; padding:24px">No cards shared yet — be the first! Open a character and hit “Share to community”.</div>
       <div class="modal-actions"><span class="spacer"></span><button id="community-close" class="ghost">Close</button></div>
+    </div>
+  </div>
+
+  <!-- hidden input for profile-photo upload -->
+  <input id="profile-photo-file" type="file" accept=".png,.jpg,.jpeg,.gif,.webp" class="hidden" />
+
+  <!-- Profile page (your own or another user's) — rendered in JS -->
+  <div id="profile-modal" class="modal hidden">
+    <div class="modal-card wide" id="profile-card"></div>
+  </div>
+
+  <!-- Edit your profile -->
+  <div id="profile-edit-modal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head"><h3>Edit profile</h3></div>
+      <div class="pe-photo-row">
+        <div id="pe-photo" class="pe-photo">👤</div>
+        <div class="pe-photo-acts">
+          <button id="pe-photo-btn" class="ghost">Change photo</button>
+          <button id="pe-photo-clear" class="ghost">Remove</button>
+        </div>
+      </div>
+      <label class="field"><span>Display name</span><input id="pe-name" type="text" maxlength="40" placeholder="Shown on your profile" autocapitalize="off" /></label>
+      <label class="field"><span>Bio</span><textarea id="pe-bio" rows="4" maxlength="500" placeholder="Tell people about yourself…"></textarea></label>
+      <label class="inline" style="gap:8px; margin-top:6px"><input type="checkbox" id="pe-hidden" style="width:auto" /> Hide my profile from other users</label>
+      <div class="modal-actions"><button id="pe-cancel" class="ghost">Cancel</button><span class="spacer"></span><button id="pe-save" class="primary">Save</button></div>
+    </div>
+  </div>
+
+  <!-- Followers / following list -->
+  <div id="follow-list-modal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head"><h3 id="follow-list-title">Followers</h3></div>
+      <div id="follow-list" class="follow-list"></div>
+      <div class="modal-actions"><span class="spacer"></span><button id="follow-list-close" class="ghost">Close</button></div>
     </div>
   </div>
 

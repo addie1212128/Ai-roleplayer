@@ -57,6 +57,21 @@ const api = {
   deleteContact: (id) => jsend(`/api/admin/contacts/${encodeURIComponent(id)}`, "DELETE"),
   adminShare: () => jget("/api/admin/share"),
   adminShareHide: (id) => jsend(`/api/admin/share/${encodeURIComponent(id)}/hide`, "POST"),
+  // profiles & social (account page)
+  myProfile: () => jget("/api/profile"),
+  editProfile: (b) => jsend("/api/profile", "PUT", b),
+  uploadProfilePhoto: (data_b64, ext) => jsend("/api/profile/photo", "POST", { data_b64, ext }),
+  clearProfilePhoto: () => jsend("/api/profile/photo", "DELETE"),
+  userProfile: (u) => jget(`/api/users/${encodeURIComponent(u)}`),
+  followersOf: (u) => jget(`/api/users/${encodeURIComponent(u)}/followers`),
+  followingOf: (u) => jget(`/api/users/${encodeURIComponent(u)}/following`),
+  follow: (u) => jsend(`/api/users/${encodeURIComponent(u)}/follow`, "POST"),
+  unfollow: (u) => jsend(`/api/users/${encodeURIComponent(u)}/follow`, "DELETE"),
+  blockUser: (u) => jsend(`/api/users/${encodeURIComponent(u)}/block`, "POST"),
+  unblockUser: (u) => jsend(`/api/users/${encodeURIComponent(u)}/block`, "DELETE"),
+  favorites: () => jget("/api/favorites"),
+  addFavorite: (kind, ref_id) => jsend("/api/favorites", "POST", { kind, ref_id }),
+  removeFavorite: (kind, ref_id) => jsend(`/api/favorites/${kind}/${encodeURIComponent(ref_id)}`, "DELETE"),
   characters: () => jget("/api/characters"),
   saveCharacter: (c) => jsend(c.id ? `/api/characters/${c.id}` : "/api/characters", c.id ? "PUT" : "POST", c),
   deleteCharacter: (id) => fetch(`/api/characters/${id}`, { method: "DELETE", headers: authH() }),
@@ -1274,6 +1289,9 @@ function renderStories() {
       actions: [
         { label: s.pinned ? "★" : "☆", title: s.pinned ? "Unpin" : "Pin to top", cls: s.pinned ? "pin on" : "pin",
           fn: async () => { await api.storyMeta(s.id, { pinned: !s.pinned }); await refreshStories(); } },
+        ...(state.accounts && state.me ? [{ label: isFaved("story", s.id) ? "⭐" : "☆",
+          title: isFaved("story", s.id) ? "Unfavorite" : "Favorite", cls: isFaved("story", s.id) ? "fav on" : "fav",
+          fn: async () => { await toggleFavorite("story", s.id); renderStories(); } }] : []),
         { label: "⤓", title: "Export JSON", fn: () => window.open(`/api/stories/${s.id}/export${tokenQ()}`, "_blank") },
         { label: "📝", title: "Export transcript (.md)", fn: () => window.open(`/api/stories/${s.id}/transcript${tokenQ()}`, "_blank") },
         { label: "🗑", title: "Delete", cls: "del", fn: async () => {
@@ -2409,7 +2427,7 @@ function renderCommunityCards() {
       `<div class="st-top"><span class="st-emoji">${escapeHtml(pv.avatar || "🎭")}</span>` +
       `<span class="st-genre">${escapeHtml(c.genre || (c.has_world ? "World" : "Character"))}</span></div>` +
       `<div class="hc-title">${escapeHtml(c.title || "Untitled")}${c.nsfw ? ` <span class="tag warn">18+</span>` : ""}</div>` +
-      `<div class="cc-author">by ${escapeHtml(c.author || "anonymous")} · ⇩ ${c.clones || 0}</div>` +
+      `<div class="cc-author">by <span class="cc-author-link link" data-author="${escapeHtml(c.author || "")}">${escapeHtml(c.author || "anonymous")}</span> · ⇩ ${c.clones || 0}</div>` +
       `<div class="hc-sub">${escapeHtml(c.blurb || pv.description || "")}</div>`;
     const acts = document.createElement("div");
     acts.className = "cc-acts";
@@ -2417,6 +2435,13 @@ function renderCommunityCards() {
     clone.className = "primary"; clone.textContent = "⇩ Clone";
     clone.onclick = () => cloneSharedCard(c.id, clone);
     acts.appendChild(clone);
+    const fav = document.createElement("button");
+    fav.className = "ghost cc-fav"; fav.textContent = isFaved("card", c.id) ? "⭐" : "☆";
+    fav.title = isFaved("card", c.id) ? "Unfavorite" : "Favorite";
+    fav.onclick = async () => { const on = await toggleFavorite("card", c.id, fav); fav.textContent = on ? "⭐" : "☆"; fav.title = on ? "Unfavorite" : "Favorite"; };
+    acts.appendChild(fav);
+    const al = card.querySelector(".cc-author-link");
+    if (al && c.author) al.onclick = () => openProfile(c.author);
     if (c.mine) {
       const un = document.createElement("button");
       un.className = "ghost"; un.textContent = "Unpublish";
@@ -2461,6 +2486,164 @@ async function unpublishSharedCard(id) {
     renderCommunityCards();
     showToast("✓ Unpublished.");
   } catch (e) { showToast("⚠️ Couldn't unpublish — " + (e.message || "")); }
+}
+
+// ---------- Profile / social (account page) ----------
+state.favRefs = new Set();        // "kind:ref_id" the current user has favorited
+state._editPhoto = undefined;     // undefined=unchanged, null=clear, string=new data-uri
+
+async function loadFavorites() {
+  if (!(state.accounts && state.me)) { state.favRefs = new Set(); return; }
+  try { const f = await api.favorites(); state.favRefs = new Set(f.refs || []); }
+  catch { state.favRefs = new Set(); }
+}
+function isFaved(kind, ref) { return state.favRefs.has(kind + ":" + ref); }
+async function toggleFavorite(kind, ref, btn) {
+  const on = isFaved(kind, ref);
+  if (btn) btn.disabled = true;
+  try {
+    if (on) { await api.removeFavorite(kind, ref); state.favRefs.delete(kind + ":" + ref); }
+    else { await api.addFavorite(kind, ref); state.favRefs.add(kind + ":" + ref); }
+  } catch (e) { showToast("⚠️ " + (e.message || "Couldn't update favorite")); return on; }
+  finally { if (btn) btn.disabled = false; }
+  return !on;
+}
+
+async function openProfile(username) {
+  const card = $("#profile-card");
+  card.innerHTML = `<div class="hint" style="padding:20px">Loading…</div>`;
+  $("#profile-modal").classList.remove("hidden");
+  try {
+    const mine = !username || (state.me && username === state.me.username);
+    renderProfile(mine ? await api.myProfile() : await api.userProfile(username));
+  } catch (e) {
+    card.innerHTML = `<div class="modal-head"><h3>Profile</h3></div>` +
+      `<p class="profile-empty">⚠️ ${escapeHtml(e.message || "Couldn't load this profile.")}</p>` +
+      `<div class="modal-actions"><span class="spacer"></span><button class="ghost" id="pf-close">Close</button></div>`;
+    $("#pf-close").onclick = () => $("#profile-modal").classList.add("hidden");
+  }
+}
+
+function renderProfile(p) {
+  const card = $("#profile-card");
+  state._profile = p;
+  const close = `<div class="modal-actions"><span class="spacer"></span><button class="ghost" id="pf-close">Close</button></div>`;
+  if (p.hidden) {
+    card.innerHTML = `<div class="profile-card-body"><div class="profile-head">` +
+      `<div class="pfp-big">👤</div><div class="profile-identity"><h2>${escapeHtml(p.display_name || p.username)}</h2>` +
+      `<div class="handle">@${escapeHtml(p.username)}</div></div></div>` +
+      `<p class="profile-empty">🔒 This profile is private.</p>` +
+      (p.blocked_by_me ? `<div class="profile-actions"><button class="ghost" id="pf-unblock">Unblock</button></div>` : "") +
+      close + `</div>`;
+    $("#pf-close").onclick = () => $("#profile-modal").classList.add("hidden");
+    const ub = $("#pf-unblock"); if (ub) ub.onclick = async () => { try { await api.unblockUser(p.username); openProfile(p.username); } catch (e) { showToast("⚠️ " + e.message); } };
+    return;
+  }
+  const c = p.counts || {};
+  const photo = p.photo ? `<img src="${escapeHtml(p.photo)}" alt="" />` : "👤";
+  const actions = p.is_me
+    ? `<button class="primary" id="pf-edit">✎ Edit profile</button>`
+    : `<button class="primary follow-btn${p.is_following ? " following" : ""}" id="pf-follow">${p.is_following ? "✓ Following" : "+ Follow"}</button>` +
+      `<button class="ghost" id="pf-block">${p.blocked_by_me ? "Unblock" : "Block"}</button>`;
+  const chips = (arr, make) => arr.map(make).join("");
+  const cardChip = (x) => { const pv = x.preview || {}; return `<div class="fav-chip"><span class="fc-emoji">${escapeHtml(pv.avatar || "🎭")}</span><span class="fc-title">${escapeHtml(x.title || "Untitled")}</span><span class="fc-by">by ${escapeHtml(x.author || "?")}</span></div>`; };
+  const favCards = p.favorites_cards || [], favStories = p.favorites_stories || [], pub = p.published || [];
+  let favHtml = "";
+  if (favCards.length || favStories.length) {
+    favHtml = `<div class="profile-section"><h4>⭐ Favorites</h4><div class="fav-chip-row">` +
+      chips(favCards, cardChip) +
+      chips(favStories, (s) => `<div class="fav-chip"><span class="fc-emoji">📖</span><span class="fc-title">${escapeHtml(s.title || "Untitled")}</span><span class="fc-by">your story</span></div>`) +
+      `</div></div>`;
+  } else if (p.is_me) {
+    favHtml = `<div class="profile-section"><h4>⭐ Favorites</h4><p class="profile-empty">No favorites yet — tap ☆ on a story or a community card to add one.</p></div>`;
+  }
+  const pubHtml = pub.length
+    ? `<div class="profile-section"><h4>🌐 Published (${pub.length})</h4><div class="fav-chip-row">` +
+      chips(pub, (x) => { const pv = x.preview || {}; return `<div class="fav-chip"><span class="fc-emoji">${escapeHtml(pv.avatar || "🎭")}</span><span class="fc-title">${escapeHtml(x.title || "Untitled")}</span><span class="fc-by">⇩ ${x.clones || 0}</span></div>`; }) +
+      `</div></div>`
+    : "";
+  card.innerHTML = `<div class="profile-card-body">` +
+    `<div class="profile-head"><div class="pfp-big">${photo}</div>` +
+    `<div class="profile-identity"><h2>${escapeHtml(p.display_name || p.username)}</h2>` +
+    `<div class="handle">@${escapeHtml(p.username)}${p.role === "admin" ? ' · <span class="tag">admin</span>' : ""}</div>` +
+    (p.bio ? `<p class="profile-bio">${escapeHtml(p.bio)}</p>` : "") + `</div></div>` +
+    `<div class="profile-stats">` +
+    `<div class="stat clickable" id="pf-followers"><b>${c.followers || 0}</b><span>Followers</span></div>` +
+    `<div class="stat clickable" id="pf-following"><b>${c.following || 0}</b><span>Following</span></div>` +
+    `<div class="stat"><b>${c.interactions || 0}</b><span>Interactions</span></div>` +
+    `<div class="stat"><b>${c.stories || 0}</b><span>Stories</span></div></div>` +
+    `<div class="profile-actions">${actions}</div>` + favHtml + pubHtml + close + `</div>`;
+  $("#pf-close").onclick = () => $("#profile-modal").classList.add("hidden");
+  $("#pf-followers").onclick = () => openFollowList(p.username, "followers");
+  $("#pf-following").onclick = () => openFollowList(p.username, "following");
+  if (p.is_me) {
+    $("#pf-edit").onclick = () => openEditProfile();
+  } else {
+    $("#pf-follow").onclick = async () => {
+      try {
+        const r = p.is_following ? await api.unfollow(p.username) : await api.follow(p.username);
+        p.is_following = !p.is_following;
+        if (r && r.followers != null) p.counts.followers = r.followers;
+        renderProfile(p);
+      } catch (e) { showToast("⚠️ " + (e.message || "Couldn't update follow")); }
+    };
+    $("#pf-block").onclick = async () => {
+      try {
+        if (p.blocked_by_me) { await api.unblockUser(p.username); }
+        else { if (!confirm(`Block @${p.username}? They won't be able to see your profile or follow you.`)) return; await api.blockUser(p.username); }
+        openProfile(p.username);
+      } catch (e) { showToast("⚠️ " + (e.message || "")); }
+    };
+  }
+}
+
+async function openFollowList(username, which) {
+  $("#follow-list-title").textContent = which === "following" ? "Following" : "Followers";
+  const box = $("#follow-list"); box.innerHTML = `<div class="hint">Loading…</div>`;
+  $("#follow-list-modal").classList.remove("hidden");
+  try {
+    const r = which === "following" ? await api.followingOf(username) : await api.followersOf(username);
+    const users = r.users || [];
+    box.innerHTML = users.length ? "" : `<div class="profile-empty">Nobody yet.</div>`;
+    for (const u of users) {
+      const row = document.createElement("div"); row.className = "fu-row";
+      row.innerHTML = `<div class="fu-ava">${u.photo ? `<img src="${escapeHtml(u.photo)}" alt="" />` : "👤"}</div>` +
+        `<div class="fu-name"><b>${escapeHtml(u.display_name || u.username)}</b><span>@${escapeHtml(u.username)}</span></div>`;
+      row.onclick = () => { $("#follow-list-modal").classList.add("hidden"); openProfile(u.username); };
+      box.appendChild(row);
+    }
+  } catch (e) { box.innerHTML = `<div class="profile-empty">⚠️ ${escapeHtml(e.message || "")}</div>`; }
+}
+
+function _renderEditPhoto(photo) { $("#pe-photo").innerHTML = photo ? `<img src="${escapeHtml(photo)}" alt="" />` : "👤"; }
+function openEditProfile() {
+  const me = state.me || {}, p = state._profile || {};
+  const dn = (me.display_name && me.display_name !== me.username) ? me.display_name
+    : (p.display_name && p.display_name !== p.username ? p.display_name : "");
+  $("#pe-name").value = dn;
+  $("#pe-bio").value = (p.bio != null ? p.bio : me.bio) || "";
+  $("#pe-hidden").checked = !!(p.profile_hidden || me.profile_hidden);
+  state._editPhoto = undefined;
+  _renderEditPhoto(me.avatar_image || p.photo);
+  $("#profile-edit-modal").classList.remove("hidden");
+}
+async function saveProfile() {
+  const btn = $("#pe-save"); btn.disabled = true;
+  try {
+    await api.editProfile({ display_name: $("#pe-name").value, bio: $("#pe-bio").value, hidden: $("#pe-hidden").checked });
+    if (state._editPhoto === null) { await api.clearProfilePhoto(); }
+    else if (typeof state._editPhoto === "string") {
+      const [meta, b64] = state._editPhoto.split(",");
+      const ext = ((meta.match(/image\/(\w+)/) || [, "png"])[1] || "png").toLowerCase();
+      await api.uploadProfilePhoto(b64, ext);
+    }
+    const me = await api.me(); state.me = me.user || state.me;
+    updateAccountBar();
+    $("#profile-edit-modal").classList.add("hidden");
+    showToast("✓ Profile saved");
+    openProfile();
+  } catch (e) { showToast("⚠️ " + (e.message || "Couldn't save profile")); }
+  finally { btn.disabled = false; }
 }
 
 // Publish the character currently open in the editor.
@@ -2792,6 +2975,25 @@ function init() {
   $("#obj-add-input").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("#obj-add-btn").click(); } });
   bindModal("#objectives-modal", []);
 
+  // profile / social
+  bindModal("#profile-modal", []);                          // pf-close wired per-render; backdrop closes
+  bindModal("#profile-edit-modal", ["#pe-cancel"]);
+  bindModal("#follow-list-modal", ["#follow-list-close"]);
+  const _pfBtn = $("#profile-btn"); if (_pfBtn) _pfBtn.onclick = () => openProfile();
+  const _accWho = $("#account-who");
+  if (_accWho) { _accWho.style.cursor = "pointer"; _accWho.title = "Your profile"; _accWho.onclick = () => openProfile(); }
+  const _peSave = $("#pe-save"); if (_peSave) _peSave.onclick = saveProfile;
+  const _pePick = $("#pe-photo-btn"); if (_pePick) _pePick.onclick = () => $("#profile-photo-file").click();
+  const _peClear = $("#pe-photo-clear"); if (_peClear) _peClear.onclick = () => { state._editPhoto = null; _renderEditPhoto(null); };
+  const _ppf = $("#profile-photo-file");
+  if (_ppf) _ppf.onchange = () => {
+    const f = _ppf.files && _ppf.files[0]; if (!f) return;
+    const rd = new FileReader();
+    rd.onload = () => { state._editPhoto = rd.result; _renderEditPhoto(rd.result); };
+    rd.readAsDataURL(f);
+    _ppf.value = "";
+  };
+
   // settings drawer
   $("#settings-btn").onclick = openSettings;
   $("#settings-cancel").onclick = () => $("#settings-modal").classList.add("hidden");
@@ -2948,6 +3150,7 @@ function init() {
 
 async function loadInitialData() {
   await refreshModels();
+  await loadFavorites();   // so story / community stars render correct on first paint
   await Promise.all([refreshCharacters(), refreshStories(), refreshPersonas(), refreshLorebooks(), refreshItems(), refreshGroups(), refreshLocations(), refreshStarters()]);
   renderHub();
 }
