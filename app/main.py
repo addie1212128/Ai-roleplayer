@@ -2067,6 +2067,33 @@ async def api_profile_photo_clear(request: Request):
     return {"ok": True, "user": auth.public_user(auth.get_user(me["id"]))}
 
 
+@app.get("/api/users")
+async def api_search_users(request: Request, q: str = ""):
+    """Find people to follow. Empty q → suggestions (most-followed). Matches
+    username or display name. Skips yourself, hidden profiles, and blocks."""
+    me = _require_user(request)
+    vid = me["id"]
+    query = (q or "").strip().lower()
+    out = []
+    for u in auth.list_users():
+        uid = u.get("id")
+        if not uid or uid == vid or u.get("profile_hidden") or u.get("suspended"):
+            continue
+        if social.blocked_between(vid, uid):
+            continue
+        if query and query not in (u.get("username") or "").lower() \
+                and query not in (u.get("display_name") or "").lower():
+            continue
+        row = _mini_user(u, vid)
+        row["followers"] = len(social.followers(uid))
+        out.append(row)
+    if query:
+        out.sort(key=lambda x: (x.get("username") or "").lower())
+    else:  # browsing with no query → surface the most-followed first
+        out.sort(key=lambda x: x.get("followers", 0), reverse=True)
+    return {"users": out[:30]}
+
+
 @app.get("/api/users/{username}")
 async def api_user_profile(username: str, request: Request):
     me = _require_user(request)

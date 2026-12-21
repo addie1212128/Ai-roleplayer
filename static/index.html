@@ -64,6 +64,7 @@
         <span id="account-who" class="account-who"></span>
         <span class="account-actions">
           <button id="profile-btn" class="mini" title="Your profile">👤</button>
+          <button id="people-btn" class="mini" title="Find people">🔍</button>
           <button id="admin-btn" class="mini" title="Admin dashboard" style="display:none">🛠️</button>
           <button id="invite-btn" class="mini" title="Create an invite code for a tester">🎟️</button>
           <button id="logout-btn" class="mini" title="Log out">⎋</button>
@@ -841,6 +842,16 @@
       <div class="modal-head"><h3 id="follow-list-title">Followers</h3></div>
       <div id="follow-list" class="follow-list"></div>
       <div class="modal-actions"><span class="spacer"></span><button id="follow-list-close" class="ghost">Close</button></div>
+    </div>
+  </div>
+
+  <!-- Find people -->
+  <div id="people-modal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head"><h3>🔍 Find people</h3></div>
+      <input id="people-search" type="text" placeholder="Search by name or @username…" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" />
+      <div id="people-list" class="follow-list"></div>
+      <div class="modal-actions"><span class="spacer"></span><button id="people-close" class="ghost">Close</button></div>
     </div>
   </div>
 

@@ -2390,6 +2390,19 @@ def test_social():
     check("social: owner still sees own hidden profile", cb.get("/api/profile").json().get("is_me") is True)
     cb.put("/api/profile", json={"hidden": False})
 
+    # user search / discovery
+    res = ca.get("/api/users?q=soci").json()["users"]
+    check("social: search finds a matching user", any(u["username"] == "socib" for u in res))
+    check("social: search excludes self", not any(u["username"] == "socia" for u in res))
+    cb.put("/api/profile", json={"hidden": True})
+    check("social: search excludes hidden profiles",
+          not any(u["username"] == "socib" for u in ca.get("/api/users?q=socib").json()["users"]))
+    cb.put("/api/profile", json={"hidden": False})
+    cb.post("/api/users/socia/block")
+    check("social: search excludes users who blocked you",
+          not any(u["username"] == "socib" for u in ca.get("/api/users?q=socib").json()["users"]))
+    cb.delete("/api/users/socia/block")
+
 
 def main():
     print("Running AI Roleplayer backend self-test...\n")

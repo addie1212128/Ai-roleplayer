@@ -62,6 +62,7 @@ const api = {
   editProfile: (b) => jsend("/api/profile", "PUT", b),
   uploadProfilePhoto: (data_b64, ext) => jsend("/api/profile/photo", "POST", { data_b64, ext }),
   clearProfilePhoto: () => jsend("/api/profile/photo", "DELETE"),
+  searchUsers: (q) => jget(`/api/users?q=${encodeURIComponent(q || "")}`),
   userProfile: (u) => jget(`/api/users/${encodeURIComponent(u)}`),
   followersOf: (u) => jget(`/api/users/${encodeURIComponent(u)}/followers`),
   followingOf: (u) => jget(`/api/users/${encodeURIComponent(u)}/following`),
@@ -2615,6 +2616,48 @@ async function openFollowList(username, which) {
   } catch (e) { box.innerHTML = `<div class="profile-empty">⚠️ ${escapeHtml(e.message || "")}</div>`; }
 }
 
+// --- find people (search / discovery) ---
+let _peopleTimer = null;
+async function openPeople() {
+  $("#people-modal").classList.remove("hidden");
+  const inp = $("#people-search"); if (inp) inp.value = "";
+  await runPeopleSearch("");
+  if (inp) inp.focus();
+}
+async function runPeopleSearch(q) {
+  const box = $("#people-list"); box.innerHTML = `<div class="hint">Searching…</div>`;
+  try { renderPeopleRows((await api.searchUsers(q)).users || [], q); }
+  catch (e) { box.innerHTML = `<div class="profile-empty">⚠️ ${escapeHtml(e.message || "")}</div>`; }
+}
+function renderPeopleRows(users, q) {
+  const box = $("#people-list"); box.innerHTML = "";
+  if (!users.length) {
+    box.innerHTML = `<div class="profile-empty">${q ? "No one matches “" + escapeHtml(q) + "”." : "No one to show yet."}</div>`;
+    return;
+  }
+  for (const u of users) {
+    const row = document.createElement("div"); row.className = "fu-row";
+    row.innerHTML = `<div class="fu-ava">${u.photo ? `<img src="${escapeHtml(u.photo)}" alt="" />` : "👤"}</div>` +
+      `<div class="fu-name"><b>${escapeHtml(u.display_name || u.username)}</b><span>@${escapeHtml(u.username)}</span></div>` +
+      `<span class="fu-followers">${u.followers || 0} followers</span>`;
+    const fb = document.createElement("button");
+    fb.className = "follow-btn" + (u.is_following ? " following" : "");
+    fb.textContent = u.is_following ? "✓ Following" : "+ Follow";
+    fb.onclick = async (e) => {
+      e.stopPropagation();
+      try {
+        if (u.is_following) { await api.unfollow(u.username); u.is_following = false; }
+        else { await api.follow(u.username); u.is_following = true; }
+        fb.className = "follow-btn" + (u.is_following ? " following" : "");
+        fb.textContent = u.is_following ? "✓ Following" : "+ Follow";
+      } catch (err) { showToast("⚠️ " + (err.message || "")); }
+    };
+    row.appendChild(fb);
+    row.onclick = () => { $("#people-modal").classList.add("hidden"); openProfile(u.username); };
+    box.appendChild(row);
+  }
+}
+
 function _renderEditPhoto(photo) { $("#pe-photo").innerHTML = photo ? `<img src="${escapeHtml(photo)}" alt="" />` : "👤"; }
 function openEditProfile() {
   const me = state.me || {}, p = state._profile || {};
@@ -2993,6 +3036,13 @@ function init() {
     rd.readAsDataURL(f);
     _ppf.value = "";
   };
+  const _peopleBtn = $("#people-btn"); if (_peopleBtn) _peopleBtn.onclick = () => openPeople();
+  bindModal("#people-modal", ["#people-close"]);
+  const _peopleInp = $("#people-search");
+  if (_peopleInp) _peopleInp.addEventListener("input", () => {
+    clearTimeout(_peopleTimer);
+    _peopleTimer = setTimeout(() => runPeopleSearch(_peopleInp.value), 250);
+  });
 
   // settings drawer
   $("#settings-btn").onclick = openSettings;

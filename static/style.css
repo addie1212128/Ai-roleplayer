@@ -743,3 +743,12 @@ body.dragging-item .item-folder-new { display: block; }
 .cc-author.link:hover { color: var(--accent); text-decoration: underline; }
 .cc-fav, .list-item .act.fav.on { color: var(--gold); }
 .cc-acts .cc-fav { background: none; border: 1px solid var(--border); border-radius: 8px; }
+
+/* People search / discovery */
+#people-search { width: 100%; box-sizing: border-box; padding: 11px 13px; border-radius: 12px;
+  border: 1px solid var(--border); background: var(--panel-2); color: var(--text); font-size: 15px; margin-bottom: 10px; }
+#people-search:focus { outline: none; border-color: var(--accent); }
+.fu-row .follow-btn { flex: none; padding: 6px 13px; font-size: 13px; border-radius: 9px;
+  border: none; background: var(--accent); color: #fff; cursor: pointer; }
+.fu-row .follow-btn.following { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); }
+.fu-row .fu-followers { color: var(--muted); font-size: 12px; flex: none; margin-right: 6px; }
