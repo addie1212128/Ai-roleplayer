@@ -263,7 +263,9 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 #chat-title { display: flex; align-items: center; gap: 10px; font-size: 17px; font-weight: 600; min-width: 0; }
 #chat-title #active-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #active-avatar { font-size: 22px; }
-.header-actions { display: flex; align-items: center; gap: 8px; flex: none; flex-wrap: wrap; justify-content: flex-end; }
+/* flex: 1 1 auto + min-width:0 lets the action row shrink so its own flex-wrap
+   actually wraps the buttons on a phone instead of overflowing the viewport. */
+.header-actions { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; flex-wrap: wrap; justify-content: flex-end; }
 .ctx-meter { font-size: 12px; color: var(--muted); background: var(--panel-2); padding: 4px 8px; border-radius: 6px; }
 .ctx-meter.warn { color: #ffd9a0; }
 .ctx-meter.over { color: var(--danger); }
