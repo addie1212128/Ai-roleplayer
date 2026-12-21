@@ -2717,3 +2717,11 @@ async def terms_page():
 async def contact_page():
     # Standalone contact form; posts to /api/contact.
     return FileResponse(STATIC / "contact.html")
+
+
+@app.get("/inbox")
+async def inbox_page():
+    # Operator-only triage inbox for contact messages (separates UX/UI-design
+    # pitches from help requests). The page shell is public; its data comes from
+    # /api/admin/contacts, which is admin-session gated, so non-admins see nothing.
+    return FileResponse(STATIC / "inbox.html")

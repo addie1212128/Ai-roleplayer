@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark light" />
+  <title>LANTERN — Messages</title>
+  <meta name="description" content="Operator inbox for LANTERN contact messages." />
+  <meta name="robots" content="noindex" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' fill='none'><path d='M13 4h6M16 4v3M9 25h14' stroke='%239a6cf5' stroke-width='2' stroke-linecap='round'/><path d='M10 10c0-1.5 2.7-3 6-3s6 1.5 6 3v12c0 1.5-2.7 3-6 3s-6-1.5-6-3V10z' stroke='%239a6cf5' stroke-width='2'/><path d='M16 11c2.2 1.6 2.2 5.4 0 7-2.2-1.6-2.2-5.4 0-7z' fill='%23e8b06a'/></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&display=swap" rel="stylesheet" />
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("rp-theme");
+        if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
+      } catch (e) {}
+    })();
+  </script>
+  <style>
+    :root{
+      --bg:#0e0a17; --panel:#191224; --panel-2:#241a35; --border:#302647;
+      --text:#ece8f6; --muted:#9f96bb; --accent:#9a6cf5; --accent-2:#7a5cf0;
+      --gold:#e8b06a; --danger:#e5577a; --ok:#5fcf8e; --radius:14px; --brand-font:"Cinzel",Georgia,"Times New Roman",serif;
+    }
+    :root[data-theme="light"]{
+      --bg:#f3f0fa; --panel:#fff; --panel-2:#ece7f6; --border:#d9d1ea;
+      --text:#241c33; --muted:#6a6286; --accent:#7a52e0; --accent-2:#6a4de0; --gold:#b9842f; --danger:#d23a63; --ok:#2f9e63;
+    }
+    @media (prefers-color-scheme: light){
+      :root:not([data-theme="dark"]):not([data-theme="light"]){
+        --bg:#f3f0fa; --panel:#fff; --panel-2:#ece7f6; --border:#d9d1ea;
+        --text:#241c33; --muted:#6a6286; --accent:#7a52e0; --accent-2:#6a4de0; --gold:#b9842f; --danger:#d23a63; --ok:#2f9e63;
+      }
+    }
+    *{box-sizing:border-box}
+    body{margin:0; background:var(--bg); color:var(--text);
+      font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; line-height:1.55; font-size:16px}
+    a{color:var(--accent); text-decoration:none}
+    a:hover{text-decoration:underline}
+    .site{position:sticky; top:0; z-index:10; display:flex; align-items:center; justify-content:space-between;
+      gap:12px; padding:12px 16px; background:color-mix(in srgb,var(--panel) 92%,transparent);
+      backdrop-filter:blur(8px); border-bottom:1px solid var(--border)}
+    .brand{font-family:var(--brand-font); font-weight:700; letter-spacing:.12em; font-size:19px; color:var(--text)}
+    .brand:hover{text-decoration:none}
+    .back{font-size:14px; color:var(--muted)}
+    .wrap{max-width:760px; margin:0 auto; padding:24px 16px 64px}
+    h1{font-family:var(--brand-font); letter-spacing:.05em; font-size:26px; margin:.2em 0 .1em}
+    .lede{color:var(--muted); font-size:15.5px; margin:0 0 18px}
+
+    /* filter bar */
+    .filters{display:flex; flex-wrap:wrap; gap:8px; margin:0 0 18px}
+    .filters button{cursor:pointer; background:var(--panel); color:var(--muted); border:1px solid var(--border);
+      border-radius:999px; padding:7px 14px; font-size:14px; font-family:inherit; display:inline-flex; align-items:center; gap:7px}
+    .filters button:hover{color:var(--text)}
+    .filters button.active{background:var(--panel-2); color:var(--text); border-color:var(--accent)}
+    .filters button.active[data-f="design"]{border-color:var(--gold)}
+    .count{font-size:12px; background:var(--panel-2); color:var(--muted); border-radius:999px; padding:1px 8px; min-width:20px; text-align:center}
+    .filters button.active .count{background:var(--accent); color:#fff}
+    .filters button.active[data-f="design"] .count{background:var(--gold); color:#1c1324}
+    .toolbar{display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:10px}
+    .toolbar .refresh{cursor:pointer; background:none; border:1px solid var(--border); color:var(--muted);
+      border-radius:9px; padding:6px 11px; font-size:13px; font-family:inherit}
+    .toolbar .refresh:hover{color:var(--text); border-color:var(--accent)}
+
+    /* message cards */
+    .list{display:flex; flex-direction:column; gap:10px}
+    .msg{background:var(--panel); border:1px solid var(--border); border-left:4px solid var(--accent);
+      border-radius:12px; padding:13px 15px}
+    .msg.cat-design{border-left-color:var(--gold)}
+    .msg.unread{box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 35%,transparent)}
+    .msg-top{display:flex; align-items:center; gap:8px; flex-wrap:wrap}
+    .chip{font-size:12px; font-weight:600; padding:2px 9px; border-radius:999px;
+      background:color-mix(in srgb,var(--accent) 16%,var(--panel-2)); color:var(--accent)}
+    .chip.design{background:color-mix(in srgb,var(--gold) 20%,var(--panel-2)); color:var(--gold)}
+    .tag-new{font-size:10px; text-transform:uppercase; letter-spacing:.06em; font-weight:700;
+      background:color-mix(in srgb,var(--danger) 85%,#000); color:#fff; padding:2px 7px; border-radius:6px}
+    .msg-sub{color:var(--muted); font-size:13px; margin:5px 0 8px}
+    .msg-sub a{color:var(--muted); text-decoration:underline}
+    .msg-body{white-space:pre-wrap; word-wrap:break-word; font-size:15px}
+    .msg-acts{display:flex; gap:6px; margin-top:11px}
+    .msg-acts button{cursor:pointer; background:var(--panel-2); border:1px solid var(--border); color:var(--muted);
+      border-radius:8px; padding:5px 11px; font-size:13px; font-family:inherit; display:inline-flex; align-items:center; gap:5px}
+    .msg-acts button:hover{color:var(--text); border-color:var(--accent)}
+    .msg-acts button.del:hover{color:#fff; background:var(--danger); border-color:var(--danger)}
+    .empty{color:var(--muted); text-align:center; padding:34px 16px; border:1px dashed var(--border); border-radius:12px}
+    .notice{background:color-mix(in srgb,var(--gold) 10%,var(--panel)); border:1px solid color-mix(in srgb,var(--gold) 45%,var(--border));
+      border-radius:12px; padding:16px 18px; color:var(--text)}
+    .notice h2{margin:0 0 6px; font-size:17px}
+    .hidden{display:none}
+    footer{color:var(--muted); font-size:14px; text-align:center; padding:26px 16px 8px; border-top:1px solid var(--border); margin-top:38px}
+  </style>
+</head>
+<body>
+  <header class="site">
+    <a class="brand" href="/">🏮 LANTERN</a>
+    <a class="back" href="/">← Back to the app</a>
+  </header>
+
+  <div class="wrap">
+    <h1>📨 Messages</h1>
+    <p class="lede">Contact-form messages, with design pitches split out from real help requests. Operator-only.</p>
+
+    <div id="auth-notice" class="notice hidden">
+      <h2>🔒 Sign in as the admin first</h2>
+      <p>This inbox only loads for the signed-in LANTERN operator. Open the app, log in with your
+        admin account, then come back to this page.</p>
+      <p><a href="/">→ Open LANTERN</a></p>
+    </div>
+
+    <div id="inbox" class="hidden">
+      <div class="filters" id="filters">
+        <button data-f="all" class="active">All <span class="count" id="c-all">0</span></button>
+        <button data-f="help">🙋 Help requests <span class="count" id="c-help">0</span></button>
+        <button data-f="design">🎨 UX / UI / design <span class="count" id="c-design">0</span></button>
+        <button data-f="unread">✉️ Unread <span class="count" id="c-unread">0</span></button>
+      </div>
+      <div class="toolbar">
+        <span class="lede" id="result-line" style="margin:0"></span>
+        <button class="refresh" id="refresh">↻ Refresh</button>
+      </div>
+      <div class="list" id="list"></div>
+    </div>
+
+    <div id="loading" class="lede">Loading messages…</div>
+  </div>
+
+  <footer>
+    🏮 LANTERN · <a href="/">App</a> · <a href="/contact">Contact form</a>
+  </footer>
+
+  <script>
+    (function () {
+      var DESIGN_TOPIC = "UX / UI / design";
+      var state = { msgs: [], filter: "all" };
+
+      function $(sel) { return document.querySelector(sel); }
+      function esc(s) {
+        return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+          return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+        });
+      }
+      function isDesign(m) { return (m.topic || "") === DESIGN_TOPIC; }
+
+      function matches(m, f) {
+        if (f === "all") return true;
+        if (f === "design") return isDesign(m);
+        if (f === "help") return !isDesign(m);
+        if (f === "unread") return !m.read;
+        return true;
+      }
+
+      async function load() {
+        $("#loading").classList.remove("hidden");
+        try {
+          var r = await fetch("/api/admin/contacts", { headers: { "Accept": "application/json" } });
+          if (r.status === 401 || r.status === 403) {
+            $("#loading").classList.add("hidden");
+            $("#inbox").classList.add("hidden");
+            $("#auth-notice").classList.remove("hidden");
+            return;
+          }
+          if (!r.ok) throw new Error("Couldn't load messages (" + r.status + ").");
+          var data = await r.json();
+          state.msgs = (data.messages || []);
+          $("#auth-notice").classList.add("hidden");
+          $("#loading").classList.add("hidden");
+          $("#inbox").classList.remove("hidden");
+          render();
+        } catch (e) {
+          $("#loading").classList.remove("hidden");
+          $("#loading").textContent = "⚠️ " + e.message;
+        }
+      }
+
+      function counts() {
+        var c = { all: state.msgs.length, help: 0, design: 0, unread: 0 };
+        state.msgs.forEach(function (m) {
+          if (isDesign(m)) c.design++; else c.help++;
+          if (!m.read) c.unread++;
+        });
+        return c;
+      }
+
+      function render() {
+        var c = counts();
+        $("#c-all").textContent = c.all;
+        $("#c-help").textContent = c.help;
+        $("#c-design").textContent = c.design;
+        $("#c-unread").textContent = c.unread;
+
+        var shown = state.msgs.filter(function (m) { return matches(m, state.filter); });
+        var label = { all: "all messages", help: "help requests", design: "UX / UI / design", unread: "unread" }[state.filter];
+        $("#result-line").textContent = shown.length + " " + (shown.length === 1 ? "message" : "messages") + " · " + label;
+
+        var list = $("#list");
+        list.innerHTML = "";
+        if (!shown.length) {
+          var empty = document.createElement("div");
+          empty.className = "empty";
+          empty.textContent = state.msgs.length ? "Nothing in this view." : "No messages yet.";
+          list.appendChild(empty);
+          return;
+        }
+        shown.forEach(function (m) { list.appendChild(card(m)); });
+      }
+
+      function card(m) {
+        var design = isDesign(m);
+        var el = document.createElement("div");
+        el.className = "msg " + (design ? "cat-design" : "cat-help") + (m.read ? "" : " unread");
+
+        var when = m.created ? new Date(m.created * 1000).toLocaleString() : "";
+        var who = [m.name, m.email].filter(Boolean).map(esc).join(" · ")
+          || (m.from_user ? "@" + esc(m.from_user) : "anonymous");
+
+        var top = document.createElement("div");
+        top.className = "msg-top";
+        top.innerHTML =
+          '<span class="chip' + (design ? " design" : "") + '">' + esc(m.topic || "Message") + "</span>" +
+          (m.read ? "" : '<span class="tag-new">new</span>');
+        el.appendChild(top);
+
+        var sub = document.createElement("div");
+        sub.className = "msg-sub";
+        sub.innerHTML = who + (when ? " · " + esc(when) : "");
+        el.appendChild(sub);
+
+        var body = document.createElement("div");
+        body.className = "msg-body";
+        body.textContent = m.message || "";
+        el.appendChild(body);
+
+        var acts = document.createElement("div");
+        acts.className = "msg-acts";
+
+        if (!m.read) {
+          var rd = document.createElement("button");
+          rd.innerHTML = "✓ Mark read";
+          rd.onclick = function () { act("/api/admin/contacts/" + encodeURIComponent(m.id) + "/read", "POST"); };
+          acts.appendChild(rd);
+        }
+        if (m.email) {
+          var rep = document.createElement("button");
+          rep.innerHTML = "✉ Reply";
+          rep.onclick = function () {
+            window.location.href = "mailto:" + encodeURIComponent(m.email) +
+              "?subject=" + encodeURIComponent("Re: LANTERN — " + (m.topic || "your message"));
+          };
+          acts.appendChild(rep);
+        }
+        var del = document.createElement("button");
+        del.className = "del";
+        del.innerHTML = "🗑 Delete";
+        del.onclick = function () {
+          if (!confirm("Delete this message? This can't be undone.")) return;
+          act("/api/admin/contacts/" + encodeURIComponent(m.id), "DELETE");
+        };
+        acts.appendChild(del);
+
+        el.appendChild(acts);
+        return el;
+      }
+
+      async function act(url, method) {
+        try {
+          var r = await fetch(url, { method: method, headers: { "Accept": "application/json" } });
+          if (!r.ok) throw new Error("Action failed (" + r.status + ").");
+          await load();
+        } catch (e) { alert("⚠️ " + e.message); }
+      }
+
+      $("#filters").addEventListener("click", function (e) {
+        var b = e.target.closest("button[data-f]");
+        if (!b) return;
+        state.filter = b.getAttribute("data-f");
+        Array.prototype.forEach.call(this.querySelectorAll("button"), function (x) {
+          x.classList.toggle("active", x === b);
+        });
+        render();
+      });
+      $("#refresh").addEventListener("click", load);
+
+      load();
+    })();
+  </script>
+</body>
+</html>
