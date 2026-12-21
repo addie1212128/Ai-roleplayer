@@ -2920,6 +2920,18 @@ function init() {
   // auth form wiring (no-op visually unless accounts mode is on)
   $("#auth-form").addEventListener("submit", (e) => { e.preventDefault(); submitAuth(); });
   $("#auth-toggle").onclick = (e) => { e.preventDefault(); setAuthMode(state.authMode === "login" ? "signup" : "login"); };
+  // Show/hide password — lets you see exactly what was typed/autofilled (catches
+  // iOS autofill or a mistyped character that silently breaks login).
+  const _eye = $("#auth-pass-eye");
+  if (_eye) _eye.onclick = () => {
+    const p = $("#auth-pass"); if (!p) return;
+    const show = p.type === "password";
+    p.type = show ? "text" : "password";
+    _eye.textContent = show ? "🙈" : "👁";
+    const lbl = show ? "Hide password" : "Show password";
+    _eye.setAttribute("aria-label", lbl); _eye.setAttribute("title", lbl);
+    p.focus();
+  };
   ["#auth-age", "#auth-terms"].forEach((sel) => { const el = $(sel); if (el) el.onchange = syncSignupGate; });
   const lo = $("#logout-btn"); if (lo) lo.onclick = async () => { try { await api.logout(); } catch {} location.reload(); };
   const ib = $("#invite-btn"); if (ib) ib.onclick = createInviteFlow;

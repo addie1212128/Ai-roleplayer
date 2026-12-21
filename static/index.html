@@ -30,10 +30,13 @@
     <form id="auth-form" class="auth-card">
       <div class="auth-brand">🏮 LANTERN</div>
       <h2 id="auth-title">Welcome back</h2>
-      <input id="auth-user" type="text" placeholder="Username" autocomplete="username" />
-      <input id="auth-pass" type="password" placeholder="Password" autocomplete="current-password" />
+      <input id="auth-user" type="text" placeholder="Username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" />
+      <div class="auth-pass-wrap">
+        <input id="auth-pass" type="password" placeholder="Password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" />
+        <button type="button" id="auth-pass-eye" class="auth-eye" aria-label="Show password" title="Show password">👁</button>
+      </div>
       <div id="auth-signup-only" style="display:none">
-        <input id="auth-invite" type="text" placeholder="Invite code" autocomplete="off" />
+        <input id="auth-invite" type="text" placeholder="Invite code" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" />
         <label class="auth-age"><input id="auth-age" type="checkbox" /> I am 18 or older</label>
         <label class="auth-age"><input id="auth-terms" type="checkbox" /> I have read and agree to the <a href="/terms" target="_blank" rel="noopener">LANTERN Terms &amp; User Agreement</a></label>
       </div>
