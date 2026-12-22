@@ -2601,7 +2601,7 @@ async def pod_script(name: str):
     them with a plain curl, e.g. `curl -s https://<domain>/pod/pod_tts_setup.sh`.
     Whitelisted filenames only — never an arbitrary path."""
     if name not in ("pod_tts_server.py", "pod_tts_setup.sh",
-                    "pod_sd_server.py", "pod_sd_setup.sh"):
+                    "pod_sd_server.py", "pod_sd_setup.sh", "pod_watchdog.sh"):
         raise HTTPException(404, "Not found")
     p = ROOT / "scripts" / name
     if not p.is_file():
