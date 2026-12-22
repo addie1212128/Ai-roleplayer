@@ -98,6 +98,9 @@ def rotut_to_messages(row: dict, char: str) -> list[dict]:
 _PLATYPUS_DROP = {"scienceqa", "reclor"}
 
 
+_NEAR_DEDUP_FALLBACK_MAX_ROWS = 2_000
+
+
 # ~~~ loading / subsampling ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 
@@ -214,10 +217,14 @@ def build(args) -> int:
         records = [r for r in records if not rp.is_sloppy(r["messages"], args.slop_max)]
     records = rp.dedup_exact(records)
     if not args.no_dedup:
-        if len(records) <= args.near_dedup_cap:
-            records = rp.dedup_near(records, threshold=args.near_threshold)
-        else:
-            records = _minhash_dedup(records, args.near_threshold)
+        try:
+            if len(records) <= args.near_dedup_cap:
+                records = rp.dedup_near(records, threshold=args.near_threshold)
+            else:
+                records = _minhash_dedup(records, args.near_threshold)
+        except rp.NearDedupLimitError as exc:
+            print(f"Near dedup failed: {exc}", file=sys.stderr)
+            return 1
     print(f"\nCleaned {n0} -> {len(records)} records (slop filter + dedup)")
 
     # --- shuffle deterministically, split, write ---
@@ -236,11 +243,17 @@ def build(args) -> int:
 
 
 def _minhash_dedup(records: list[dict], threshold: float) -> list[dict]:
-    """Scalable near-dedup via datasketch MinHash-LSH; falls back to pure if absent."""
+    """Use datasketch MinHash-LSH, with a bounded exact fallback."""
     try:
         from datasketch import MinHash, MinHashLSH
-    except ImportError:
-        print("    (datasketch not installed — using slower pure-Python near-dedup)")
+    except ImportError as exc:
+        if len(records) > _NEAR_DEDUP_FALLBACK_MAX_ROWS:
+            raise rp.NearDedupLimitError(
+                f"MinHash-LSH needs datasketch for {len(records):,} records "
+                f"(exact fallback limit: {_NEAR_DEDUP_FALLBACK_MAX_ROWS:,}). "
+                "Install the data dependencies: pip install -r training/requirements-data.txt"
+            ) from exc
+        print("    (datasketch unavailable — using bounded exact near-dedup)")
         return rp.dedup_near(records, threshold=threshold)
     lsh = MinHashLSH(threshold=threshold, num_perm=128)
     kept: list[dict] = []
@@ -311,7 +324,7 @@ def main() -> int:
     ap.add_argument("--no-dedup", action="store_true", help="Skip near-duplicate removal.")
     ap.add_argument("--near-threshold", type=float, default=0.9)
     ap.add_argument("--near-dedup-cap", type=int, default=20000,
-                    help="Above this many rows, use MinHash-LSH instead of pure near-dedup.")
+                    help="Above this many rows, select MinHash-LSH. Exact near-dedup has a fixed work budget.")
     ap.add_argument("--seed", type=int, default=3407)
     args = ap.parse_args()
     rp.safe_stdout()
