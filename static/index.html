@@ -189,6 +189,7 @@
           <button id="chapter-btn" class="ghost hidden" title="Save chapter — export this session as a Markdown note (for Obsidian)">📓</button>
           <button id="branch-btn" class="ghost hidden" title="Branches — save & restore alternate timelines">🌿</button>
           <button id="settings-btn" class="ghost hidden" title="Story settings">⚙ Settings</button>
+          <button id="context-btn" class="ghost hidden" title="Story context — scene, bond, memory &amp; tools" aria-haspopup="true" aria-expanded="false">📑 Context</button>
           <button id="edit-active-char" class="ghost hidden">Edit character</button>
         </div>
       </header>
@@ -884,6 +885,21 @@
       <div class="modal-actions"><span class="spacer"></span><button id="studio-close" class="ghost">Close</button></div>
     </div>
   </div>
+
+  <!-- Story-context drawer (slide-in): live scene HUD + per-story tools -->
+  <div id="context-scrim" class="context-scrim" hidden></div>
+  <aside id="context-panel" class="context-panel" aria-hidden="true" aria-label="Story context">
+    <div class="cp-head"><h3>📑 Story context</h3><button id="context-close" class="mini" title="Close">✕</button></div>
+    <div class="cp-card"><div class="cp-h">Scene</div><div id="cp-hud" class="cp-hud"></div></div>
+    <div class="cp-h">Tools</div>
+    <div class="cp-tools">
+      <button data-open="memory-btn">🧠 <span>Memory</span></button>
+      <button data-open="objectives-btn">🎯 <span>Objectives</span></button>
+      <button data-open="chapter-btn">📓 <span>Save chapter</span></button>
+      <button data-open="branch-btn">🌿 <span>Branches</span></button>
+      <button data-open="settings-btn">⚙ <span>Settings</span></button>
+    </div>
+  </aside>
 
   <!-- hidden input for profile-photo upload -->
   <input id="profile-photo-file" type="file" accept=".png,.jpg,.jpeg,.gif,.webp" class="hidden" />

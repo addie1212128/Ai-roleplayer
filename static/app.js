@@ -582,15 +582,19 @@ function updateHeader() {
   $("#chapter-btn").classList.toggle("hidden", !open);
   $("#branch-btn").classList.toggle("hidden", !open);
   $("#settings-btn").classList.toggle("hidden", !open);
+  const ctxBtn = $("#context-btn"); if (ctxBtn) ctxBtn.classList.toggle("hidden", !open);
   $("#composer").classList.toggle("hidden", !open);
   $("#an-bar").classList.toggle("hidden", !open);
   if (open) {
     $("#an-input").value = (state.story.authors_note || {}).text || "";
     $("#mood-select").value = state.story.mood || "";
+  } else {
+    closeContext();
   }
   applyBackground();
   renderRelBadge();
   renderGroupBar();
+  renderContextHud();
 }
 
 function renderGroupBar() {
@@ -2064,6 +2068,62 @@ function renderRelBadge() {
   badge.title = `${(currentCharacter() || {}).name || "They"}: ${affinityBand(aff)} (affinity ${aff}). Click to adjust.`;
 }
 
+// --- Story-context drawer: a slide-in panel with a live scene HUD + the
+// per-story tools, so the chat stays immersive and the context is one tap away. ---
+function closeContext() {
+  const p = $("#context-panel"); if (!p) return;
+  p.classList.remove("open"); p.setAttribute("aria-hidden", "true");
+  const sc = $("#context-scrim"); if (sc) sc.hidden = true;
+  const b = $("#context-btn"); if (b) b.setAttribute("aria-expanded", "false");
+}
+function openContext() {
+  if (!state.story) return;
+  renderContextHud();
+  const p = $("#context-panel"); if (!p) return;
+  p.classList.add("open"); p.setAttribute("aria-hidden", "false");
+  const sc = $("#context-scrim"); if (sc) sc.hidden = false;
+  const b = $("#context-btn"); if (b) b.setAttribute("aria-expanded", "true");
+}
+function toggleContext() {
+  const p = $("#context-panel");
+  if (p && p.classList.contains("open")) closeContext(); else openContext();
+}
+function renderContextHud() {
+  const hud = $("#cp-hud"); if (!hud) return;
+  if (!state.story) { hud.innerHTML = ""; return; }
+  const group = isGroupStory();
+  const present = group ? groupMembers().map((c) => escapeHtml(c.name)).join(", ")
+                        : escapeHtml((currentCharacter() || {}).name || state.story.title || "—");
+  const rows = [`<div class="cp-row"><span>🎭 Present</span><b>${present || "—"}</b></div>`];
+  if (!group) {
+    const rel = state.story.relationship || { affinity: 0, status: "" };
+    const aff = +rel.affinity || 0;
+    const label = (rel.status && rel.status.trim()) || affinityBand(aff);
+    const pct = Math.round((aff + 100) / 2);
+    const tone = aff <= -20 ? "cold" : (aff >= 20 ? "warm" : "neutral");
+    rows.push(`<div class="cp-row"><span>💗 Bond</span><b>${escapeHtml(label)}</b></div>`
+      + `<div class="cp-bar ${tone}"><span style="width:${pct}%"></span></div>`);
+  }
+  if (state.story.mood) rows.push(`<div class="cp-row"><span>🎚️ Mood</span><b>${escapeHtml(state.story.mood)}</b></div>`);
+  const lb = (state.lorebooks || []).find((b) => b.id === state.story.lorebook_id);
+  if (lb) rows.push(`<div class="cp-row"><span>🌍 World</span><b>${escapeHtml(lb.name)}</b></div>`);
+  const objs = state.story.objectives || [];
+  const active = objs.find((o) => o && o.status !== "done" && o.status !== "complete") || objs[0];
+  if (active) {
+    const t = String(active.text || active.title || active.goal || "").replace(/\s+/g, " ").trim().slice(0, 64);
+    if (t) rows.push(`<div class="cp-row"><span>🎯 Goal</span><b>${escapeHtml(t)}</b></div>`);
+  }
+  hud.innerHTML = rows.join("");
+}
+function wireContext() {
+  const btn = $("#context-btn"); if (btn) btn.onclick = toggleContext;
+  const cl = $("#context-close"); if (cl) cl.onclick = closeContext;
+  const sc = $("#context-scrim"); if (sc) sc.onclick = closeContext;
+  document.querySelectorAll("#context-panel [data-open]").forEach((b) => {
+    b.onclick = () => { const t = $("#" + b.dataset.open); if (t) { closeContext(); t.click(); } };
+  });
+}
+
 async function openRelModal() {
   if (!state.story) return;
   let rel;
@@ -3092,6 +3152,7 @@ function init() {
   // community sharing center
   $("#community-btn").addEventListener("click", openCommunity);
   wireStudio();
+  wireContext();
   $("#community-close").onclick = () => $("#community-modal").classList.add("hidden");
   $("#community-refresh").onclick = loadCommunity;
   { const cs = $("#community-search"); if (cs) cs.addEventListener("input", renderCommunityCards); }

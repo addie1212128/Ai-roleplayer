@@ -556,6 +556,33 @@ body {
 .composer textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
 .msg .who img.av { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 58%, transparent); }
 
+/* ---------- Redesign Phase 3: story-context drawer ---------- */
+.context-scrim { position: fixed; inset: 0; background: rgba(0,0,0,.35); z-index: 59; }
+.context-scrim[hidden] { display: none; }
+.context-panel {
+  position: fixed; top: 0; right: 0; bottom: 0; width: min(340px, 90vw); z-index: 60;
+  background: var(--panel); border-left: 1px solid var(--border); box-shadow: -18px 0 50px rgba(0,0,0,.45);
+  transform: translateX(100%); transition: transform .22s ease;
+  display: flex; flex-direction: column; padding: 16px; gap: 12px; overflow-y: auto;
+}
+.context-panel.open { transform: none; }
+.cp-head { display: flex; align-items: center; justify-content: space-between; }
+.cp-head h3 { margin: 0; font-size: 16px; }
+.cp-head .mini { background: none; border: none; color: var(--muted); font-size: 16px; cursor: pointer; padding: 4px 8px; border-radius: 8px; }
+.cp-head .mini:hover { color: var(--text); background: var(--panel-2); }
+.cp-card { border: 1px solid var(--border); border-radius: 12px; background: var(--panel-2); padding: 12px; }
+.cp-h { font-size: 10.5px; letter-spacing: .12em; text-transform: uppercase; color: var(--gold); margin: 2px 0 8px; }
+.cp-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; color: var(--muted); margin: 6px 0; }
+.cp-row b { color: var(--text); font-weight: 600; text-align: right; }
+.cp-bar { height: 6px; border-radius: 3px; background: var(--bg); overflow: hidden; margin: 2px 0 8px; }
+.cp-bar span { display: block; height: 100%; background: var(--accent); }
+.cp-bar.cold span { background: var(--accent-2); }
+.cp-bar.warm span { background: linear-gradient(90deg, var(--accent), var(--danger)); }
+.cp-tools { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.cp-tools button { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--border); color: var(--text); font-size: 13px; cursor: pointer; text-align: left; }
+.cp-tools button:hover { border-color: var(--accent); }
+@media (max-width: 520px) { .context-panel { width: 100vw; } }
+
 /* Hub hero banner image */
 .hub-hero.has-img { background-size: cover; background-position: center; }
 .hub-hero.has-img .hub-title, .hub-hero.has-img .hub-sub,
