@@ -1,9 +1,20 @@
-"""JSON-file storage for characters, stories, lorebooks, and personas.
+"""Storage for characters, stories, lorebooks, personas and the rest.
 
-Everything lives under ./data/ (git-ignored) so the user's own content stays
-local. Bundled example characters in ./presets/characters/ are copied in on
-first run. Writes are atomic (temp file + os.replace) so a crash or a second
-writer can't leave a half-written / corrupt file.
+Documents live in a single SQLite database (./data/lantern.db, git-ignored) —
+one `docs` table keyed by (collection, scope, id) with the JSON payload in a
+column. SQLite gives us atomic, durable writes and crash-safety for free, and
+one file instead of tens of thousands of little JSONs.
+
+Binary/large sidecars stay on the filesystem under ./data/: media (avatars,
+backgrounds, voice clips, profile photos) and the optional RAG vector caches —
+they're served straight from disk or regenerable, so there's no reason to pull
+them into the DB.
+
+Legacy installs that still have per-document *.json files are imported into
+SQLite automatically on first run (see migrate_json_to_sqlite), once.
+
+The public API (list_*/get_*/save_*/delete_*, account_*, shared_*, the scope
+helpers, media helpers) is unchanged, so nothing else in the app had to move.
 """
 from __future__ import annotations
 
@@ -12,14 +23,16 @@ import contextvars
 import json
 import os
 import re
-import shutil
+import sqlite3
+import threading
 import time
 import uuid
 from pathlib import Path
 from typing import Optional
 
-# IDs become filenames, so restrict them to a safe charset. This blocks path
-# traversal (e.g. a client-supplied id of "../../tmp/x") on every store.
+# IDs are used as primary keys (and, for media, filenames), so restrict them to
+# a safe charset. This blocks path traversal (e.g. a client-supplied id of
+# "../../tmp/x") on every store.
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
@@ -43,13 +56,19 @@ VOICES_DIR = DATA / "voices"        # reference clips for cloned TTS (per-charac
 VOICELIB_DIR = DATA / "voicelib"    # named, reusable voice records (the voice library)
 PRESET_DIR = ROOT / "presets" / "characters"
 
-_DIRS = (CHAR_DIR, STORY_DIR, LORE_DIR, PERSONA_DIR, ITEM_DIR, GROUP_DIR, LOCATION_DIR, AVATAR_DIR, VEC_DIR, SAMPLER_DIR, BG_DIR, VOICES_DIR, VOICELIB_DIR)
+# Document collections (stored in SQLite). Their *_DIR constants double as the
+# collection name (via .name) and, historically, the on-disk dir we migrate from.
+_DOC_BASES = (CHAR_DIR, STORY_DIR, LORE_DIR, PERSONA_DIR, ITEM_DIR, GROUP_DIR,
+              LOCATION_DIR, SAMPLER_DIR, VOICELIB_DIR)
+# Filesystem stores (media + regenerable vector caches) — these stay as files.
+_FILE_DIRS = (AVATAR_DIR, VEC_DIR, BG_DIR, VOICES_DIR)
+_DIRS = _DOC_BASES + _FILE_DIRS
 
 
-def use_data_dir(path) -> None:
-    """Point every store at a new data root (used by tests)."""
-    global DATA, CHAR_DIR, STORY_DIR, LORE_DIR, PERSONA_DIR, ITEM_DIR, GROUP_DIR, LOCATION_DIR, AVATAR_DIR, VEC_DIR, SAMPLER_DIR, BG_DIR, VOICES_DIR, VOICELIB_DIR, _DIRS
-    DATA = Path(path)
+def _rebind_dirs() -> None:
+    global CHAR_DIR, STORY_DIR, LORE_DIR, PERSONA_DIR, ITEM_DIR, GROUP_DIR
+    global LOCATION_DIR, AVATAR_DIR, VEC_DIR, SAMPLER_DIR, BG_DIR, VOICES_DIR
+    global VOICELIB_DIR, _DOC_BASES, _FILE_DIRS, _DIRS
     CHAR_DIR = DATA / "characters"
     STORY_DIR = DATA / "stories"
     LORE_DIR = DATA / "lorebooks"
@@ -63,22 +82,109 @@ def use_data_dir(path) -> None:
     BG_DIR = DATA / "backgrounds"
     VOICES_DIR = DATA / "voices"
     VOICELIB_DIR = DATA / "voicelib"
-    _DIRS = (CHAR_DIR, STORY_DIR, LORE_DIR, PERSONA_DIR, ITEM_DIR, GROUP_DIR, LOCATION_DIR, AVATAR_DIR, VEC_DIR, SAMPLER_DIR, BG_DIR, VOICES_DIR, VOICELIB_DIR)
+    _DOC_BASES = (CHAR_DIR, STORY_DIR, LORE_DIR, PERSONA_DIR, ITEM_DIR, GROUP_DIR,
+                  LOCATION_DIR, SAMPLER_DIR, VOICELIB_DIR)
+    _FILE_DIRS = (AVATAR_DIR, VEC_DIR, BG_DIR, VOICES_DIR)
+    _DIRS = _DOC_BASES + _FILE_DIRS
 
 
-# --- optional per-user scope (multi-tenant prep) -----------------------------
-# A hosted LANTERN will serve many people, each with a fully isolated world. The
-# seam lives here, dormant: with no scope set (the default — and all the app does
-# today) every store uses the flat data/ layout above, byte-for-byte unchanged.
-# Set a scope for the current async context (e.g. per web request) and that user's
-# documents live under data/users/<uid>/… instead, read and written in complete
-# isolation. Media (avatars/backgrounds) stay global for now — scoping served
-# static files is a separate step.
+def use_data_dir(path) -> None:
+    """Point every store at a new data root (used by tests)."""
+    global DATA
+    DATA = Path(path)
+    _rebind_dirs()
+    _init_db()
+
+
+# --- SQLite document backend --------------------------------------------------
+# One table holds every document store. `collection` is the store name
+# (characters, stories, …, or "_acct_<kind>"/"_shared_<kind>" for the global
+# stores); `scope` is the per-user uid, or "" for the flat/unscoped and global
+# stores. A per-op connection keeps things thread-simple (each connection is
+# created and used in one thread); a module lock serializes writes.
+_db_lock = threading.Lock()
+_inited: "set[str]" = set()
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS docs (
+    collection TEXT NOT NULL,
+    scope      TEXT NOT NULL,
+    id         TEXT NOT NULL,
+    data       TEXT NOT NULL,
+    updated    REAL,
+    PRIMARY KEY (collection, scope, id)
+);
+CREATE INDEX IF NOT EXISTS idx_docs_cs ON docs (collection, scope);
+"""
+
+
+def _db_path() -> Path:
+    return DATA / "lantern.db"
+
+
+def _conn() -> sqlite3.Connection:
+    DATA.mkdir(parents=True, exist_ok=True)
+    p = _db_path()
+    c = sqlite3.connect(p, timeout=30.0)
+    c.row_factory = sqlite3.Row
+    c.execute("PRAGMA busy_timeout=30000")
+    if str(p) not in _inited:
+        c.execute("PRAGMA journal_mode=WAL")
+        c.executescript(_SCHEMA)
+        c.commit()
+        _inited.add(str(p))
+    return c
+
+
+def _init_db() -> None:
+    with _conn():
+        pass
+
+
+def _db_get(collection: str, scope: str, oid: str) -> Optional[dict]:
+    with _conn() as c:
+        row = c.execute(
+            "SELECT data FROM docs WHERE collection=? AND scope=? AND id=?",
+            (collection, scope, oid)).fetchone()
+    return json.loads(row["data"]) if row else None
+
+
+def _db_put(collection: str, scope: str, oid: str, doc: dict, updated: float) -> None:
+    data = json.dumps(doc, ensure_ascii=False)
+    with _db_lock, _conn() as c:
+        c.execute(
+            "INSERT INTO docs (collection, scope, id, data, updated) VALUES (?,?,?,?,?) "
+            "ON CONFLICT(collection, scope, id) DO UPDATE SET data=excluded.data, updated=excluded.updated",
+            (collection, scope, oid, data, updated))
+
+
+def _db_delete(collection: str, scope: str, oid: str) -> bool:
+    with _db_lock, _conn() as c:
+        cur = c.execute(
+            "DELETE FROM docs WHERE collection=? AND scope=? AND id=?",
+            (collection, scope, oid))
+        return cur.rowcount > 0
+
+
+def _db_list(collection: str, scope: str) -> list[dict]:
+    with _conn() as c:
+        rows = c.execute(
+            "SELECT data FROM docs WHERE collection=? AND scope=? ORDER BY id",
+            (collection, scope)).fetchall()
+    return [json.loads(r["data"]) for r in rows]
+
+
+# --- optional per-user scope (multi-tenant) ----------------------------------
+# A hosted LANTERN serves many people, each with a fully isolated world. With no
+# scope set (local single-user mode) every store uses scope "" — the flat
+# layout. Set a scope for the current async context (per web request) and that
+# user's documents live under scope=<uid>, read and written in complete
+# isolation. Media (avatars/backgrounds/voices) still scope by directory.
 _scope: "contextvars.ContextVar[Optional[str]]" = contextvars.ContextVar("rp_scope", default=None)
 
 
 def set_scope(uid: Optional[str]):
-    """Scope every document store to data/users/<uid>/ for this async context.
+    """Scope every document store to user <uid> for this async context.
     Returns a token for reset_scope(); an unsafe/empty uid clears the scope."""
     return _scope.set(uid if _safe_id(uid) else None)
 
@@ -104,8 +210,15 @@ def using_scope(uid: Optional[str]):
         reset_scope(tok)
 
 
+def _scope_key() -> str:
+    """The active scope's DB key: the uid, or "" when unscoped."""
+    uid = _scope.get()
+    return uid if (uid and _safe_id(uid)) else ""
+
+
 def _dir(base: Path) -> Path:
-    """Map a base store dir to the active scope's copy, or itself when unscoped."""
+    """Map a base store dir to the active scope's copy, or itself when unscoped.
+    Used for filesystem stores (media + vectors)."""
     uid = _scope.get()
     if uid and _safe_id(uid):
         return DATA / "users" / uid / base.name
@@ -119,17 +232,9 @@ def scoped_dir(base: Path) -> Path:
 
 
 def _ensure_dirs() -> None:
-    for d in _DIRS:
+    DATA.mkdir(parents=True, exist_ok=True)
+    for d in _FILE_DIRS:
         _dir(d).mkdir(parents=True, exist_ok=True)
-
-
-def seed_presets() -> None:
-    _ensure_dirs()
-    if any(CHAR_DIR.glob("*.json")):
-        return
-    if PRESET_DIR.exists():
-        for f in PRESET_DIR.glob("*.json"):
-            shutil.copy(f, CHAR_DIR / f.name)
 
 
 def new_id() -> str:
@@ -144,8 +249,8 @@ def _read(path: Path) -> Optional[dict]:
 
 
 def _write(path: Path, obj: dict, compact: bool = False) -> None:
-    """Atomic write: serialize to a temp file in the same dir, then os.replace.
-    `compact` drops pretty-printing for hot/large files (stories, vectors)."""
+    """Atomic write (filesystem stores only: vectors). Serialize to a temp file
+    in the same dir, then os.replace."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
     text = (json.dumps(obj, ensure_ascii=False) if compact
@@ -154,39 +259,127 @@ def _write(path: Path, obj: dict, compact: bool = False) -> None:
     os.replace(tmp, path)  # atomic on POSIX and Windows
 
 
-def _list(dir_: Path) -> list[dict]:
-    _ensure_dirs()
-    dir_ = _dir(dir_)
-    return [o for f in sorted(dir_.glob("*.json")) if (o := _read(f))]
-
-
-# Generic, id-validated document CRUD shared by every store.
+# Generic, id-validated document CRUD shared by every store (SQLite-backed).
 
 def _doc_get(dir_: Path, oid) -> Optional[dict]:
     if not _safe_id(oid):
         return None
-    return _read(_dir(dir_) / f"{oid}.json")
+    return _db_get(dir_.name, _scope_key(), oid)
 
 
 def _doc_save(dir_: Path, doc: dict, compact: bool = False) -> dict:
     # A missing OR unsafe id is replaced with a fresh one, so a client can
-    # never steer the write path outside its store.
+    # never steer the write key outside its store. (compact is accepted for
+    # call-site compatibility; SQLite always stores compact JSON.)
     if not _safe_id(doc.get("id")):
         doc["id"] = new_id()
         doc["created"] = time.time()
     doc["updated"] = time.time()
-    _write(_dir(dir_) / f"{doc['id']}.json", doc, compact=compact)
+    _db_put(dir_.name, _scope_key(), doc["id"], doc, doc["updated"])
     return doc
 
 
 def _doc_delete(dir_: Path, oid) -> bool:
     if not _safe_id(oid):
         return False
-    f = _dir(dir_) / f"{oid}.json"
-    if f.exists():
-        f.unlink()
-        return True
-    return False
+    return _db_delete(dir_.name, _scope_key(), oid)
+
+
+def _list(dir_: Path) -> list[dict]:
+    return _db_list(dir_.name, _scope_key())
+
+
+def all_docs(base: Path) -> list[dict]:
+    """Every full document in a store for the active scope (used by backup)."""
+    return _db_list(base.name, _scope_key())
+
+
+# ----- one-time legacy JSON -> SQLite migration -------------------------------
+
+def migrate_json_to_sqlite() -> int:
+    """Import any legacy per-document *.json files into SQLite. Idempotent:
+    a sentinel row records that it ran, and inserts never overwrite existing
+    rows, so re-running is safe. Returns the number of documents imported."""
+    with _conn() as c:
+        done = c.execute(
+            "SELECT 1 FROM docs WHERE collection='_meta' AND scope='' AND id='migrated'"
+        ).fetchone()
+    if done:
+        return 0
+
+    rows: "list[tuple]" = []
+
+    def _collect(collection: str, scope: str, directory: Path) -> None:
+        if not directory.exists():
+            return
+        for f in sorted(directory.glob("*.json")):
+            if not _safe_id(f.stem):   # the filename stem has always been the key
+                continue
+            obj = _read(f)
+            if isinstance(obj, dict):
+                upd = obj.get("updated") or obj.get("created") or time.time()
+                rows.append((collection, scope, f.stem,
+                             json.dumps(obj, ensure_ascii=False), upd))
+
+    # flat (unscoped) document stores
+    for base in _DOC_BASES:
+        _collect(base.name, "", base)
+    # per-user document stores under data/users/<uid>/<store>/
+    users = DATA / "users"
+    if users.exists():
+        for ud in sorted(users.iterdir()):
+            if ud.is_dir() and _safe_id(ud.name):
+                for base in _DOC_BASES:
+                    _collect(base.name, ud.name, ud / base.name)
+    # global account stores (data/_accounts/<kind>/), excluding media dirs
+    acc = _accounts_root()
+    if acc.exists():
+        for kd in sorted(acc.iterdir()):
+            if kd.is_dir() and kd.name != "profile_photos":
+                _collect(f"_acct_{kd.name}", "", kd)
+    # global shared stores (data/_shared/<kind>/)
+    sh = _shared_root()
+    if sh.exists():
+        for kd in sorted(sh.iterdir()):
+            if kd.is_dir():
+                _collect(f"_shared_{kd.name}", "", kd)
+
+    with _db_lock, _conn() as c:
+        if rows:
+            c.executemany(
+                "INSERT OR IGNORE INTO docs (collection, scope, id, data, updated) "
+                "VALUES (?,?,?,?,?)", rows)
+        c.execute(
+            "INSERT OR IGNORE INTO docs (collection, scope, id, data, updated) "
+            "VALUES ('_meta','','migrated',?,?)",
+            (json.dumps({"at": time.time(), "count": len(rows)}), time.time()))
+    return len(rows)
+
+
+def seed_presets() -> None:
+    _init_db()
+    migrate_json_to_sqlite()        # pull in any legacy install's JSON first
+    _ensure_dirs()
+    # Seed the bundled example characters into the flat store on a fresh install.
+    with _conn() as c:
+        n = c.execute("SELECT COUNT(*) FROM docs WHERE collection=? AND scope=''",
+                      (CHAR_DIR.name,)).fetchone()[0]
+    if n == 0 and PRESET_DIR.exists():
+        rows = []
+        for f in sorted(PRESET_DIR.glob("*.json")):
+            if not _safe_id(f.stem):
+                continue
+            obj = _read(f)
+            if isinstance(obj, dict):
+                obj["id"] = f.stem
+                obj.setdefault("created", time.time())
+                rows.append((CHAR_DIR.name, "", f.stem,
+                             json.dumps(obj, ensure_ascii=False), time.time()))
+        if rows:
+            with _db_lock, _conn() as c:
+                c.executemany(
+                    "INSERT OR IGNORE INTO docs (collection, scope, id, data, updated) "
+                    "VALUES (?,?,?,?,?)", rows)
 
 
 # ----- characters -------------------------------------------------------------
@@ -242,7 +435,7 @@ def save_story(story: dict) -> dict:
 
 def delete_story(sid: str) -> bool:
     ok = _doc_delete(STORY_DIR, sid)
-    if ok and _safe_id(sid):  # drop the vector sidecar too
+    if ok and _safe_id(sid):  # drop the vector sidecar too (filesystem store)
         vf = _dir(VEC_DIR) / f"{sid}.json"
         if vf.exists():
             try:
@@ -252,10 +445,12 @@ def delete_story(sid: str) -> bool:
     return ok
 
 
-# ----- vector stores (RAG, optional) -----------------------------------------
+# ----- vector stores (RAG, optional; filesystem — large & regenerable) --------
 
 def get_vec(sid: str) -> Optional[dict]:
-    return _doc_get(VEC_DIR, sid) if _safe_id(sid) else None
+    if not _safe_id(sid):
+        return None
+    return _read(_dir(VEC_DIR) / f"{sid}.json")
 
 
 def save_vec(sid: str, data: dict) -> None:
@@ -402,8 +597,9 @@ def delete_sampler_preset(pid: str) -> bool:
 
 
 # ----- accounts (GLOBAL — users / invites / sessions; NEVER per-user scoped) ---
-# Multi-tenant auth data lives outside every user's sandbox, so it is stored
-# directly under data/_accounts/<kind>/ and bypasses the _dir() scope entirely.
+# Multi-tenant auth data lives outside every user's sandbox: stored in SQLite
+# under collection "_acct_<kind>" with scope "". The _accounts_root() path is
+# kept for the profile-photo media dir and for legacy migration.
 
 def is_safe_id(oid) -> bool:
     return _safe_id(oid)
@@ -416,35 +612,27 @@ def _accounts_root() -> Path:
 def account_get(kind: str, key: str) -> Optional[dict]:
     if not _safe_id(key):
         return None
-    return _read(_accounts_root() / kind / f"{key}.json")
+    return _db_get(f"_acct_{kind}", "", key)
 
 
 def account_save(kind: str, key: str, doc: dict) -> None:
     if _safe_id(key):
-        _write(_accounts_root() / kind / f"{key}.json", doc)
+        _db_put(f"_acct_{kind}", "", key, doc, time.time())
 
 
 def account_list(kind: str) -> list[dict]:
-    d = _accounts_root() / kind
-    if not d.exists():
-        return []
-    return [o for f in sorted(d.glob("*.json")) if (o := _read(f))]
+    return _db_list(f"_acct_{kind}", "")
 
 
 def account_delete(kind: str, key: str) -> bool:
     if not _safe_id(key):
         return False
-    f = _accounts_root() / kind / f"{key}.json"
-    if f.exists():
-        f.unlink()
-        return True
-    return False
+    return _db_delete(f"_acct_{kind}", "", key)
 
 
 # ----- shared cards (GLOBAL — the community sharing center) --------------------
-# Published cards are visible to every user, so they live outside the per-user
-# sandbox, directly under data/_shared/<kind>/ (bypassing the _dir() scope).
-# kinds: "cards" (published cards), "reports" (abuse reports).
+# Published cards are visible to every user: SQLite collection "_shared_<kind>"
+# with scope "". kinds: "cards", "reports", "user_reports".
 
 def _shared_root() -> Path:
     return DATA / "_shared"
@@ -453,29 +641,22 @@ def _shared_root() -> Path:
 def shared_get(kind: str, key: str) -> Optional[dict]:
     if not _safe_id(key):
         return None
-    return _read(_shared_root() / kind / f"{key}.json")
+    return _db_get(f"_shared_{kind}", "", key)
 
 
 def shared_save(kind: str, key: str, doc: dict) -> None:
     if _safe_id(key):
-        _write(_shared_root() / kind / f"{key}.json", doc)
+        _db_put(f"_shared_{kind}", "", key, doc, time.time())
 
 
 def shared_list(kind: str) -> list[dict]:
-    d = _shared_root() / kind
-    if not d.exists():
-        return []
-    return [o for f in sorted(d.glob("*.json")) if (o := _read(f))]
+    return _db_list(f"_shared_{kind}", "")
 
 
 def shared_delete(kind: str, key: str) -> bool:
     if not _safe_id(key):
         return False
-    f = _shared_root() / kind / f"{key}.json"
-    if f.exists():
-        f.unlink()
-        return True
-    return False
+    return _db_delete(f"_shared_{kind}", "", key)
 
 
 # ----- profile photos (GLOBAL — a user's public avatar, keyed by uid) ----------

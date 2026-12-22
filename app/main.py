@@ -2373,9 +2373,17 @@ async def backup():
     personas, avatars) as a single zip, so a lost container never loses saves."""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        # Documents (SQLite) — one JSON per record, grouped by store.
         for base in (storage.CHAR_DIR, storage.STORY_DIR, storage.LORE_DIR,
-                     storage.PERSONA_DIR, storage.AVATAR_DIR, storage.BG_DIR,
-                     storage.VEC_DIR, storage.SAMPLER_DIR):
+                     storage.PERSONA_DIR, storage.ITEM_DIR, storage.GROUP_DIR,
+                     storage.LOCATION_DIR, storage.SAMPLER_DIR, storage.VOICELIB_DIR):
+            for doc in storage.all_docs(base):   # scoped to the signed-in user
+                oid = doc.get("id")
+                if oid:
+                    z.writestr(f"{base.name}/{oid}.json",
+                               json.dumps(doc, ensure_ascii=False, indent=2))
+        # Media + vector caches still live on disk.
+        for base in (storage.AVATAR_DIR, storage.BG_DIR, storage.VOICES_DIR, storage.VEC_DIR):
             d = storage.scoped_dir(base)   # the signed-in user's data in accounts mode
             if not d.exists():
                 continue

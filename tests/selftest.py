@@ -149,7 +149,7 @@ def test_storage_id_safety():
     check("storage: unsafe id regenerated on save", storage._safe_id(saved["id"]))
     check("storage: get rejects traversal id", storage.get_persona("../../evil") is None)
     check("storage: delete rejects traversal id", storage.delete_persona("../../evil") is False)
-    check("storage: no file escaped the store", not (storage.PERSONA_DIR.parent.parent / "evil.json").exists())
+    check("storage: safe-id doc stored under its regenerated id", storage.get_persona(saved["id"]) is not None)
 
 
 def test_examples():
@@ -404,7 +404,7 @@ def test_storage_atomic():
     c = storage.save_character({"name": "Tmp", "description": "x", "custom_field": 42})
     got = storage.get_character(c["id"])
     check("storage: round-trips extra fields", got.get("custom_field") == 42)
-    check("storage: atomic (no .tmp left)", not any(storage.CHAR_DIR.glob("*.tmp")))
+    check("storage: persisted to the sqlite db", storage._db_path().exists())
 
 
 def test_memory_logic():
@@ -1103,13 +1103,12 @@ def test_storage_scope():
     # default (unscoped) layout is unchanged — writes stay flat under data/
     c0 = storage.save_character({"name": "Default Char", "description": "d"})
     check("scope: default write stays flat",
-          (storage.CHAR_DIR / f"{c0['id']}.json").exists() and storage.get_scope() is None)
-    # scope to a user -> an isolated store under data/users/<uid>/
+          storage.get_character(c0["id"]) is not None and storage.get_scope() is None)
+    # scope to a user -> an isolated store (scope=<uid> in the db)
     tok = storage.set_scope("alice")
     try:
         ca = storage.save_character({"name": "Alice Char", "description": "a"})
-        check("scope: scoped write lands under users/<uid>/",
-              (storage.DATA / "users" / "alice" / "characters" / f"{ca['id']}.json").exists())
+        check("scope: scoped store can't read a flat doc", storage.get_character(c0["id"]) is None)
         check("scope: scoped read sees own doc", storage.get_character(ca["id"]) is not None)
         names = [c["name"] for c in storage.list_characters()]
         check("scope: scoped list is isolated",
@@ -1138,6 +1137,40 @@ def test_storage_scope():
         check("scope: unsafe uid -> no scope (no traversal)", storage.get_scope() is None)
     finally:
         storage.reset_scope(tok2)
+
+
+def test_storage_migration():
+    """A legacy install's per-document *.json tree imports cleanly into SQLite."""
+    import json as _json
+    import shutil as _shutil
+    import tempfile as _tempfile
+    from pathlib import Path as _Path
+    orig = storage.DATA
+    tmp = _Path(_tempfile.mkdtemp(prefix="rp_mig_"))
+    try:
+        # lay down a legacy JSON tree: flat doc, per-user doc, account doc, shared doc
+        (tmp / "characters").mkdir(parents=True)
+        (tmp / "characters" / "flatchar.json").write_text(_json.dumps({"id": "flatchar", "name": "Flat"}))
+        (tmp / "users" / "u1" / "characters").mkdir(parents=True)
+        (tmp / "users" / "u1" / "characters" / "uc.json").write_text(_json.dumps({"id": "uc", "name": "Scoped"}))
+        (tmp / "_accounts" / "users").mkdir(parents=True)
+        (tmp / "_accounts" / "users" / "abc123.json").write_text(_json.dumps({"id": "abc123", "username": "mig"}))
+        (tmp / "_shared" / "cards").mkdir(parents=True)
+        (tmp / "_shared" / "cards" / "card1.json").write_text(_json.dumps({"id": "card1", "title": "Shared"}))
+        storage.use_data_dir(tmp)
+        n = storage.migrate_json_to_sqlite()
+        check("migrate: imported every legacy doc", n == 4, f"n={n}")
+        check("migrate: flat character readable", (storage.get_character("flatchar") or {}).get("name") == "Flat")
+        with storage.using_scope("u1"):
+            check("migrate: per-user character readable + isolated",
+                  (storage.get_character("uc") or {}).get("name") == "Scoped")
+        check("migrate: scoped doc not visible unscoped", storage.get_character("uc") is None)
+        check("migrate: account record readable", (storage.account_get("users", "abc123") or {}).get("username") == "mig")
+        check("migrate: shared card readable", (storage.shared_get("cards", "card1") or {}).get("title") == "Shared")
+        check("migrate: idempotent (second run imports nothing)", storage.migrate_json_to_sqlite() == 0)
+    finally:
+        storage.use_data_dir(orig)
+        _shutil.rmtree(tmp, ignore_errors=True)
 
 
 # ============================================================ integration test
@@ -2513,7 +2546,7 @@ def main():
                test_card_sections, test_world_sections, test_hard_limits, test_items, test_items_storage, test_locations, test_relationships, test_social_groups, test_gm_preset, test_chapters, test_vault_logic,
                test_worldvault_logic, test_world_export_character_lore,
                test_world_export_idempotent_chapters, test_starters, test_sharing,
-               test_tts_client, test_llm_backend, test_storage_scope,
+               test_tts_client, test_llm_backend, test_storage_scope, test_storage_migration,
                test_integration, test_accounts, test_social, test_images]:
         try:
             fn()
