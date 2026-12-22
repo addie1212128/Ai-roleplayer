@@ -3,6 +3,21 @@
 LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod via the
 SSH tunnel, built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## Shipped 2026-12-22 — UI OVERHAUL (research-led, 8 phases; NOT deployed yet)
+Full redesign toward the premium mockups, after web research on Character.AI /
+SillyTavern / Marinara layouts. All committed/pushed to the branch; suite green
+(601); each phase render-verified in dark mode. Also shipped: landing page +
+cinematic lantern video bg, and the Image Studio (free-prompt gen + gallery).
+- **P1 reading column** — chat capped to a centered ~900px band (not edge-to-edge).
+- **P2 chat polish** — backdrop glow, lifted bubbles, legible italic actions, composer focus.
+- **P3 context drawer** (`#context-panel`, 📑) — live HUD (Present/Bond/Mood/World/Goal) + tools; surfaces the memory/relationship moat.
+- **P4 icon rail** (`#rail`) — replaces the 7-section sidebar; shows one category at a time (Chats/Cast/Worlds) via `setNavView` + `.nav-off`. Desktop only.
+- **P5 hub** — story cover art falls back scene→portrait→hashed violet gradient; circular character portraits.
+- **P6 scene mode** (`#scene-stage`, 🎬) — visual-novel view: big portrait + caption; hooked into renderMessages.
+- **P7 mobile + PWA** — bottom tab bar (`#mobile-tabs`), sidebar-as-sheet, full-bleed chat, compact scrollable header; `manifest.webmanifest` + `sw.js` (served at `/` via new routes) + icons → installable. SW never caches `/api/*`, navigations network-first.
+- **P8 polish** — ⌘K command palette (`#cmdk`), first-run welcome (`#welcome-modal`, localStorage `rp-welcomed`).
+Deploy = the usual `git pull && restart` (all frontend + 2 tiny FastAPI routes).
+
 ## Shipped 2026-12-22 — big batch (NOT deployed yet; owner deploys all at once)
 A full feature + infra pass. All committed/pushed to `claude/roleplay-story-bot-v6twol`,
 suite green (590 checks). Owner wanted everything built before deploying.
