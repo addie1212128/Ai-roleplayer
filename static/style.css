@@ -547,17 +547,36 @@ body {
     radial-gradient(900px 620px at 88% 116%, rgba(255,90,120,.14), transparent 60%),
     linear-gradient(180deg, #150f26 0%, #0c0a16 55%, #080610 100%); }
 .auth-overlay.hidden { display: none; }
-/* atmospheric floating lantern glows behind the landing */
-.lp-bg { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 0; }
-.lp-orb { position: absolute; border-radius: 50%; filter: blur(44px); opacity: .5; }
-.lp-orb.o1 { width: 260px; height: 260px; left: 7%; top: 16%;
-  background: radial-gradient(circle, #ffb347, #ff6a3d 58%, transparent 72%); animation: lpFloat 15s ease-in-out infinite; }
-.lp-orb.o2 { width: 180px; height: 180px; right: 10%; top: 26%;
-  background: radial-gradient(circle, #ffd27a, #ff8a3d 58%, transparent 72%); animation: lpFloat 19s ease-in-out infinite reverse; }
-.lp-orb.o3 { width: 230px; height: 230px; left: 58%; bottom: 6%;
-  background: radial-gradient(circle, #c77dff, #7a3dff 58%, transparent 72%); animation: lpFloat 22s ease-in-out infinite; }
-@keyframes lpFloat { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-26px); } }
-@media (prefers-reduced-motion: reduce) { .lp-orb { animation: none; } }
+/* Chinese sky lanterns drifting upward behind the landing (CSS only) */
+.lp-bg { position: fixed; inset: 0; overflow: hidden; pointer-events: none; z-index: 0; }
+.lantern { position: absolute; bottom: -70px; width: 30px; height: 40px; border-radius: 50% / 44%;
+  transform: scale(var(--s, 1));
+  background:
+    repeating-linear-gradient(90deg, rgba(90,10,0,.10) 0 4px, transparent 4px 9px),
+    radial-gradient(circle at 50% 38%, #ffe6a6, #ff8a3d 52%, #d8372b 100%);
+  box-shadow: 0 0 26px 7px rgba(255,120,55,.45), inset 0 -7px 10px rgba(150,25,15,.5);
+  animation: lpRise var(--d, 22s) linear var(--delay, 0s) infinite; }
+.lantern::before { content: ""; position: absolute; top: -5px; left: 50%; width: 12px; height: 6px;
+  transform: translateX(-50%); border-radius: 3px 3px 2px 2px; background: #6f2a12; }
+.lantern::after { content: ""; position: absolute; bottom: -9px; left: 50%; width: 2px; height: 9px;
+  transform: translateX(-50%); background: linear-gradient(#ffd27a, #d8372b); border-radius: 1px; }
+.lantern:nth-child(1) { left: 7%;  --s: 1.05; --d: 23s; --delay: -3s; }
+.lantern:nth-child(2) { left: 20%; --s: .65;  --d: 30s; --delay: -14s; filter: blur(.7px); }
+.lantern:nth-child(3) { left: 33%; --s: .85;  --d: 26s; --delay: -8s; }
+.lantern:nth-child(4) { left: 46%; --s: 1.15; --d: 20s; --delay: -1s; }
+.lantern:nth-child(5) { left: 58%; --s: .70;  --d: 28s; --delay: -18s; filter: blur(.7px); }
+.lantern:nth-child(6) { left: 69%; --s: .95;  --d: 24s; --delay: -11s; }
+.lantern:nth-child(7) { left: 80%; --s: 1.1;  --d: 21s; --delay: -6s; }
+.lantern:nth-child(8) { left: 90%; --s: .60;  --d: 33s; --delay: -22s; filter: blur(.9px); }
+.lantern:nth-child(9) { left: 51%; --s: .80;  --d: 27s; --delay: -16s; }
+@keyframes lpRise {
+  0%   { opacity: 0; transform: translate(0, 0) scale(var(--s, 1)); }
+  10%  { opacity: .92; }
+  50%  { transform: translate(16px, -55vh) scale(var(--s, 1)); }
+  90%  { opacity: .85; }
+  100% { opacity: 0; transform: translate(-8px, -112vh) scale(var(--s, 1)); }
+}
+@media (prefers-reduced-motion: reduce) { .lantern { display: none; } }
 /* landing + login centre together when short, scroll when tall */
 .auth-inner { position: relative; z-index: 1; margin: auto; width: 100%; max-width: 760px; display: flex; flex-direction: column; align-items: center; gap: 26px; }
 /* landing sits on the dark scene, so force readable light text + glass cards (theme-independent) */
