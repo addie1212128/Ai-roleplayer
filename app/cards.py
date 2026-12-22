@@ -20,23 +20,19 @@ import zlib
 from typing import Optional
 
 PNG_SIG = b"\x89PNG\r\n\x1a\n"
-MAX_DECOMPRESS = 4_000_000   # hard cap (4 MB) on any single decompressed chunk
+MAX_DECOMPRESS = 4_000_000   # hard cap on any single decompressed chunk
+MAX_PNG_EXPANDED_BYTES = 2 * MAX_DECOMPRESS  # allow one full-size V2 and V3 chunk
+MAX_PNG_CHUNKS = 16_384
 MAX_CARD_BYTES = 32_000_000  # reject uploads larger than 32 MB outright
 
 
-def _bounded_inflate(data: bytes):
-    """zlib-decompress with a hard output cap, to defuse zip bombs.
-
-    Returns the bytes, or None if the output would exceed the cap or the data
-    is not valid zlib.
-    """
+def _bounded_inflate(data: memoryview, limit: int) -> Optional[bytes]:
+    """Return a complete zlib stream within the output cap, or None."""
     try:
         d = zlib.decompressobj()
-        out = d.decompress(data, MAX_DECOMPRESS)
-        if d.unconsumed_tail:          # more output remained past the cap
-            return None
-        out += d.flush()
-        return out if len(out) <= MAX_DECOMPRESS else None
+        # max_length=0 means unlimited; the extra byte detects overflow.
+        out = d.decompress(data, limit + 1)
+        return out if len(out) <= limit and d.eof else None
     except zlib.error:
         return None
 
@@ -64,52 +60,73 @@ def _str_list(v):
 # PNG text-chunk extraction
 # ---------------------------------------------------------------------------
 
-def _iter_png_text_chunks(data: bytes):
-    """Yield (keyword, text) for tEXt / iTXt / zTXt chunks in a PNG."""
-    if not data.startswith(PNG_SIG):
-        return
-    i = len(PNG_SIG)
-    n = len(data)
-    while i + 8 <= n:
-        (length,) = struct.unpack(">I", data[i:i + 4])
-        ctype = data[i + 4:i + 8]
-        body = data[i + 8:i + 8 + length]
-        i += 12 + length  # 4 len + 4 type + data + 4 crc
-        if ctype == b"tEXt":
-            if b"\x00" in body:
-                kw, text = body.split(b"\x00", 1)
-                yield kw.decode("latin-1", "ignore"), text.decode("latin-1", "ignore")
-        elif ctype == b"zTXt":
-            if b"\x00" in body:
-                kw, rest = body.split(b"\x00", 1)
-                if rest:
-                    raw = _bounded_inflate(rest[1:])  # rest[0] is the method byte
-                    if raw is not None:
-                        yield kw.decode("latin-1", "ignore"), raw.decode("latin-1", "ignore")
-        elif ctype == b"iTXt":
-            parts = body.split(b"\x00", 2)
-            if len(parts) >= 3:
-                kw = parts[0]
-                comp_flag = parts[1][:1]
-                rest = parts[2]
-                # rest = language\0 translated\0 text
-                sub = rest.split(b"\x00", 2)
-                text_bytes = sub[2] if len(sub) == 3 else rest
-                if comp_flag == b"\x01":
-                    text_bytes = _bounded_inflate(text_bytes)
-                    if text_bytes is None:
-                        continue
-                yield kw.decode("latin-1", "ignore"), text_bytes.decode("utf-8", "ignore")
-        if ctype == b"IEND":
-            break
-
-
 def extract_png_card(data: bytes) -> Optional[dict]:
     """Pull the card JSON out of a PNG. Prefers V3 ('ccv3') over V2 ('chara')."""
+    if not data.startswith(PNG_SIG) or len(data) > MAX_CARD_BYTES:
+        return None
+
     found = {}
-    for kw, text in _iter_png_text_chunks(data):
-        if kw.lower() in ("chara", "ccv3"):
-            found[kw.lower()] = text
+    remaining = MAX_PNG_EXPANDED_BYTES
+    view = memoryview(data)
+    i = len(PNG_SIG)
+    for _ in range(MAX_PNG_CHUNKS):
+        if i + 12 > len(data):
+            break
+        (length,) = struct.unpack_from(">I", data, i)
+        ctype = data[i + 4:i + 8]
+        start = i + 8
+        end = start + length
+        i = end + 4  # skip the CRC
+        if i > len(data) or ctype == b"IEND":
+            break
+        if ctype not in (b"tEXt", b"zTXt", b"iTXt"):
+            continue
+
+        # Both card keywords are at most five bytes. Skip other metadata
+        # without copying, decompressing or decoding its text.
+        sep = data.find(b"\x00", start, min(start + 6, end))
+        if sep < 0:
+            continue
+        key = data[start:sep].lower().decode("latin-1")
+        if key not in ("chara", "ccv3"):
+            continue
+
+        start = sep + 1
+        compressed = ctype == b"zTXt"
+        if ctype == b"zTXt":
+            if start >= end or data[start] != 0:
+                continue
+            start += 1  # compression method
+        elif ctype == b"iTXt":
+            if start + 2 > end or data[start] not in (0, 1):
+                continue
+            compressed = data[start] == 1
+            if compressed and data[start + 1] != 0:
+                continue
+            # Skip the flag, method, language tag and translated keyword.
+            language_end = data.find(b"\x00", start + 2, end)
+            if language_end < 0:
+                continue
+            translated_end = data.find(b"\x00", language_end + 1, end)
+            if translated_end < 0:
+                continue
+            start = translated_end + 1
+
+        if compressed:
+            raw = _bounded_inflate(view[start:end], min(remaining, MAX_DECOMPRESS))
+            if raw is None:
+                # A failed stream may already have produced output. Stop
+                # rather than letting later chunks reuse its allowance.
+                return None
+            remaining -= len(raw)
+        else:
+            raw = data[start:end]
+        encoding = "utf-8" if ctype == b"iTXt" else "latin-1"
+        found[key] = raw.decode(encoding, "ignore")
+    else:
+        if i < len(data):
+            return None
+
     for key in ("ccv3", "chara"):
         if key in found:
             try:
