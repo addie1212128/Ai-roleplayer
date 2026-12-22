@@ -179,6 +179,7 @@
           <button id="theme-btn" class="ghost" title="Theme: system / dark / light">🌗 Auto</button>
           <button id="appearance-btn" class="ghost" title="Appearance — change the background &amp; colors" aria-haspopup="true" aria-expanded="false">🎨 Look</button>
           <button id="community-btn" class="ghost" title="Community — browse &amp; share story cards">🌐 Community</button>
+          <button id="studio-btn" class="ghost" title="Image studio — generate images from a prompt" style="display:none">🖼️ Images</button>
           <button id="help-btn" class="ghost" title="Help &amp; guide" onclick="window.open('/help','_blank','noopener')">❓ Help</button>
           <button id="support-btn" class="ghost" title="Support LANTERN" onclick="window.open('/donate','_blank','noopener')">💜 Support</button>
           <button id="shortcuts-btn" class="ghost" title="Keyboard shortcuts">⌨️</button>
@@ -842,6 +843,45 @@
       <div id="community-grid" class="hub-grid community-grid"></div>
       <div id="community-empty" class="hint hidden" style="text-align:center; padding:24px">No cards shared yet — be the first! Open a character and hit “Share to community”.</div>
       <div class="modal-actions"><span class="spacer"></span><button id="community-close" class="ghost">Close</button></div>
+    </div>
+  </div>
+
+  <!-- Image studio — free-prompt image generation + personal gallery -->
+  <div id="studio-modal" class="modal hidden">
+    <div class="modal-card wide">
+      <div class="modal-head"><h3>🖼️ Image studio</h3></div>
+      <p class="hint">Describe anything — a scene, a character, a story moment, an item — and generate an image. Creations are saved below, private to your account.</p>
+      <div class="studio-compose">
+        <textarea id="studio-prompt" rows="3" placeholder="A moonlit castle courtyard in the rain, two figures sheltering under a glowing lantern, cinematic, highly detailed…" autocomplete="off"></textarea>
+        <div class="studio-presets" id="studio-presets">
+          <button type="button" class="chip" data-add="photorealistic, 85mm photo, natural lighting, sharp focus">📷 Realistic</button>
+          <button type="button" class="chip" data-add="anime style, cel shaded, vibrant colors, detailed">🎌 Anime</button>
+          <button type="button" class="chip" data-add="oil painting, textured brushwork, classical">🖌️ Oil paint</button>
+          <button type="button" class="chip" data-add="epic fantasy concept art, highly detailed, dramatic">🐉 Fantasy</button>
+          <button type="button" class="chip" data-add="cinematic lighting, dramatic, film still, moody">🎬 Cinematic</button>
+          <button type="button" class="chip" data-add="soft watercolor, delicate washes, dreamy">💧 Watercolor</button>
+          <button type="button" class="chip" data-add="character portrait, bust shot, detailed face, soft light">👤 Portrait</button>
+        </div>
+        <div class="studio-controls">
+          <div class="studio-aspect" id="studio-aspect">
+            <button type="button" class="chip active" data-w="768" data-h="768">▢ Square</button>
+            <button type="button" class="chip" data-w="640" data-h="960">▯ Portrait</button>
+            <button type="button" class="chip" data-w="960" data-h="640">▭ Landscape</button>
+          </div>
+          <span class="spacer"></span>
+          <button id="studio-advanced-toggle" class="ghost mini" type="button">Advanced ▾</button>
+          <button id="studio-generate" class="primary">✨ Generate</button>
+        </div>
+        <div id="studio-advanced" class="studio-advanced hidden">
+          <label class="field"><span>Negative prompt <em>(what to avoid)</em></span><input id="studio-negative" type="text" placeholder="blurry, extra fingers, text, watermark, deformed" autocomplete="off" /></label>
+          <label class="field narrow"><span>Steps <em>(detail vs speed)</em></span><input id="studio-steps" type="number" min="1" max="50" placeholder="30" /></label>
+          <label class="field narrow"><span>Seed <em>(same seed + prompt = same image)</em></span><input id="studio-seed" type="number" placeholder="random" /></label>
+        </div>
+        <div id="studio-status" class="studio-status hint"></div>
+      </div>
+      <div id="studio-gallery" class="studio-gallery"></div>
+      <div id="studio-empty" class="hint hidden" style="text-align:center;padding:18px">No images yet — write a prompt above and hit <b>Generate</b>.</div>
+      <div class="modal-actions"><span class="spacer"></span><button id="studio-close" class="ghost">Close</button></div>
     </div>
   </div>
 

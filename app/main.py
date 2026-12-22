@@ -1611,6 +1611,97 @@ async def images_generate(req: ImgGenReq, request: Request):
     return Response(content=png, media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
+# The image studio: free-prompt generation saved to a per-user gallery.
+_GALLERY_MAX = 100   # keep the newest N per user so the GPU box's disk can't fill
+
+
+def _gallery_public(item: dict) -> dict:
+    ext = item.get("ext", "png")
+    return {**item, "url": f"/images/{item['id']}.{ext}"}
+
+
+def _gallery_images_dir():
+    d = storage.scoped_dir(storage.IMAGES_DIR)
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _gallery_trim():
+    """Drop the oldest generations past the cap (files + metadata)."""
+    items = storage.list_gallery()        # newest first
+    d = _gallery_images_dir()
+    for old in items[_GALLERY_MAX:]:
+        for p in d.glob(f"{old['id']}.*"):
+            try:
+                p.unlink()
+            except OSError:
+                pass
+        storage.delete_gallery_item(old["id"])
+
+
+@app.get("/api/images/gallery")
+async def images_gallery(request: Request):
+    """The signed-in user's saved generations, newest first."""
+    if auth.accounts_enabled():
+        _require_user(request)
+    return [_gallery_public(it) for it in storage.list_gallery()]
+
+
+@app.post("/api/images/create")
+async def images_create(req: ImgGenReq, request: Request):
+    """Generate an image from a free-text prompt and save it to the gallery."""
+    if not images.enabled():
+        raise HTTPException(503, "Image generation isn't enabled on this server.")
+    uid = "_local"
+    if auth.accounts_enabled():
+        uid = _require_user(request)["id"]
+    if not (req.prompt or "").strip():
+        raise HTTPException(400, "Enter a prompt.")
+    if _img_rate_limited(uid):
+        raise HTTPException(429, "One image at a time — give it a few seconds.")
+    w = images._clamp_dim(req.width, 768)
+    h = images._clamp_dim(req.height, 768)
+    try:
+        png = await images.generate(req.prompt, req.negative, req.steps, w, h, req.seed)
+    except RuntimeError as e:
+        raise HTTPException(503, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:
+        raise HTTPException(502, f"The image service didn't respond ({e}).")
+    if not png:
+        raise HTTPException(502, "The image service returned nothing.")
+    item = {
+        "id": storage.new_id(),
+        "prompt": images.clamp_prompt(req.prompt),
+        "negative": images.clamp_prompt(req.negative or ""),
+        "width": w, "height": h,
+        "seed": req.seed if isinstance(req.seed, int) else None,
+        "ext": "png",
+        "created": time.time(),
+    }
+    (_gallery_images_dir() / f"{item['id']}.png").write_bytes(png)
+    storage.save_gallery_item(item)
+    _gallery_trim()
+    return _gallery_public(item)
+
+
+@app.delete("/api/images/gallery/{gid}")
+async def images_gallery_delete(gid: str, request: Request):
+    if auth.accounts_enabled():
+        _require_user(request)
+    item = storage.get_gallery_item(gid)
+    if not item:
+        raise HTTPException(404, "Not found")
+    for p in _gallery_images_dir().glob(f"{gid}.*"):
+        try:
+            p.unlink()
+        except OSError:
+            pass
+    storage.delete_gallery_item(gid)
+    return {"ok": True}
+
+
 # --- voice library (named, reusable cloned-TTS voices) ------------------------
 
 @app.get("/api/voices")
@@ -2565,6 +2656,15 @@ async def serve_avatar(name: str, request: Request):
 @app.get("/backgrounds/{name}")
 async def serve_background(name: str, request: Request):
     p = _media_file(storage.BG_DIR, name, request)
+    if not p:
+        raise HTTPException(404, "Not found")
+    return FileResponse(str(p))
+
+
+@app.get("/images/{name}")
+async def serve_gallery_image(name: str, request: Request):
+    """Serve a studio-generated image, scoped to the signed-in user."""
+    p = _media_file(storage.IMAGES_DIR, name, request)
     if not p:
         raise HTTPException(404, "Not found")
     return FileResponse(str(p))

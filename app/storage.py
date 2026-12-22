@@ -54,21 +54,23 @@ SAMPLER_DIR = DATA / "sampler_presets"
 BG_DIR = DATA / "backgrounds"
 VOICES_DIR = DATA / "voices"        # reference clips for cloned TTS (per-character + library)
 VOICELIB_DIR = DATA / "voicelib"    # named, reusable voice records (the voice library)
+IMAGES_DIR = DATA / "images"        # generated images (the image studio gallery)
+GALLERY_DIR = DATA / "gallery"      # gallery metadata docs (prompt, size, seed, …)
 PRESET_DIR = ROOT / "presets" / "characters"
 
 # Document collections (stored in SQLite). Their *_DIR constants double as the
 # collection name (via .name) and, historically, the on-disk dir we migrate from.
 _DOC_BASES = (CHAR_DIR, STORY_DIR, LORE_DIR, PERSONA_DIR, ITEM_DIR, GROUP_DIR,
-              LOCATION_DIR, SAMPLER_DIR, VOICELIB_DIR)
+              LOCATION_DIR, SAMPLER_DIR, VOICELIB_DIR, GALLERY_DIR)
 # Filesystem stores (media + regenerable vector caches) — these stay as files.
-_FILE_DIRS = (AVATAR_DIR, VEC_DIR, BG_DIR, VOICES_DIR)
+_FILE_DIRS = (AVATAR_DIR, VEC_DIR, BG_DIR, VOICES_DIR, IMAGES_DIR)
 _DIRS = _DOC_BASES + _FILE_DIRS
 
 
 def _rebind_dirs() -> None:
     global CHAR_DIR, STORY_DIR, LORE_DIR, PERSONA_DIR, ITEM_DIR, GROUP_DIR
     global LOCATION_DIR, AVATAR_DIR, VEC_DIR, SAMPLER_DIR, BG_DIR, VOICES_DIR
-    global VOICELIB_DIR, _DOC_BASES, _FILE_DIRS, _DIRS
+    global VOICELIB_DIR, IMAGES_DIR, GALLERY_DIR, _DOC_BASES, _FILE_DIRS, _DIRS
     CHAR_DIR = DATA / "characters"
     STORY_DIR = DATA / "stories"
     LORE_DIR = DATA / "lorebooks"
@@ -82,9 +84,11 @@ def _rebind_dirs() -> None:
     BG_DIR = DATA / "backgrounds"
     VOICES_DIR = DATA / "voices"
     VOICELIB_DIR = DATA / "voicelib"
+    IMAGES_DIR = DATA / "images"
+    GALLERY_DIR = DATA / "gallery"
     _DOC_BASES = (CHAR_DIR, STORY_DIR, LORE_DIR, PERSONA_DIR, ITEM_DIR, GROUP_DIR,
-                  LOCATION_DIR, SAMPLER_DIR, VOICELIB_DIR)
-    _FILE_DIRS = (AVATAR_DIR, VEC_DIR, BG_DIR, VOICES_DIR)
+                  LOCATION_DIR, SAMPLER_DIR, VOICELIB_DIR, GALLERY_DIR)
+    _FILE_DIRS = (AVATAR_DIR, VEC_DIR, BG_DIR, VOICES_DIR, IMAGES_DIR)
     _DIRS = _DOC_BASES + _FILE_DIRS
 
 
@@ -574,6 +578,26 @@ def save_voice(voice: dict) -> dict:
 
 def delete_voice(vid: str) -> bool:
     return _doc_delete(VOICELIB_DIR, vid)
+
+
+# ----- image gallery (free-prompt generated images; the image studio) ---------
+
+def list_gallery() -> list[dict]:
+    items = _list(GALLERY_DIR)
+    items.sort(key=lambda g: g.get("created", 0), reverse=True)   # newest first
+    return items
+
+
+def get_gallery_item(gid: str) -> Optional[dict]:
+    return _doc_get(GALLERY_DIR, gid)
+
+
+def save_gallery_item(item: dict) -> dict:
+    return _doc_save(GALLERY_DIR, item)
+
+
+def delete_gallery_item(gid: str) -> bool:
+    return _doc_delete(GALLERY_DIR, gid)
 
 
 # ----- sampler presets (named generation-setting bundles) ---------------------

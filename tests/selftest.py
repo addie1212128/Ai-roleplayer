@@ -2509,7 +2509,10 @@ def test_images():
     c = TestClient(main.app)
     check("img: generate 503 when unconfigured",
           c.post("/api/images/generate", json={"prompt": "a cat"}).status_code == 503)
+    check("img: create 503 when unconfigured",
+          c.post("/api/images/create", json={"prompt": "a cat"}).status_code == 503)
     check("img: status reflects disabled", c.get("/api/images/status").json().get("enabled") is False)
+    check("img: gallery empty to start", c.get("/api/images/gallery").json() == [])
 
     os.environ["RP_IMG_URL"] = "http://127.0.0.1:9/fake"
     orig = img.generate
@@ -2525,6 +2528,30 @@ def test_images():
         check("img: empty prompt rejected",
               c.post("/api/images/generate", json={"prompt": "   "}).status_code == 400)
         check("img: status reflects enabled", c.get("/api/images/status").json().get("enabled") is True)
+
+        # Image studio: create -> saved to the gallery -> served -> deletable.
+        import time as _t
+        main._IMG_LAST.clear()   # bypass the per-user generation rate limit between calls
+        rec = c.post("/api/images/create", json={"prompt": "a lantern over a lake", "width": 640, "height": 960})
+        check("img: create 200 with a record",
+              rec.status_code == 200 and rec.json().get("id") and rec.json().get("url", "").startswith("/images/"),
+              f"{rec.status_code} {rec.text[:120]}")
+        gid = rec.json()["id"]
+        check("img: create clamps + stores the requested size",
+              rec.json().get("width") == 640 and rec.json().get("height") == 960)
+        gal = c.get("/api/images/gallery").json()
+        check("img: new image appears in the gallery", any(g["id"] == gid for g in gal))
+        served = c.get(rec.json()["url"])
+        check("img: the saved png is served back",
+              served.status_code == 200 and served.content == b"\x89PNGFAKE")
+        main._IMG_LAST.clear()
+        check("img: create rejects an empty prompt",
+              c.post("/api/images/create", json={"prompt": "  "}).status_code == 400)
+        check("img: delete removes it", c.request("DELETE", f"/api/images/gallery/{gid}").status_code == 200)
+        check("img: gallery empty after delete", c.get("/api/images/gallery").json() == [])
+        check("img: deleted image 404s", c.get(rec.json()["url"]).status_code == 404)
+        check("img: delete of missing id 404s",
+              c.request("DELETE", "/api/images/gallery/deadbeef").status_code == 404)
     finally:
         img.generate = orig
         os.environ.pop("RP_IMG_URL", None)

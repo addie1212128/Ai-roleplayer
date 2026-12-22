@@ -89,6 +89,9 @@ const api = {
   clearVoice: (cid) => fetch(`/api/characters/${cid}/voice`, { method: "DELETE", headers: authH() }),
   ttsStatus: () => jget("/api/tts/status"),
   imagesStatus: () => jget("/api/images/status"),
+  imagesGallery: () => jget("/api/images/gallery"),
+  imagesCreate: (body) => jsend("/api/images/create", "POST", body),
+  imagesDelete: (id) => jsend(`/api/images/gallery/${encodeURIComponent(id)}`, "DELETE"),
   voices: () => jget("/api/voices"),
   createVoice: (body) => jsend("/api/voices", "POST", body),
   editVoice: (vid, body) => jsend(`/api/voices/${vid}`, "PUT", body),
@@ -2672,7 +2675,110 @@ async function generateImageB64(promptText) {
 }
 function applyImagesEnabled() {
   const d = state.imagesEnabled ? "" : "none";
-  ["#c-avatar-gen", "#pe-photo-gen"].forEach((s) => { const el = $(s); if (el) el.style.display = d; });
+  ["#c-avatar-gen", "#pe-photo-gen", "#studio-btn"].forEach((s) => { const el = $(s); if (el) el.style.display = d; });
+}
+
+// --- image studio (free-prompt generation + personal gallery) ---
+const studio = { aspect: { w: 768, h: 768 }, busy: false };
+
+function openStudio() {
+  if (!state.imagesEnabled) { showToast("Image generation isn't enabled yet."); return; }
+  $("#studio-modal").classList.remove("hidden");
+  $("#studio-prompt").focus();
+  renderGallery();
+}
+function closeStudio() { $("#studio-modal").classList.add("hidden"); }
+
+async function renderGallery() {
+  const grid = $("#studio-gallery");
+  let items = [];
+  try { items = await api.imagesGallery(); } catch (e) { /* leave empty */ }
+  $("#studio-empty").classList.toggle("hidden", items.length > 0);
+  grid.innerHTML = items.map((it) => {
+    const p = escapeHtml(it.prompt || "");
+    return `<figure class="studio-shot" data-id="${it.id}">
+      <img src="${it.url}" alt="${p}" loading="lazy" />
+      <figcaption title="${p}">${p}</figcaption>
+      <div class="studio-shot-actions">
+        <button class="mini" data-act="reuse" title="Put this prompt back in the box">↻</button>
+        <a class="mini" href="${it.url}" download="lantern-${it.id}.png" title="Download">⬇</a>
+        <button class="mini" data-act="del" title="Delete">🗑</button>
+      </div>
+    </figure>`;
+  }).join("");
+  grid.querySelectorAll(".studio-shot").forEach((fig) => {
+    const id = fig.dataset.id;
+    const item = items.find((x) => x.id === id);
+    fig.querySelector('[data-act="reuse"]').onclick = () => {
+      $("#studio-prompt").value = item.prompt || "";
+      if (item.negative) { $("#studio-negative").value = item.negative; showAdvanced(true); }
+      $("#studio-prompt").focus();
+    };
+    fig.querySelector('[data-act="del"]').onclick = async () => {
+      if (!confirm("Delete this image?")) return;
+      try { await api.imagesDelete(id); renderGallery(); }
+      catch (e) { showToast(e.message || "Couldn't delete."); }
+    };
+  });
+}
+
+function showAdvanced(force) {
+  const adv = $("#studio-advanced");
+  const show = force === undefined ? adv.classList.contains("hidden") : force;
+  adv.classList.toggle("hidden", !show);
+  const t = $("#studio-advanced-toggle");
+  if (t) t.textContent = show ? "Advanced ▴" : "Advanced ▾";
+}
+
+async function studioGenerate() {
+  if (studio.busy) return;
+  const prompt = $("#studio-prompt").value.trim();
+  if (!prompt) { $("#studio-prompt").focus(); showToast("Describe what you want to see."); return; }
+  studio.busy = true;
+  const btn = $("#studio-generate"); const old = btn.textContent;
+  btn.disabled = true; btn.textContent = "✨ Generating…";
+  $("#studio-status").textContent = "Painting your image on the GPU — this can take 10–30 seconds…";
+  const body = { prompt, width: studio.aspect.w, height: studio.aspect.h };
+  const neg = $("#studio-negative").value.trim(); if (neg) body.negative = neg;
+  const steps = parseInt($("#studio-steps").value, 10); if (Number.isFinite(steps)) body.steps = steps;
+  const seed = parseInt($("#studio-seed").value, 10); if (Number.isFinite(seed)) body.seed = seed;
+  try {
+    await api.imagesCreate(body);
+    $("#studio-status").textContent = "";
+    await renderGallery();
+  } catch (e) {
+    $("#studio-status").textContent = "⚠️ " + (e.message || "Image generation failed.");
+  } finally {
+    studio.busy = false; btn.disabled = false; btn.textContent = old;
+  }
+}
+
+function wireStudio() {
+  const btn = $("#studio-btn"); if (btn) btn.onclick = openStudio;
+  const close = $("#studio-close"); if (close) close.onclick = closeStudio;
+  const gen = $("#studio-generate"); if (gen) gen.onclick = studioGenerate;
+  const advT = $("#studio-advanced-toggle"); if (advT) advT.onclick = () => showAdvanced();
+  const presets = $("#studio-presets");
+  if (presets) presets.querySelectorAll("[data-add]").forEach((c) => {
+    c.onclick = () => {
+      const ta = $("#studio-prompt");
+      const add = c.dataset.add;
+      ta.value = ta.value.trim() ? ta.value.trim().replace(/,\s*$/, "") + ", " + add : add;
+      ta.focus();
+    };
+  });
+  const aspect = $("#studio-aspect");
+  if (aspect) aspect.querySelectorAll("[data-w]").forEach((c) => {
+    c.onclick = () => {
+      aspect.querySelectorAll("[data-w]").forEach((x) => x.classList.remove("active"));
+      c.classList.add("active");
+      studio.aspect = { w: parseInt(c.dataset.w, 10), h: parseInt(c.dataset.h, 10) };
+    };
+  });
+  const ta = $("#studio-prompt");
+  if (ta) ta.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); studioGenerate(); }
+  });
 }
 
 // --- notifications ---
@@ -2985,6 +3091,7 @@ function init() {
   $("#char-share").onclick = openPublishModal;
   // community sharing center
   $("#community-btn").addEventListener("click", openCommunity);
+  wireStudio();
   $("#community-close").onclick = () => $("#community-modal").classList.add("hidden");
   $("#community-refresh").onclick = loadCommunity;
   { const cs = $("#community-search"); if (cs) cs.addEventListener("input", renderCommunityCards); }

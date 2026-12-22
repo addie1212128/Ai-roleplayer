@@ -676,6 +676,39 @@ body {
 /* ---- Community sharing center -------------------------------------------- */
 .community-bar { display: flex; align-items: center; margin: 8px 0 10px; font-size: 13px; color: var(--muted); }
 .community-grid { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); max-height: 56vh; overflow-y: auto; padding: 2px; }
+
+/* --- image studio --- */
+.studio-compose { display: flex; flex-direction: column; gap: 10px; }
+#studio-prompt { width: 100%; resize: vertical; min-height: 64px; font: inherit;
+  padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border);
+  background: var(--panel-2); color: var(--text); }
+.studio-presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.studio-presets .chip, .studio-aspect .chip {
+  cursor: pointer; font-size: 12.5px; color: var(--text); background: var(--panel-2);
+  border: 1px solid var(--border); border-radius: 999px; padding: 5px 11px; transition: all .12s; }
+.studio-presets .chip:hover, .studio-aspect .chip:hover { border-color: var(--accent); color: var(--accent); }
+.studio-aspect .chip.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.studio-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.studio-aspect { display: flex; gap: 6px; }
+.studio-advanced { display: flex; flex-wrap: wrap; gap: 10px; padding: 10px; border: 1px dashed var(--border); border-radius: 12px; }
+.studio-advanced .field { flex: 1 1 100%; }
+.studio-advanced .field.narrow { flex: 1 1 140px; }
+.studio-status { min-height: 18px; }
+.studio-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 12px; margin-top: 14px; max-height: 50vh; overflow-y: auto; padding: 2px; }
+.studio-shot { position: relative; margin: 0; border-radius: 12px; overflow: hidden;
+  border: 1px solid var(--border); background: var(--panel-2); }
+.studio-shot img { display: block; width: 100%; aspect-ratio: 1 / 1; object-fit: cover; background: #0c0a16; }
+.studio-shot figcaption { font-size: 11.5px; color: var(--muted); padding: 6px 8px;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.studio-shot-actions { position: absolute; top: 6px; right: 6px; display: flex; gap: 4px;
+  opacity: 0; transition: opacity .12s; }
+.studio-shot:hover .studio-shot-actions { opacity: 1; }
+.studio-shot-actions .mini { background: rgba(12,10,22,.78); border: 1px solid var(--border);
+  border-radius: 8px; width: 28px; height: 28px; display: inline-flex; align-items: center;
+  justify-content: center; text-decoration: none; color: var(--text); font-size: 13px; }
+.studio-shot-actions .mini:hover { border-color: var(--accent); }
+@media (max-width: 640px) { .studio-shot-actions { opacity: 1; } }
 .community-card { gap: 5px; }
 .community-card .st-top { display: flex; align-items: center; justify-content: space-between; }
 .community-card .st-emoji { font-size: 26px; line-height: 1; }
