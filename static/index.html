@@ -10,6 +10,9 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/static/style.css" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <meta name="theme-color" content="#0c0a16" />
+  <link rel="apple-touch-icon" href="/static/media/icon-192.png" />
   <script>
     // Apply the saved theme + palette before first paint (no flash of the wrong look).
     (function () {
@@ -920,6 +923,15 @@
       <button data-open="settings-btn">⚙ <span>Settings</span></button>
     </div>
   </aside>
+
+  <!-- Mobile bottom tab bar (phones only) -->
+  <nav id="mobile-tabs" aria-label="Mobile navigation">
+    <button class="mtab" data-mact="home"><span class="mi">🏠</span><em>Home</em></button>
+    <button class="mtab" data-mview="chats"><span class="mi">💬</span><em>Chats</em></button>
+    <button class="mtab" data-mview="cast"><span class="mi">🎭</span><em>Cast</em></button>
+    <button class="mtab" data-mview="worlds"><span class="mi">🌍</span><em>Worlds</em></button>
+    <button class="mtab" data-mact="more"><span class="mi">☰</span><em>More</em></button>
+  </nav>
 
   <!-- hidden input for profile-photo upload -->
   <input id="profile-photo-file" type="file" accept=".png,.jpg,.jpeg,.gif,.webp" class="hidden" />

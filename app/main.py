@@ -2709,6 +2709,19 @@ async def pod_script(name: str):
     return FileResponse(str(p), media_type="text/plain")
 
 
+# --- PWA: installable app shell (service worker must be served at the root so it
+# can control the whole site; the manifest needs the right content-type). --------
+@app.get("/sw.js")
+async def service_worker():
+    return FileResponse(str(STATIC / "sw.js"), media_type="application/javascript",
+                        headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"})
+
+
+@app.get("/manifest.webmanifest")
+async def web_manifest():
+    return FileResponse(str(STATIC / "manifest.webmanifest"), media_type="application/manifest+json")
+
+
 # --- world memory (read an Obsidian vault) ------------------------------------
 
 def _embed_model() -> str:

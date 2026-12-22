@@ -2152,17 +2152,61 @@ const NAV_VIEWS = {
   worlds: ["worlds", "items", "locations"],
 };
 function setNavView(view) {
-  if (!NAV_VIEWS[view]) view = "chats";
+  if (view !== "all" && !NAV_VIEWS[view]) view = "chats";
   state.navView = view;
-  const show = NAV_VIEWS[view];
+  const show = view === "all" ? null : NAV_VIEWS[view];   // null = show every section
   document.querySelectorAll("#sidebar .section-label[data-sec]").forEach((label) => {
-    const off = !show.includes(label.dataset.sec);
+    const off = show ? !show.includes(label.dataset.sec) : false;
     label.classList.toggle("nav-off", off);
     if (typeof _sectionSiblings === "function")
       _sectionSiblings(label).forEach((el) => el.classList.toggle("nav-off", off));
   });
   document.querySelectorAll("#rail .rail-ic[data-view]").forEach((b) =>
     b.classList.toggle("on", b.dataset.view === view));
+  if (typeof updateMobileTabs === "function") updateMobileTabs();
+}
+
+// --- Mobile bottom tabs: the rail's phone counterpart. Tabs open the sidebar as
+// a full-screen sheet filtered to a category; Home/More are shortcuts. ---
+function _isMobile() { return window.matchMedia("(max-width: 820px)").matches; }
+function closeMobileSidebar() { const a = $("#app"); if (a) a.classList.remove("sidebar-open"); updateMobileTabs(); }
+function openMobileSidebar(view) {
+  const a = $("#app"); if (!a) return;
+  if (view) setNavView(view);
+  a.classList.add("sidebar-open");
+  updateMobileTabs();
+}
+function updateMobileTabs() {
+  const open = $("#app") && $("#app").classList.contains("sidebar-open");
+  document.querySelectorAll("#mobile-tabs .mtab").forEach((t) => {
+    let on = false;
+    if (t.dataset.mview) on = open && state.navView === t.dataset.mview;
+    else if (t.dataset.mact === "more") on = open && state.navView === "all";
+    else if (t.dataset.mact === "home") on = !open;
+    t.classList.toggle("on", on);
+  });
+}
+function wireMobileTabs() {
+  document.querySelectorAll("#mobile-tabs .mtab").forEach((t) => {
+    t.onclick = () => {
+      const openNow = $("#app").classList.contains("sidebar-open");
+      if (t.dataset.mview) {
+        (openNow && state.navView === t.dataset.mview) ? closeMobileSidebar() : openMobileSidebar(t.dataset.mview);
+      } else if (t.dataset.mact === "more") {
+        (openNow && state.navView === "all") ? closeMobileSidebar() : openMobileSidebar("all");
+      } else if (t.dataset.mact === "home") {
+        closeMobileSidebar();
+        const hb = $("#home-btn"); if (hb && !hb.classList.contains("hidden")) hb.click();
+      }
+    };
+  });
+  // Picking something from a list on mobile closes the sheet so the chat shows.
+  const sb = $("#sidebar");
+  if (sb) sb.addEventListener("click", (e) => {
+    if (_isMobile() && e.target.closest(".list-item, .story-card, .char-card, .starter-card"))
+      setTimeout(closeMobileSidebar, 90);
+  });
+  updateMobileTabs();
 }
 function wireRail() {
   document.querySelectorAll("#rail .rail-ic").forEach((b) => {
@@ -3243,6 +3287,10 @@ function init() {
   wireContext();
   wireRail();
   wireScene();
+  wireMobileTabs();
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
+  }
   $("#community-close").onclick = () => $("#community-modal").classList.add("hidden");
   $("#community-refresh").onclick = loadCommunity;
   { const cs = $("#community-search"); if (cs) cs.addEventListener("input", renderCommunityCards); }
