@@ -88,6 +88,7 @@ const api = {
   setVoice: (cid, data_b64, ext) => jsend(`/api/characters/${cid}/voice`, "POST", { data_b64, ext }),
   clearVoice: (cid) => fetch(`/api/characters/${cid}/voice`, { method: "DELETE", headers: authH() }),
   ttsStatus: () => jget("/api/tts/status"),
+  imagesStatus: () => jget("/api/images/status"),
   voices: () => jget("/api/voices"),
   createVoice: (body) => jsend("/api/voices", "POST", body),
   editVoice: (vid, body) => jsend(`/api/voices/${vid}`, "PUT", body),
@@ -2630,6 +2631,28 @@ async function openFollowList(username, which) {
   } catch (e) { box.innerHTML = `<div class="profile-empty">⚠️ ${escapeHtml(e.message || "")}</div>`; }
 }
 
+// --- image generation (Stable Diffusion on the pod) ---
+async function generateImageB64(promptText) {
+  const r = await fetch("/api/images/generate", {
+    method: "POST", headers: authH({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ prompt: promptText }),
+  });
+  if (!r.ok) {
+    let d = "Image generation failed.";
+    try { d = (await r.json()).detail || d; } catch {}
+    throw new Error(d);
+  }
+  const blob = await r.blob();
+  return await new Promise((res, rej) => {
+    const fr = new FileReader(); fr.onload = () => res(String(fr.result)); fr.onerror = rej;
+    fr.readAsDataURL(blob);   // → "data:image/png;base64,…"
+  });
+}
+function applyImagesEnabled() {
+  const d = state.imagesEnabled ? "" : "none";
+  ["#c-avatar-gen", "#pe-photo-gen"].forEach((s) => { const el = $(s); if (el) el.style.display = d; });
+}
+
 // --- notifications ---
 const _NOTIF_ICON = { follow: "👤", favorite: "⭐", clone: "⇩" };
 async function refreshNotifBadge() {
@@ -2894,6 +2917,19 @@ function init() {
     }
     state.editingCharImage = null; renderAvatarPreview(); await refreshCharacters();
   };
+  $("#c-avatar-gen").onclick = async () => {
+    if (!state.editingCharId) { alert("Save the character first, then generate an image."); return; }
+    const desc = prompt("Describe the character's look for an AI image:",
+                        ($("#c-description").value || "").slice(0, 200));
+    if (!desc) return;
+    const btn = $("#c-avatar-gen"); const old = btn.textContent; btn.disabled = true; btn.textContent = "✨ Generating…";
+    try {
+      const b64 = (await generateImageB64(desc)).split(",").pop();
+      const updated = await api.setAvatar(state.editingCharId, b64, "png");
+      state.editingCharImage = updated.avatar_image; renderAvatarPreview(); await refreshCharacters();
+    } catch (e) { alert("Couldn't generate: " + (e.message || "")); }
+    finally { btn.disabled = false; btn.textContent = old; }
+  };
   $("#voice-file").addEventListener("change", (e) => {
     const f = e.target.files[0]; e.target.value = "";
     const cb = _pendingVoiceCb; _pendingVoiceCb = null;
@@ -3084,6 +3120,17 @@ function init() {
   };
   const _pePick = $("#pe-photo-btn"); if (_pePick) _pePick.onclick = () => $("#profile-photo-file").click();
   const _peClear = $("#pe-photo-clear"); if (_peClear) _peClear.onclick = () => { state._editPhoto = null; _renderEditPhoto(null); };
+  const _peGen = $("#pe-photo-gen");
+  if (_peGen) _peGen.onclick = async () => {
+    const desc = prompt("Describe your profile picture for an AI image:");
+    if (!desc) return;
+    const old = _peGen.textContent; _peGen.disabled = true; _peGen.textContent = "✨ Generating…";
+    try {
+      const dataUrl = await generateImageB64(desc);
+      state._editPhoto = dataUrl; _renderEditPhoto(dataUrl);   // Save uploads it
+    } catch (e) { showToast("⚠️ " + (e.message || "Couldn't generate")); }
+    finally { _peGen.disabled = false; _peGen.textContent = old; }
+  };
   const _ppf = $("#profile-photo-file");
   if (_ppf) _ppf.onchange = () => {
     const f = _ppf.files && _ppf.files[0]; if (!f) return;
@@ -3260,6 +3307,7 @@ async function loadInitialData() {
   await refreshModels();
   await loadFavorites();   // so story / community stars render correct on first paint
   refreshNotifBadge();     // background: light up the 🔔 badge if anything's waiting
+  api.imagesStatus().then((s) => { state.imagesEnabled = !!s.enabled; applyImagesEnabled(); }).catch(() => {});
   await Promise.all([refreshCharacters(), refreshStories(), refreshPersonas(), refreshLorebooks(), refreshItems(), refreshGroups(), refreshLocations(), refreshStarters()]);
   renderHub();
 }
