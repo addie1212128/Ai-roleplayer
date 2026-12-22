@@ -8,8 +8,13 @@ Run:  python training/tests/test_training_tools.py
 """
 from __future__ import annotations
 
+import contextlib
+import io
+import json
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve()
 sys.path.insert(0, str(HERE.parent.parent))   # training/ on path
@@ -193,11 +198,48 @@ def test_convert_filters():
           "falls back to character_name when the card is missing")
 
 
+def test_dpo_export_budget():
+    print("DPO export byte budget")
+    story = {"id": "story", "messages": [
+        {"role": "user", "content": "Café ☕"},
+        {"role": "assistant", "swipes": ["Oui", "Non"]},
+    ]}
+    _, rows = ims.convert_story(story, {}, {})
+    line = (json.dumps(rows[0], ensure_ascii=False) + "\n").encode("utf-8")
+    with TemporaryDirectory() as tmp:
+        data = Path(tmp)
+        stories = data / "stories"
+        stories.mkdir()
+        (stories / "1.json").write_text(json.dumps(story), encoding="utf-8")
+        dpo = data / "dpo.jsonl"
+        sft = data / "sft.jsonl"
+        args = ["import_my_stories.py", "--data-dir", tmp, "--out-dpo", str(dpo),
+                "--out-sft", str(sft)]
+        with patch.object(sys, "argv", args), patch.object(ims, "MAX_DPO_BYTES", len(line)):
+            with contextlib.redirect_stdout(io.StringIO()):
+                check(ims.main() == 0, "export succeeds at the exact UTF-8 byte limit")
+            check(dpo.read_bytes() == line, "written bytes include the newline and Unicode")
+            sft_before = sft.read_bytes()
+
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                with patch.object(ims, "MAX_DPO_BYTES", len(line) - 1):
+                    check(ims.main() == 1, "one byte over the limit aborts the export")
+            check("byte limit" in err.getvalue(), "failed export explains the limit")
+
+            story["id"] = "other"
+            (stories / "2.json").write_text(json.dumps(story), encoding="utf-8")
+            with contextlib.redirect_stderr(io.StringIO()):
+                check(ims.main() == 1, "the budget applies across multiple stories")
+            check(dpo.read_bytes() == line and sft.read_bytes() == sft_before,
+                  "failure preserves the previous exports")
+            check(set(data.iterdir()) == {stories, dpo, sft}, "partial file is removed")
+
+
 def main() -> int:
     for t in (test_clean_messages, test_messages_valid, test_sharegpt, test_slop,
               test_dedup, test_system_prompt, test_normalize_prompt,
               test_assistant_content_uses_swipe, test_convert_single,
-              test_convert_group, test_convert_filters):
+              test_convert_group, test_convert_filters, test_dpo_export_budget):
         t()
     print()
     if _failures:
