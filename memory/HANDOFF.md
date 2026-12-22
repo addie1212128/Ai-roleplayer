@@ -3,6 +3,36 @@
 LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod via the
 SSH tunnel, built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## Shipped 2026-12-22 — big batch (NOT deployed yet; owner deploys all at once)
+A full feature + infra pass. All committed/pushed to `claude/roleplay-story-bot-v6twol`,
+suite green (590 checks). Owner wanted everything built before deploying.
+- **Social layer** (`app/social.py`): profiles (photo/bio/display name), follow/
+  unfollow, favorites (stories + cards), block, hide-profile, user search, a
+  notifications feed (follow/favorite/clone) with a 🔔 badge. Frontend: account bar
+  🔔 👤 🔍 buttons + profile/edit/people/notifications modals.
+- **Password reset**: self-serve change + admin reset (closes the iPhone-lockout gap).
+- **Report-a-user** + admin moderation queue; **report/follow spam limits**
+  (`_spam_limited`); **community maturity gate** (18+ cards hidden unless the viewer
+  is admin-approved `content_allowed`).
+- **Explore/trending** community browser: search + sort (trending/new/cloned) + genre.
+- **Image generation** (`app/images.py` + `scripts/pod_sd_server.py` + `pod_sd_setup.sh`):
+  Stable Diffusion on the SAME pod, reached over Tailscale like TTS. Dormant unless
+  `RP_IMG_URL` set. ✨ Generate buttons on character avatars + profile photos.
+- **⚠️ STORAGE IS NOW SQLITE** (`app/storage.py`): all documents live in
+  `data/lantern.db` (one `docs` table keyed by collection/scope/id). Media + RAG
+  vectors stay as files. Public storage API unchanged. Legacy per-doc *.json imports
+  **automatically & non-destructively** on startup (`migrate_json_to_sqlite()` via
+  `seed_presets()`), guarded by a sentinel; old JSON files are left in place.
+- **Backups + pod resilience**: `scripts/backup_lantern.sh` (online SQLite snapshot +
+  media, rotated), `restore_lantern.sh`, `pod_watchdog.sh`. See
+  `docs/BACKUPS_AND_RESILIENCE.md`.
+
+### DEPLOY CHECKLIST for this batch (owner, on Windows PowerShell)
+1. App: `ssh root@162.35.163.253 "cd /opt/lantern && sudo -u lantern git pull && sudo systemctl restart lantern"` → hard-refresh. SQLite migration runs itself on restart.
+2. Image gen (optional): on the POD `curl -s https://playlantern.world/pod/pod_sd_setup.sh | bash`; then add `RP_IMG_URL=http://100.109.84.121:5006` to `/etc/lantern.env` and restart lantern. First gen downloads the SD model once (shares the A6000 — watch `nvidia-smi`).
+3. Backups (recommended): add the cron/systemd timer from `docs/BACKUPS_AND_RESILIENCE.md`, and copy archives off-box.
+4. Pod watchdog (optional): run `pod_watchdog.sh` in tmux on the pod.
+
 ## Shipped 2026-12-18 — cloned voices (Chatterbox GPU TTS)  [LIVE 2026-12-19 ✅]
 Per-character expressive voice cloning, fully local. The voice model (Chatterbox,
 MIT) runs on the SAME RunPod A6000 as the LLM and is reached over Tailscale like
