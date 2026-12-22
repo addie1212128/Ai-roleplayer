@@ -1061,6 +1061,23 @@ function hubSection(title, gridEl, actionEl) {
   return sec;
 }
 
+// A story's cover art: its scene image, else the lead character's portrait,
+// else a per-story coloured gradient (so cards never look flat/identical).
+function _hashHue(str) {
+  let h = 0; const s = String(str || "x");
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+  return h % 360;
+}
+function storyCoverStyle(s) {
+  if (s.background_image) return { backgroundImage: `url("${encodeURI(s.background_image)}")` };
+  const ch = (state.characters || []).find((c) => c.id === s.character_id);
+  if (ch && ch.avatar_image) return { backgroundImage: `url("${encodeURI(ch.avatar_image)}")` };
+  // Keep the fallback within LANTERN's violet→magenta band so cards stay on-brand.
+  const hue = 234 + (_hashHue(s.id || s.title) % 92);   // ~234–326°
+  return { background: `radial-gradient(120% 95% at 22% 12%, hsl(${hue} 52% 40% / .95), transparent 62%), `
+    + `linear-gradient(150deg, hsl(${hue} 46% 26%), hsl(${hue + 26} 42% 14%))` };
+}
+
 function hubStoryGrid(list) {
   const grid = document.createElement("div");
   grid.className = "hub-grid";
@@ -1069,8 +1086,7 @@ function hubStoryGrid(list) {
     c.className = "hub-card story-card" + (s.pinned ? " pinned" : "");
     const art = document.createElement("div");
     art.className = "sc-art";
-    if (s.background_image) art.style.backgroundImage = `url("${encodeURI(s.background_image)}")`;
-    else art.style.background = "linear-gradient(150deg, var(--accent), var(--ai))";
+    Object.assign(art.style, storyCoverStyle(s));
     const body = document.createElement("div");
     body.className = "sc-body";
     body.innerHTML =
