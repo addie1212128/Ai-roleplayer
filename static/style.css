@@ -150,7 +150,7 @@ html, body {
 .tag-chip:hover { border-color: var(--accent); color: var(--text); }
 .tag-chip.active { background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #fff; border-color: transparent; }
 
-#app { display: grid; grid-template-columns: 300px 1fr; height: 100vh; }
+#app { display: grid; grid-template-columns: 64px 300px 1fr; height: 100vh; }
 
 /* ---------- Banner ---------- */
 .banner {
@@ -444,6 +444,9 @@ img.av { width: 30px; height: 30px; border-radius: 8px; object-fit: cover; displ
   #app { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
   #sidebar { max-height: 42vh; border-right: none; border-bottom: 1px solid var(--border); }
   .msg { max-width: 100%; }
+  /* The icon rail is desktop-only for now (Phase 7 brings mobile bottom-tabs);
+     with it hidden the sidebar shows every section again on phones. */
+  #rail { display: none; }
 }
 
 /* ======================= LANTERN look ======================= */
@@ -455,7 +458,7 @@ body {
 }
 /* Narrower desktop sidebar — but only above the mobile breakpoint, so this
    doesn't re-introduce two columns and override the stacked layout at ≤820px. */
-@media (min-width: 821px) { #app { grid-template-columns: 264px 1fr; } }
+@media (min-width: 821px) { #app { grid-template-columns: 64px 264px 1fr; } }
 
 /* Brand + sidebar */
 .brand { gap: 10px; font-family: var(--brand-font); font-weight: 700; letter-spacing: .14em; margin-bottom: 4px; }
@@ -582,6 +585,35 @@ body {
 .cp-tools button { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--border); color: var(--text); font-size: 13px; cursor: pointer; text-align: left; }
 .cp-tools button:hover { border-color: var(--accent); }
 @media (max-width: 520px) { .context-panel { width: 100vw; } }
+
+/* ---------- Redesign Phase 4: icon rail + focused sidebar views ---------- */
+#rail {
+  display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 12px 0;
+  background: #0d0a18; border-right: 1px solid var(--border); overflow-y: auto;
+}
+:root[data-theme="light"] #rail,
+:root:not([data-theme="dark"]) #rail { background: color-mix(in srgb, var(--accent) 6%, var(--panel)); }
+#rail .rail-logo {
+  width: 36px; height: 36px; border-radius: 10px; display: flex; align-items: center; justify-content: center;
+  font-size: 19px; margin-bottom: 10px; flex: none;
+  background: radial-gradient(circle at 50% 36%, var(--gold), #ff8a3d 62%, #d8372b);
+  box-shadow: 0 0 16px rgba(232,176,106,.40);
+}
+#rail .rail-ic {
+  width: 54px; border: none; background: none; color: var(--muted); cursor: pointer; flex: none;
+  display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 7px 0; border-radius: 12px;
+  transition: background .12s, color .12s;
+}
+#rail .rail-ic .ri { font-size: 18px; line-height: 1; }
+#rail .rail-ic em { font-size: 8.5px; font-style: normal; letter-spacing: .02em; }
+#rail .rail-ic:hover { color: var(--text); background: var(--panel-2); }
+#rail .rail-ic.on { color: var(--text); background: color-mix(in srgb, var(--accent) 20%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 50%, transparent); }
+#rail .rail-sp { flex: 1; min-height: 8px; }
+/* The rail carries the brand now; drop the duplicate wordmark in the panel. */
+#sidebar .brand { display: none; }
+/* Show one category at a time on desktop; on mobile the rail is hidden and
+   every section stays visible (so nav never disappears). */
+@media (min-width: 821px) { #sidebar .nav-off { display: none !important; } }
 
 /* Hub hero banner image */
 .hub-hero.has-img { background-size: cover; background-position: center; }

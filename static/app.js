@@ -2124,6 +2124,40 @@ function wireContext() {
   });
 }
 
+// --- Primary icon rail: show one sidebar category at a time (desktop only;
+// on mobile the rail is hidden and every section stays visible). ---
+const NAV_VIEWS = {
+  chats: ["stories"],
+  cast: ["characters", "personas", "groups"],
+  worlds: ["worlds", "items", "locations"],
+};
+function setNavView(view) {
+  if (!NAV_VIEWS[view]) view = "chats";
+  state.navView = view;
+  const show = NAV_VIEWS[view];
+  document.querySelectorAll("#sidebar .section-label[data-sec]").forEach((label) => {
+    const off = !show.includes(label.dataset.sec);
+    label.classList.toggle("nav-off", off);
+    if (typeof _sectionSiblings === "function")
+      _sectionSiblings(label).forEach((el) => el.classList.toggle("nav-off", off));
+  });
+  document.querySelectorAll("#rail .rail-ic[data-view]").forEach((b) =>
+    b.classList.toggle("on", b.dataset.view === view));
+}
+function wireRail() {
+  document.querySelectorAll("#rail .rail-ic").forEach((b) => {
+    b.onclick = () => {
+      if (b.dataset.view) return setNavView(b.dataset.view);
+      const act = b.dataset.act;
+      if (act === "home") { const hb = $("#home-btn"); if (hb && !hb.classList.contains("hidden")) hb.click(); }
+      else if (act === "images") { state.imagesEnabled ? openStudio() : showToast("Image generation isn't enabled yet."); }
+      else if (act === "community") { openCommunity(); }
+      else if (act === "help") { window.open("/help", "_blank", "noopener"); }
+    };
+  });
+  setNavView(state.navView || "chats");
+}
+
 async function openRelModal() {
   if (!state.story) return;
   let rel;
@@ -3153,6 +3187,7 @@ function init() {
   $("#community-btn").addEventListener("click", openCommunity);
   wireStudio();
   wireContext();
+  wireRail();
   $("#community-close").onclick = () => $("#community-modal").classList.add("hidden");
   $("#community-refresh").onclick = loadCommunity;
   { const cs = $("#community-search"); if (cs) cs.addEventListener("input", renderCommunityCards); }
