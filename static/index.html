@@ -25,8 +25,23 @@
 <body>
   <div id="toast" class="toast hidden"></div>
 
-  <!-- login / signup gate (only shown when the server runs in accounts mode) -->
+  <!-- landing page + login / signup gate (shown when logged out in accounts mode) -->
   <div id="auth-overlay" class="auth-overlay hidden">
+   <div class="auth-inner">
+    <section class="landing">
+      <div class="lp-brand">🏮 LANTERN</div>
+      <h1 class="lp-title">Your worlds. Your characters. Your story.</h1>
+      <p class="lp-sub">A private AI roleplay &amp; storytelling companion — characters with real memory, expressive voices, and worlds that stay consistent across every chapter.</p>
+      <ul class="lp-features">
+        <li><span class="lp-ico">🧠</span><div><b>Persistent memory</b><p>A custom RAG memory system lets your characters remember past conversations and stay themselves over long stories.</p></div></li>
+        <li><span class="lp-ico">🎭</span><div><b>Living characters</b><p>Distinct personalities, lorebooks, personas and group scenes — built from the ground up.</p></div></li>
+        <li><span class="lp-ico">🔊</span><div><b>Cloned voices</b><p>Give any character an expressive, read-aloud voice of its own.</p></div></li>
+        <li><span class="lp-ico">✨</span><div><b>AI image generation</b><p>Create avatars and art right inside the app.</p></div></li>
+        <li><span class="lp-ico">🎲</span><div><b>Tabletop dice</b><p>D20 and percentile skill checks for real suspense and surprise.</p></div></li>
+        <li><span class="lp-ico">🌐</span><div><b>Community</b><p>Share and clone characters and worlds with other players.</p></div></li>
+      </ul>
+      <p class="lp-note">Invite-only · 18+ · runs on a privately hosted, fully fine-tuned model.</p>
+    </section>
     <form id="auth-form" class="auth-card">
       <div class="auth-brand">🏮 LANTERN</div>
       <h2 id="auth-title">Welcome back</h2>
@@ -45,6 +60,7 @@
       <a href="#" id="auth-toggle" class="auth-toggle">Have an invite? Create an account</a>
       <a href="/help" target="_blank" rel="noopener" class="auth-toggle" style="margin-top:2px">New here? Read the guide →</a>
     </form>
+   </div>
   </div>
 
   <div id="ollama-banner" class="banner hidden">
