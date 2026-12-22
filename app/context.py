@@ -62,19 +62,32 @@ def substitute(text: str, char_name: str, user_name: str) -> str:
 # reasoning-model <think> stripping
 # ---------------------------------------------------------------------------
 
-_THINK_RE = re.compile(r"<think(?:ing)?>.*?</think(?:ing)?>", re.DOTALL | re.IGNORECASE)
+_THINK_OPEN_RE = re.compile(r"<think(?:ing)?>", re.IGNORECASE)
+_THINK_CLOSE_RE = re.compile(r"</think(?:ing)?>", re.IGNORECASE)
 
 
 def strip_think(text: str) -> str:
-    """Remove closed reasoning blocks so they never reach the RP log or history."""
+    """Remove reasoning blocks and any trailing unfinished thought."""
     if not text:
         return text or ""
-    cleaned = _THINK_RE.sub("", text)
-    # Any opener still present (either spelling) is unclosed — a stream cut
-    # mid-thought. Drop from it to the end.
-    m = re.search(r"<think(?:ing)?>", cleaned, re.IGNORECASE)
-    if m:
-        cleaned = cleaned[: m.start()]
+    parts: list[str] = []
+    pos = 0
+    while opening := _THINK_OPEN_RE.search(text, pos):
+        parts.append(text[pos:opening.start()])
+        # Consume through the first closer of either spelling. If none exists,
+        # stop here so later openers cannot make us search the same suffix again.
+        closing = _THINK_CLOSE_RE.search(text, opening.end())
+        if closing is None:
+            break
+        pos = closing.end()
+    else:
+        parts.append(text[pos:])
+
+    cleaned = "".join(parts)
+    # Removing a block can join fragments into a new opener. Preserve the
+    # existing behavior of dropping everything from that opener onward.
+    if opening := _THINK_OPEN_RE.search(cleaned):
+        cleaned = cleaned[:opening.start()]
     return cleaned.strip()
 
 
