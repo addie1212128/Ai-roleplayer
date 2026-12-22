@@ -63,11 +63,11 @@ def preset_for(model: str) -> dict:
     return out
 
 
-# Keys we forward to Ollama's `options`. `num_ctx` / `num_predict` are also here.
+# Optional keys we forward to Ollama. The output limit is always sent.
 OLLAMA_OPTION_KEYS = [
     "temperature", "min_p", "top_p", "top_k",
     "repeat_penalty", "repeat_last_n",
-    "num_ctx", "num_predict", "seed",
+    "num_ctx", "seed",
 ]
 
 # The tunable knobs a saved sampler preset or a per-character default may carry.
@@ -104,10 +104,19 @@ _CLAMPS = {
 }
 
 
+def normalize_num_predict(value: object) -> int:
+    """Return the bounded output limit shared by budgeting and generation."""
+    lo, hi = _CLAMPS["num_predict"]
+    try:
+        limit = int(value)
+    except (TypeError, ValueError, OverflowError):
+        limit = DEFAULTS["num_predict"]
+    return max(lo, min(hi, limit))
+
+
 def build_options(settings: dict) -> dict:
-    """Pick only the keys Ollama understands, dropping Nones and clamping to
-    safe ranges so a malicious/buggy request can't exhaust memory."""
-    opts = {}
+    """Always send a bounded output limit; filter and clamp optional keys."""
+    opts = {"num_predict": normalize_num_predict(settings.get("num_predict"))}
     for k in OLLAMA_OPTION_KEYS:
         v = settings.get(k)
         if v is None:
