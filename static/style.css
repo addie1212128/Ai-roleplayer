@@ -540,10 +540,32 @@ body {
 
 /* Accounts (Phase 1 M1): login/signup overlay + sidebar account bar */
 .auth-overlay { position: fixed; inset: 0; z-index: 1000; display: flex; overflow-y: auto; -webkit-overflow-scrolling: touch;
-  background: radial-gradient(1000px 620px at 50% -12%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 70%), var(--bg); padding: 32px 16px; }
+  padding: 32px 16px;
+  background:
+    radial-gradient(1100px 700px at 50% -15%, rgba(255,150,70,.20), transparent 60%),
+    radial-gradient(900px 620px at 12% 112%, rgba(120,80,255,.18), transparent 60%),
+    radial-gradient(900px 620px at 88% 116%, rgba(255,90,120,.14), transparent 60%),
+    linear-gradient(180deg, #150f26 0%, #0c0a16 55%, #080610 100%); }
 .auth-overlay.hidden { display: none; }
+/* atmospheric floating lantern glows behind the landing */
+.lp-bg { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 0; }
+.lp-orb { position: absolute; border-radius: 50%; filter: blur(44px); opacity: .5; }
+.lp-orb.o1 { width: 260px; height: 260px; left: 7%; top: 16%;
+  background: radial-gradient(circle, #ffb347, #ff6a3d 58%, transparent 72%); animation: lpFloat 15s ease-in-out infinite; }
+.lp-orb.o2 { width: 180px; height: 180px; right: 10%; top: 26%;
+  background: radial-gradient(circle, #ffd27a, #ff8a3d 58%, transparent 72%); animation: lpFloat 19s ease-in-out infinite reverse; }
+.lp-orb.o3 { width: 230px; height: 230px; left: 58%; bottom: 6%;
+  background: radial-gradient(circle, #c77dff, #7a3dff 58%, transparent 72%); animation: lpFloat 22s ease-in-out infinite; }
+@keyframes lpFloat { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-26px); } }
+@media (prefers-reduced-motion: reduce) { .lp-orb { animation: none; } }
 /* landing + login centre together when short, scroll when tall */
-.auth-inner { margin: auto; width: 100%; max-width: 760px; display: flex; flex-direction: column; align-items: center; gap: 26px; }
+.auth-inner { position: relative; z-index: 1; margin: auto; width: 100%; max-width: 760px; display: flex; flex-direction: column; align-items: center; gap: 26px; }
+/* landing sits on the dark scene, so force readable light text + glass cards (theme-independent) */
+.landing .lp-title { color: #f6efe3; }
+.landing .lp-sub, .landing .lp-note { color: rgba(240,236,250,.72); }
+.landing .lp-features li { background: rgba(255,255,255,.055); border-color: rgba(255,255,255,.12); backdrop-filter: blur(6px); }
+.landing .lp-features b { color: #f6efe3; }
+.landing .lp-features p { color: rgba(240,236,250,.66); }
 /* the hero already carries the wordmark, so drop the card's duplicate brand line */
 .auth-inner .auth-card .auth-brand { display: none; }
 .landing { width: 100%; text-align: center; }
