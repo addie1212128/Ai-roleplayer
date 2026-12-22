@@ -536,6 +536,26 @@ body {
 .composer textarea { background: var(--panel-2); border: 1px solid var(--border); border-radius: 14px; }
 #send-btn { border-radius: 12px; }
 
+/* ---------- Redesign Phase 2: chat polish ---------- */
+/* Soft immersive backdrop behind the conversation (sits under .messages; a
+   per-story scene image, when set, composites on top via .messages.has-bg). */
+#chat-pane {
+  background:
+    radial-gradient(78% 52% at 84% -6%, color-mix(in srgb, var(--accent) 13%, transparent), transparent 56%),
+    radial-gradient(64% 50% at -4% 106%, color-mix(in srgb, var(--gold) 7%, transparent), transparent 55%),
+    var(--bg);
+}
+/* Bubbles: a touch of lift + looser leading for long roleplay */
+.msg .bubble { line-height: 1.62; box-shadow: 0 1px 2px rgba(0,0,0,.18); }
+.msg.ai .bubble { background: color-mix(in srgb, var(--ai) 92%, var(--accent)); }
+/* Roleplay actions (*…*) read as distinct, legible narration in both bubbles */
+.msg.ai .bubble em { color: color-mix(in srgb, var(--accent) 66%, var(--text)); font-style: italic; opacity: .95; }
+.msg.user .bubble em { color: color-mix(in srgb, var(--user-text) 82%, var(--accent)); font-style: italic; opacity: .95; }
+/* Composer focus affordance */
+.composer textarea { transition: border-color .12s, box-shadow .12s; }
+.composer textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+.msg .who img.av { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 58%, transparent); }
+
 /* Hub hero banner image */
 .hub-hero.has-img { background-size: cover; background-position: center; }
 .hub-hero.has-img .hub-title, .hub-hero.has-img .hub-sub,
