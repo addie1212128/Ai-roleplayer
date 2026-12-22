@@ -938,6 +938,25 @@ async def api_contact(req: ContactReq, request: Request):
     return {"ok": True}
 
 
+# Generic in-memory, per-key sliding-window limiter (brute-force / spam guard).
+_RATE: dict = {}
+
+
+def _spam_limited(bucket: str, key: str, limit: int, window: float = 300.0) -> bool:
+    now = time.time()
+    k = f"{bucket}:{key}"
+    hits = [t for t in _RATE.get(k, []) if t > now - window]
+    if len(hits) >= limit:
+        _RATE[k] = hits
+        return True
+    hits.append(now)
+    _RATE[k] = hits
+    if len(_RATE) > 8192:   # bound the map: drop fully-expired keys
+        for kk in [kk for kk, v in _RATE.items() if not any(t > now - window for t in v)]:
+            _RATE.pop(kk, None)
+    return False
+
+
 def _require_user(request: Request) -> dict:
     user = auth.user_for_request(request)
     if not user:
@@ -1887,7 +1906,12 @@ async def api_share_list(request: Request):
     """Every published, non-hidden card (newest/most-cloned first)."""
     user = auth.user_for_request(request)
     uid = user.get("id") if user else None
-    cards_ = [c for c in storage.shared_list("cards") if not c.get("hidden")]
+    # Maturity gate: only an admin-approved (content_allowed) account — or the
+    # admin — ever receives 18+ cards; everyone else can't surface them at all,
+    # regardless of the client's "show 18+" toggle.
+    may_see_nsfw = bool(user and (user.get("content_allowed") or user.get("role") == "admin"))
+    cards_ = [c for c in storage.shared_list("cards")
+              if not c.get("hidden") and (may_see_nsfw or not c.get("nsfw"))]
     cards_.sort(key=lambda c: (int(c.get("clones") or 0), c.get("created") or 0), reverse=True)
     return [_share_card_public(c, uid) for c in cards_]
 
@@ -1969,6 +1993,8 @@ async def api_share_report(cid: str, req: ReportReq, request: Request):
     if not card:
         raise HTTPException(404, "Card not found.")
     user = auth.user_for_request(request)
+    if _spam_limited("report", (user.get("id") if user else _client_ip(request)), 15):
+        raise HTTPException(429, "You've sent a lot of reports — try again later.")
     rid = storage.new_id()
     storage.shared_save("reports", rid, {
         "id": rid, "card_id": cid, "card_title": card.get("title"),
@@ -2210,6 +2236,8 @@ async def api_follow(username: str, request: Request):
         raise HTTPException(404, "User not found.")
     if target["id"] == me["id"]:
         raise HTTPException(400, "You can't follow yourself.")
+    if _spam_limited("follow", me["id"], 40):
+        raise HTTPException(429, "You're following very fast — give it a minute.")
     already = social.is_following(me["id"], target["id"])
     if not social.follow(me["id"], target["id"]):
         raise HTTPException(400, "Can't follow this user.")
@@ -2259,6 +2287,8 @@ async def api_report_user(username: str, req: ReportReq, request: Request):
         raise HTTPException(404, "User not found.")
     if target["id"] == me["id"]:
         raise HTTPException(400, "You can't report yourself.")
+    if _spam_limited("report", me["id"], 15):
+        raise HTTPException(429, "You've sent a lot of reports — try again later.")
     rid = storage.new_id()
     storage.shared_save("user_reports", rid, {
         "id": rid, "target_uid": target["id"], "target_username": target.get("username"),

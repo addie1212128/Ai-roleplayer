@@ -2438,6 +2438,25 @@ def test_social():
           any(r.get("target_username") == "socib" for r in cadmin.get("/api/admin/user-reports").json()["reports"]))
     check("report: non-admin can't read reports", ca.get("/api/admin/user-reports").status_code == 403)
 
+    # maturity gate: 18+ community cards hidden unless the viewer is approved
+    nid = storage.new_id()
+    storage.shared_save("cards", nid, {"id": nid, "title": "Spicy", "author": "socib",
+        "author_uid": uid_b, "nsfw": True, "clones": 0, "created": time.time(),
+        "payload": {"character": {"name": "X", "avatar": "🌶"}}})
+    check("gate: 18+ card hidden from non-approved user",
+          nid not in {c["id"] for c in ca.get("/api/share").json()})
+    check("gate: 18+ card visible to admin",
+          nid in {c["id"] for c in cadmin.get("/api/share").json()})
+    cadmin.post(f"/api/admin/users/{uid_a}/content", json={"allowed": True})
+    check("gate: 18+ card visible once admin approves the user",
+          nid in {c["id"] for c in ca.get("/api/share").json()})
+
+    # rate limiter (brute-force / spam guard)
+    check("rate: under the limit is allowed",
+          not any(main._spam_limited("utest", "k1", 3) for _ in range(3)))
+    check("rate: over the limit is blocked", main._spam_limited("utest", "k1", 3) is True)
+    check("rate: a different key is independent", main._spam_limited("utest", "k2", 3) is False)
+
 
 def test_images():
     """Image-generation client helpers + endpoint gating (pod mocked)."""
