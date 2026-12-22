@@ -806,9 +806,16 @@
       <div class="modal-head"><h3>🌐 Community story cards</h3></div>
       <p class="hint">Browse characters &amp; worlds other players have shared. <b>Clone</b> one to copy it into your account, then start a story. Everything here is player-made — please <b>report</b> anything that breaks the rules.</p>
       <div class="community-bar">
-        <label class="inline" style="gap:6px"><input type="checkbox" id="community-nsfw" style="width:auto" /> Show 18+ cards</label>
+        <input id="community-search" type="text" placeholder="Search cards…" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" />
+        <select id="community-sort" title="Sort">
+          <option value="trending">🔥 Trending</option>
+          <option value="new">🆕 Newest</option>
+          <option value="cloned">⇩ Most cloned</option>
+        </select>
+        <select id="community-genre" title="Genre"><option value="">All genres</option></select>
+        <label class="inline" style="gap:6px"><input type="checkbox" id="community-nsfw" style="width:auto" /> 18+</label>
         <span class="spacer"></span>
-        <button id="community-refresh" class="ghost">↻ Refresh</button>
+        <button id="community-refresh" class="ghost">↻</button>
       </div>
       <div id="community-grid" class="hub-grid community-grid"></div>
       <div id="community-empty" class="hint hidden" style="text-align:center; padding:24px">No cards shared yet — be the first! Open a character and hit “Share to community”.</div>

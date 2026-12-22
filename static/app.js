@@ -2418,13 +2418,35 @@ async function loadCommunity() {
   grid.innerHTML = `<div class="hint" style="padding:20px">Loading…</div>`;
   try { _communityCards = await api.listShared(); }
   catch (e) { grid.innerHTML = ""; showToast("⚠️ Couldn't load community — " + (e.message || "")); return; }
+  populateCommunityGenres();
   renderCommunityCards();
+}
+
+function populateCommunityGenres() {
+  const sel = $("#community-genre"); if (!sel) return;
+  const cur = sel.value;
+  const genres = [...new Set(_communityCards.map((c) => (c.genre || "").trim()).filter(Boolean))].sort();
+  sel.innerHTML = `<option value="">All genres</option>` +
+    genres.map((g) => `<option value="${escapeHtml(g)}">${escapeHtml(g)}</option>`).join("");
+  if (genres.includes(cur)) sel.value = cur;
 }
 
 function renderCommunityCards() {
   const grid = $("#community-grid");
   const showNsfw = $("#community-nsfw").checked;
-  const list = _communityCards.filter((c) => showNsfw || !c.nsfw);
+  const q = ($("#community-search") && $("#community-search").value || "").trim().toLowerCase();
+  const sort = ($("#community-sort") && $("#community-sort").value) || "trending";
+  const genre = ($("#community-genre") && $("#community-genre").value) || "";
+  let list = _communityCards.filter((c) => showNsfw || !c.nsfw);
+  if (genre) list = list.filter((c) => (c.genre || "") === genre);
+  if (q) list = list.filter((c) =>
+    (c.title || "").toLowerCase().includes(q) || (c.author || "").toLowerCase().includes(q) ||
+    (c.blurb || "").toLowerCase().includes(q) || ((c.preview || {}).name || "").toLowerCase().includes(q));
+  const score = (c) => (c.clones || 0) + (c.favorites || 0);
+  list = list.slice().sort((a, b) =>
+    sort === "new" ? (b.created || 0) - (a.created || 0) :
+    sort === "cloned" ? (b.clones || 0) - (a.clones || 0) :
+    (score(b) - score(a)) || ((b.created || 0) - (a.created || 0)));
   grid.innerHTML = "";
   $("#community-empty").classList.toggle("hidden", list.length > 0);
   for (const c of list) {
@@ -2965,6 +2987,10 @@ function init() {
   $("#community-btn").addEventListener("click", openCommunity);
   $("#community-close").onclick = () => $("#community-modal").classList.add("hidden");
   $("#community-refresh").onclick = loadCommunity;
+  { const cs = $("#community-search"); if (cs) cs.addEventListener("input", renderCommunityCards); }
+  ["#community-sort", "#community-genre", "#community-nsfw"].forEach((s) => {
+    const el = $(s); if (el) el.addEventListener("change", renderCommunityCards);
+  });
   $("#community-nsfw").addEventListener("change", renderCommunityCards);
   $("#publish-cancel").onclick = () => $("#publish-modal").classList.add("hidden");
   $("#publish-go").onclick = doPublish;

@@ -760,3 +760,11 @@ body.dragging-item .item-folder-new { display: block; }
   font-size: 10px; font-weight: 700; min-width: 16px; height: 16px; line-height: 16px; border-radius: 8px;
   padding: 0 3px; text-align: center; box-sizing: border-box; }
 .fu-row.unread { background: color-mix(in srgb, var(--accent) 9%, transparent); }
+
+/* Community explore controls */
+.community-bar { flex-wrap: wrap; gap: 8px; align-items: center; }
+#community-search { flex: 1 1 160px; min-width: 120px; padding: 7px 11px; border-radius: 9px;
+  border: 1px solid var(--border); background: var(--panel-2); color: var(--text); font-size: 14px; }
+#community-search:focus { outline: none; border-color: var(--accent); }
+#community-sort, #community-genre { padding: 6px 9px; border-radius: 9px; border: 1px solid var(--border);
+  background: var(--panel-2); color: var(--text); font-size: 13px; }

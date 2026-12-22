@@ -1873,6 +1873,7 @@ def _share_card_public(card: dict, uid: Optional[str]) -> dict:
         "author": card.get("author") or "anonymous",
         "nsfw": bool(card.get("nsfw")),
         "clones": int(card.get("clones") or 0),
+        "favorites": int(card.get("favorites") or 0),
         "has_world": bool((card.get("payload") or {}).get("world")),
         "preview": {"name": ch.get("name") or "", "avatar": ch.get("avatar") or "🎭",
                     "description": (ch.get("description") or "")[:300]},
