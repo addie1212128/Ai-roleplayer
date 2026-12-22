@@ -201,6 +201,7 @@
           <button id="chapter-btn" class="ghost hidden" title="Save chapter — export this session as a Markdown note (for Obsidian)">📓</button>
           <button id="branch-btn" class="ghost hidden" title="Branches — save & restore alternate timelines">🌿</button>
           <button id="settings-btn" class="ghost hidden" title="Story settings">⚙ Settings</button>
+          <button id="scene-btn" class="ghost hidden" title="Scene mode — visual-novel view" aria-pressed="false">🎬 Scene</button>
           <button id="context-btn" class="ghost hidden" title="Story context — scene, bond, memory &amp; tools" aria-haspopup="true" aria-expanded="false">📑 Context</button>
           <button id="edit-active-char" class="ghost hidden">Edit character</button>
         </div>
@@ -231,6 +232,13 @@
           <button id="empty-new-char" class="primary">＋ Create a character</button>
           <p class="hint">Tip: press <kbd>?</kbd> any time for keyboard shortcuts.</p>
         </div>
+      </div>
+
+      <!-- Scene mode: visual-novel immersion (large portrait + caption) -->
+      <div id="scene-stage" class="scene-stage hidden" aria-hidden="true">
+        <div id="scene-bg" class="scene-bg"></div>
+        <div id="scene-portrait" class="scene-portrait"></div>
+        <div id="scene-caption" class="scene-caption"></div>
       </div>
 
       <div id="group-bar" class="group-bar hidden"></div>

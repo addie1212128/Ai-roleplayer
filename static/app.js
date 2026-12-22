@@ -416,6 +416,7 @@ function renderMessages() {
   const char = currentCharacter();
   msgs.forEach((m, i) => box.appendChild(buildBubble(m, i, char, i === msgs.length - 1)));
   scrollToBottom();
+  if (sceneOn()) renderScene();   // keep the visual-novel caption in sync
 }
 
 function buildBubble(m, i, char, isLast) {
@@ -583,6 +584,7 @@ function updateHeader() {
   $("#branch-btn").classList.toggle("hidden", !open);
   $("#settings-btn").classList.toggle("hidden", !open);
   const ctxBtn = $("#context-btn"); if (ctxBtn) ctxBtn.classList.toggle("hidden", !open);
+  const scnBtn = $("#scene-btn"); if (scnBtn) scnBtn.classList.toggle("hidden", !open);
   $("#composer").classList.toggle("hidden", !open);
   $("#an-bar").classList.toggle("hidden", !open);
   if (open) {
@@ -590,11 +592,13 @@ function updateHeader() {
     $("#mood-select").value = state.story.mood || "";
   } else {
     closeContext();
+    setSceneMode(false);
   }
   applyBackground();
   renderRelBadge();
   renderGroupBar();
   renderContextHud();
+  if (open && sceneOn()) setSceneMode(true);   // keep scene view in sync across stories
 }
 
 function renderGroupBar() {
@@ -2174,6 +2178,40 @@ function wireRail() {
   setNavView(state.navView || "chats");
 }
 
+// --- Scene mode: a visual-novel view (big portrait + caption) over the chat ---
+function sceneOn() { const p = $("#chat-pane"); return !!(p && p.classList.contains("scene-on")); }
+function setSceneMode(on) {
+  const pane = $("#chat-pane"); if (!pane) return;
+  if (on && !state.story) return;
+  pane.classList.toggle("scene-on", on);
+  const st = $("#scene-stage"); if (st) { st.classList.toggle("hidden", !on); st.setAttribute("aria-hidden", on ? "false" : "true"); }
+  const msgs = $("#messages"); if (msgs && state.story) msgs.classList.toggle("hidden", on);
+  const b = $("#scene-btn"); if (b) { b.classList.toggle("on", on); b.setAttribute("aria-pressed", on ? "true" : "false"); }
+  if (on) renderScene();
+}
+function toggleSceneMode() { setSceneMode(!sceneOn()); }
+function renderScene() {
+  if (!sceneOn() || !state.story) return;
+  const msgs = state.story.messages || [];
+  let last = null;
+  for (let i = msgs.length - 1; i >= 0; i--) { if (msgs[i].role === "assistant") { last = msgs[i]; break; } }
+  if (!last) last = msgs[msgs.length - 1] || null;
+  const speaker = (last && last.role === "assistant" && isGroupStory()) ? (msgCharacter(last) || currentCharacter()) : currentCharacter();
+  const bg = $("#scene-bg");
+  const sbg = bgUrl(state.story);
+  if (sbg) { bg.style.background = ""; bg.style.backgroundImage = `url("${encodeURI(sbg)}")`; }
+  else if (speaker && speaker.avatar_image) { bg.style.background = ""; bg.style.backgroundImage = `url("${encodeURI(speaker.avatar_image)}")`; }
+  else { bg.style.backgroundImage = ""; bg.style.background = "radial-gradient(90% 80% at 50% 8%, color-mix(in srgb, var(--accent) 22%, var(--bg)), var(--bg))"; }
+  const pt = $("#scene-portrait");
+  if (speaker && speaker.avatar_image) { pt.className = "scene-portrait"; pt.style.backgroundImage = `url("${encodeURI(speaker.avatar_image)}")`; pt.textContent = ""; }
+  else { pt.className = "scene-portrait emoji"; pt.style.backgroundImage = ""; pt.textContent = (speaker && speaker.avatar) || "🎭"; }
+  const cap = $("#scene-caption");
+  if (!last) { cap.innerHTML = `<div class="body">Say or do something to begin.</div>`; return; }
+  const nm = last.role === "assistant" ? (last.name || (speaker && speaker.name) || "") : "You";
+  cap.innerHTML = (nm ? `<div class="who">${escapeHtml(nm)}</div>` : "") + `<div class="body">${formatContent(last.content)}</div>`;
+}
+function wireScene() { const b = $("#scene-btn"); if (b) b.onclick = toggleSceneMode; }
+
 async function openRelModal() {
   if (!state.story) return;
   let rel;
@@ -3204,6 +3242,7 @@ function init() {
   wireStudio();
   wireContext();
   wireRail();
+  wireScene();
   $("#community-close").onclick = () => $("#community-modal").classList.add("hidden");
   $("#community-refresh").onclick = loadCommunity;
   { const cs = $("#community-search"); if (cs) cs.addEventListener("input", renderCommunityCards); }

@@ -617,6 +617,26 @@ body {
    every section stays visible (so nav never disappears). */
 @media (min-width: 821px) { #sidebar .nav-off { display: none !important; } }
 
+/* ---------- Redesign Phase 6: scene mode (visual-novel view) ---------- */
+.scene-stage { flex: 1; position: relative; display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden; min-height: 0; }
+.scene-stage.hidden { display: none; }
+.scene-bg { position: absolute; inset: 0; background-size: cover; background-position: center; filter: saturate(1.05); }
+.scene-bg::after { content: ""; position: absolute; inset: 0;
+  background: linear-gradient(180deg, rgba(10,7,18,.30) 0%, rgba(10,7,18,.12) 38%, rgba(10,7,18,.72) 78%, rgba(10,7,18,.95) 100%); }
+.scene-portrait { position: absolute; left: 50%; bottom: 0; transform: translateX(-50%);
+  height: 80%; max-height: 580px; aspect-ratio: 3 / 4; border-radius: 18px 18px 0 0;
+  background-size: cover; background-position: top center; box-shadow: 0 12px 60px rgba(0,0,0,.55); }
+.scene-portrait.emoji { display: flex; align-items: center; justify-content: center; font-size: clamp(90px, 16vh, 170px);
+  background: radial-gradient(circle at 50% 34%, color-mix(in srgb, var(--accent) 34%, var(--panel-2)), var(--panel-2)); }
+.scene-caption { position: relative; z-index: 1; margin: 0 clamp(16px, 6vw, 96px) 22px;
+  background: rgba(10,8,20,.74); border: 1px solid var(--border); border-radius: 16px; padding: 16px 20px;
+  backdrop-filter: blur(6px); max-height: 40%; overflow-y: auto; box-shadow: 0 10px 40px rgba(0,0,0,.4); }
+.scene-caption .who { font-family: var(--title-font); color: var(--gold); font-weight: 700; font-size: 16px; margin-bottom: 6px; }
+.scene-caption .body { line-height: 1.6; white-space: pre-wrap; color: var(--text); }
+.scene-caption .body em { color: color-mix(in srgb, var(--accent) 66%, var(--text)); font-style: italic; }
+/* Full immersion: drop the thin bars while in scene mode (composer stays). */
+#chat-pane.scene-on .an-bar, #chat-pane.scene-on .group-bar { display: none; }
+
 /* Hub hero banner image */
 .hub-hero.has-img { background-size: cover; background-position: center; }
 .hub-hero.has-img .hub-title, .hub-hero.has-img .hub-sub,
