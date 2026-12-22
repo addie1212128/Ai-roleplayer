@@ -669,6 +669,24 @@ body {
   #chat-header .header-actions .ghost { flex: 0 0 auto; }
 }
 
+/* ---------- Redesign Phase 8: command palette (Ctrl/Cmd+K) ---------- */
+#cmdk.modal { align-items: flex-start; padding-top: 12vh; }
+.cmdk-card { background: var(--panel); border: 1px solid var(--border); border-radius: 16px; width: 560px; max-width: 100%;
+  box-shadow: 0 24px 70px rgba(0,0,0,.55); overflow: hidden; display: flex; flex-direction: column; }
+#cmdk-input { border: none; background: var(--panel); color: var(--text); font-size: 16px; padding: 16px 18px;
+  border-bottom: 1px solid var(--border); border-radius: 0; outline: none; width: 100%; }
+.cmdk-list { max-height: 50vh; overflow-y: auto; padding: 6px; }
+.cmdk-item { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; cursor: pointer; }
+.cmdk-item .ci { font-size: 17px; width: 22px; text-align: center; flex: none; }
+.cmdk-item .ct { font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cmdk-item .cs { margin-left: auto; font-size: 12px; color: var(--muted); flex: none; padding-left: 10px; }
+.cmdk-item.sel { background: color-mix(in srgb, var(--accent) 20%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); }
+.cmdk-empty { padding: 20px; text-align: center; color: var(--muted); }
+.cmdk-foot { display: flex; gap: 16px; padding: 8px 14px; border-top: 1px solid var(--border); font-size: 11px; color: var(--muted); }
+.welcome-list { list-style: none; display: flex; flex-direction: column; gap: 11px; margin: 8px 0 4px; padding: 0; }
+.welcome-list li { color: var(--muted); font-size: 14px; line-height: 1.5; }
+.welcome-list b { color: var(--text); font-weight: 600; }
+
 /* Hub hero banner image */
 .hub-hero.has-img { background-size: cover; background-position: center; }
 .hub-hero.has-img .hub-title, .hub-hero.has-img .hub-sub,

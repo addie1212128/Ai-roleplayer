@@ -897,6 +897,8 @@ function bindShortcuts() {
       if (modals.length) { modals[modals.length - 1].classList.add("hidden"); return; }
       return;
     }
+    // Command palette — works from anywhere, even while typing.
+    if ((e.ctrlKey || e.metaKey) && (e.key === "k" || e.key === "K")) { e.preventDefault(); openCmdK(); return; }
     // Everything below is a single-key shortcut: ignore it while typing, while a
     // modal is open, or with a modifier held (so it never eats real input).
     if (_isTyping(e.target) || _openModals().length || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -1201,6 +1203,7 @@ function renderHub() {
   manage.className = "hub-link"; manage.textContent = "Manage characters →";
   manage.onclick = () => openCharModal(null);
   hub.appendChild(hubSection("Your characters", hubCharGrid(chars), manage));
+  maybeWelcome();
 }
 
 // ---------- sidebar lists ----------
@@ -2256,6 +2259,81 @@ function renderScene() {
 }
 function wireScene() { const b = $("#scene-btn"); if (b) b.onclick = toggleSceneMode; }
 
+// --- Command palette (Ctrl/Cmd+K): jump to any story, character, or action ---
+let _cmdkItems = [], _cmdkSel = 0;
+function _cmdkActions() {
+  const A = [
+    { icon: "🏠", title: "Home", run: () => { const hb = $("#home-btn"); if (hb && !hb.classList.contains("hidden")) hb.click(); } },
+    { icon: "➕", title: "New character", run: () => openCharModal(null) },
+    { icon: "🖼️", title: "Image studio", run: () => (state.imagesEnabled ? openStudio() : showToast("Image generation isn't enabled yet.")) },
+    { icon: "🌐", title: "Community", run: () => openCommunity() },
+    { icon: "🎨", title: "Change appearance", run: () => toggleAppearancePop(true) },
+    { icon: "❓", title: "Help & guide", run: () => window.open("/help", "_blank", "noopener") },
+  ];
+  if (state.story) {
+    A.push({ icon: "🎬", title: "Toggle scene mode", run: () => toggleSceneMode() });
+    A.push({ icon: "📑", title: "Story context", run: () => toggleContext() });
+  }
+  return A;
+}
+function _cmdkIndex() {
+  const items = _cmdkActions().map((a) => ({ icon: a.icon, title: a.title, sub: "Action", run: a.run }));
+  (state.characters || []).forEach((ch) =>
+    items.push({ icon: ch.avatar_image ? "🎭" : (ch.avatar || "🎭"), title: ch.name, sub: "Start a chat", run: () => startStoryWith(ch) }));
+  (state.stories || []).forEach((s) =>
+    items.push({ icon: "💬", title: s.title || "Untitled", sub: (s.character_name ? s.character_name + " · " : "") + "Open story", run: () => openStory(s.id) }));
+  return items;
+}
+function renderCmdk(q) {
+  q = (q || "").trim().toLowerCase();
+  let items = _cmdkIndex();
+  if (q) items = items.filter((it) => (it.title + " " + it.sub).toLowerCase().includes(q));
+  items = items.slice(0, 40);
+  _cmdkItems = items;
+  if (_cmdkSel >= items.length) _cmdkSel = 0;
+  const list = $("#cmdk-list");
+  list.innerHTML = items.length
+    ? items.map((it, i) => `<div class="cmdk-item${i === _cmdkSel ? " sel" : ""}" data-i="${i}"><span class="ci">${escapeHtml(it.icon)}</span><span class="ct">${escapeHtml(it.title)}</span><span class="cs">${escapeHtml(it.sub)}</span></div>`).join("")
+    : `<div class="cmdk-empty">No matches.</div>`;
+  list.querySelectorAll(".cmdk-item").forEach((el) => {
+    el.onclick = () => runCmdk(+el.dataset.i);
+    el.onmousemove = () => { if (_cmdkSel !== +el.dataset.i) { _cmdkSel = +el.dataset.i; _markCmdk(); } };
+  });
+}
+function _markCmdk() {
+  const list = $("#cmdk-list");
+  list.querySelectorAll(".cmdk-item").forEach((el, i) => el.classList.toggle("sel", i === _cmdkSel));
+  const sel = list.querySelector(".cmdk-item.sel"); if (sel) sel.scrollIntoView({ block: "nearest" });
+}
+function runCmdk(i) { const it = _cmdkItems[i]; if (!it) return; closeCmdK(); try { it.run(); } catch (e) {} }
+function openCmdK() {
+  const m = $("#cmdk"); if (!m) return;
+  _cmdkSel = 0; m.classList.remove("hidden");
+  const inp = $("#cmdk-input"); inp.value = ""; renderCmdk(""); setTimeout(() => inp.focus(), 0);
+}
+function closeCmdK() { const m = $("#cmdk"); if (m) m.classList.add("hidden"); }
+function wireCmdK() {
+  const inp = $("#cmdk-input"); if (!inp) return;
+  inp.addEventListener("input", () => { _cmdkSel = 0; renderCmdk(inp.value); });
+  inp.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown") { e.preventDefault(); _cmdkSel = Math.min(_cmdkSel + 1, _cmdkItems.length - 1); _markCmdk(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); _cmdkSel = Math.max(_cmdkSel - 1, 0); _markCmdk(); }
+    else if (e.key === "Enter") { e.preventDefault(); runCmdk(_cmdkSel); }
+    else if (e.key === "Escape") { e.preventDefault(); closeCmdK(); }
+  });
+  const m = $("#cmdk");
+  if (m) m.addEventListener("click", (e) => { if (e.target === m) closeCmdK(); });
+}
+
+// First-run welcome — shown once to brand-new users (no stories yet).
+function maybeWelcome() {
+  try { if (localStorage.getItem("rp-welcomed")) return; } catch (e) { return; }
+  if ((state.stories || []).length) { try { localStorage.setItem("rp-welcomed", "1"); } catch (e) {} return; }
+  const m = $("#welcome-modal"); if (!m) return;
+  m.classList.remove("hidden");
+  try { localStorage.setItem("rp-welcomed", "1"); } catch (e) {}
+}
+
 async function openRelModal() {
   if (!state.story) return;
   let rel;
@@ -3288,6 +3366,8 @@ function init() {
   wireRail();
   wireScene();
   wireMobileTabs();
+  wireCmdK();
+  { const wc = $("#welcome-close"); if (wc) wc.onclick = () => $("#welcome-modal").classList.add("hidden"); }
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
   }

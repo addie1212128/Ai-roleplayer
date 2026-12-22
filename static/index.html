@@ -933,6 +933,30 @@
     <button class="mtab" data-mact="more"><span class="mi">☰</span><em>More</em></button>
   </nav>
 
+  <!-- First-run welcome -->
+  <div id="welcome-modal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head"><h3>🏮 Welcome to LANTERN</h3></div>
+      <p class="hint">Your private AI roleplay &amp; storytelling companion — with characters that actually remember you.</p>
+      <ul class="welcome-list">
+        <li>✨ <b>Jump right in</b> with a Quick-start scenario on the home screen, or create your own character.</li>
+        <li>🧠 <b>They remember.</b> Persistent memory keeps your stories consistent across chapters.</li>
+        <li>🎬 <b>Make it yours.</b> Cloned voices, image generation and scene mode are all built in.</li>
+        <li>⌨️ <b>Press Ctrl/⌘ K</b> any time to jump to any story, character, or action.</li>
+      </ul>
+      <div class="modal-actions"><span class="spacer"></span><button id="welcome-close" class="primary">Start exploring</button></div>
+    </div>
+  </div>
+
+  <!-- Command palette (Ctrl/Cmd+K) -->
+  <div id="cmdk" class="modal hidden">
+    <div class="cmdk-card">
+      <input id="cmdk-input" type="text" placeholder="Jump to a story, character, or action…" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" />
+      <div id="cmdk-list" class="cmdk-list"></div>
+      <div class="cmdk-foot"><span>↑ ↓ navigate</span><span>↵ open</span><span>esc close</span></div>
+    </div>
+  </div>
+
   <!-- hidden input for profile-photo upload -->
   <input id="profile-photo-file" type="file" accept=".png,.jpg,.jpeg,.gif,.webp" class="hidden" />
 
