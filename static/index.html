@@ -848,8 +848,19 @@
       <label class="inline" style="gap:8px; margin-top:6px"><input type="checkbox" id="pe-hidden" style="width:auto" /> Hide my profile from other users</label>
       <details class="pe-pw">
         <summary>🔑 Change password</summary>
-        <label class="field"><span>Current password</span><input id="pe-pw-cur" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" /></label>
-        <label class="field"><span>New password (8+ characters)</span><input id="pe-pw-new" type="password" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false" /></label>
+        <p class="hint" style="margin:4px 0 10px">Your password is stored encrypted, so it can't be shown — only changed. Tap 👁 to see what you type.</p>
+        <label class="field"><span>Current password</span>
+          <div class="auth-pass-wrap">
+            <input id="pe-pw-cur" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" />
+            <button type="button" id="pe-pw-cur-eye" class="auth-eye" aria-label="Show password" title="Show password">👁</button>
+          </div>
+        </label>
+        <label class="field"><span>New password (8+ characters)</span>
+          <div class="auth-pass-wrap">
+            <input id="pe-pw-new" type="password" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false" />
+            <button type="button" id="pe-pw-new-eye" class="auth-eye" aria-label="Show password" title="Show password">👁</button>
+          </div>
+        </label>
         <button id="pe-pw-save" class="ghost" type="button">Update password</button>
         <div id="pe-pw-msg" class="hint"></div>
       </details>

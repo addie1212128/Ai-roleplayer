@@ -549,7 +549,9 @@ body {
 .auth-card input[type=text], .auth-card input[type=password] { width: 100%; padding: 11px 13px; border-radius: 12px;
   border: 1px solid var(--border); background: var(--panel-2); color: var(--text); font-size: 15px; box-sizing: border-box; }
 .auth-pass-wrap { position: relative; display: block; }
-.auth-card .auth-pass-wrap input { padding-right: 44px; }
+.auth-pass-wrap input { padding-right: 44px; }
+/* the change-password fields live inside a .field label (span above input) */
+.pe-pw .field .auth-pass-wrap { margin-top: 4px; }
 .auth-eye { position: absolute; top: 50%; right: 7px; transform: translateY(-50%);
   background: none; border: none; cursor: pointer; font-size: 16px; line-height: 1; padding: 5px; color: var(--muted); }
 .auth-eye:hover { color: var(--text); }

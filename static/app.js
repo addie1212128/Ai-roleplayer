@@ -3304,17 +3304,23 @@ function init() {
   $("#auth-form").addEventListener("submit", (e) => { e.preventDefault(); submitAuth(); });
   $("#auth-toggle").onclick = (e) => { e.preventDefault(); setAuthMode(state.authMode === "login" ? "signup" : "login"); };
   // Show/hide password — lets you see exactly what was typed/autofilled (catches
-  // iOS autofill or a mistyped character that silently breaks login).
-  const _eye = $("#auth-pass-eye");
-  if (_eye) _eye.onclick = () => {
-    const p = $("#auth-pass"); if (!p) return;
-    const show = p.type === "password";
-    p.type = show ? "text" : "password";
-    _eye.textContent = show ? "🙈" : "👁";
-    const lbl = show ? "Hide password" : "Show password";
-    _eye.setAttribute("aria-label", lbl); _eye.setAttribute("title", lbl);
-    p.focus();
-  };
+  // iOS autofill or a mistyped character that silently breaks login). Used on the
+  // login box and on both change-password fields in Edit Profile.
+  function wirePwEye(eyeId, inputId) {
+    const eye = $(eyeId), inp = $(inputId);
+    if (!eye || !inp) return;
+    eye.onclick = () => {
+      const show = inp.type === "password";
+      inp.type = show ? "text" : "password";
+      eye.textContent = show ? "🙈" : "👁";
+      const lbl = show ? "Hide password" : "Show password";
+      eye.setAttribute("aria-label", lbl); eye.setAttribute("title", lbl);
+      inp.focus();
+    };
+  }
+  wirePwEye("#auth-pass-eye", "#auth-pass");
+  wirePwEye("#pe-pw-cur-eye", "#pe-pw-cur");
+  wirePwEye("#pe-pw-new-eye", "#pe-pw-new");
   ["#auth-age", "#auth-terms"].forEach((sel) => { const el = $(sel); if (el) el.onchange = syncSignupGate; });
   const lo = $("#logout-btn"); if (lo) lo.onclick = async () => { try { await api.logout(); } catch {} location.reload(); };
   const ib = $("#invite-btn"); if (ib) ib.onclick = createInviteFlow;
