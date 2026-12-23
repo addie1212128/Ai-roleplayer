@@ -340,3 +340,143 @@ def destroy_user_sessions(uid: str) -> int:
 def user_for_request(request) -> Optional[dict]:
     """Resolve the logged-in user from the request's session cookie, or None."""
     return session_user(request.cookies.get(COOKIE))
+
+
+# ---- app lock (a PIN in front of an already signed-in session) ---------------
+# Discretion, not sign-in: someone who picks up your unlocked phone or laptop
+# meets a PIN screen. Enforced on the server, so the lock can't be dismissed from
+# the browser: while a session is locked every data endpoint answers 423 until
+# the PIN is entered. A session locks when the page says so (idle timer, panic
+# key, the lock button) and on its own once it has seen no request for the idle
+# time — so reopening the site later starts locked.
+
+LOCK_IDLE_CHOICES = (1, 5, 15, 60)       # minutes
+LOCK_IDLE_DEFAULT = 5
+LOCK_COOLDOWN_AFTER = 5                  # wrong PINs in a row, then a pause
+LOCK_COOLDOWN_SECONDS = 30
+LOCK_SIGNOUT_AFTER = 10                  # wrong PINs in a row, then signed out
+_PIN_RE = re.compile(r"^\d{4,8}$")
+_SEEN_WRITE_EVERY = 20                   # seconds; don't write the session on every request
+
+
+def lock_info(user: Optional[dict]) -> dict:
+    user = user or {}
+    idle = int(user.get("lock_idle") or LOCK_IDLE_DEFAULT)
+    return {"enabled": bool(user.get("lock_pin_hash")),
+            "idle": idle if idle in LOCK_IDLE_CHOICES else LOCK_IDLE_DEFAULT}
+
+
+def set_lock(uid: str, pin: str, password: str, idle: Optional[int] = None) -> tuple[bool, Optional[str]]:
+    """Turn the lock on, or change the PIN. Needs the account password, so a
+    passer-by with the open app can't set or change it."""
+    user = get_user(uid)
+    if not user:
+        return False, "Account not found."
+    if not verify_password(password or "", user.get("salt", ""), user.get("password_hash", "")):
+        return False, "That password isn't right."
+    if not _PIN_RE.match(str(pin or "")):
+        return False, "Use a PIN of 4 to 8 digits."
+    user["lock_pin_salt"], user["lock_pin_hash"] = hash_password(str(pin))
+    if idle is not None:
+        user["lock_idle"] = idle if idle in LOCK_IDLE_CHOICES else LOCK_IDLE_DEFAULT
+    else:
+        user.setdefault("lock_idle", LOCK_IDLE_DEFAULT)
+    storage.account_save("users", uid, user)
+    return True, None
+
+
+def set_lock_idle(uid: str, idle: int) -> tuple[bool, Optional[str]]:
+    user = get_user(uid)
+    if not user:
+        return False, "Account not found."
+    if idle not in LOCK_IDLE_CHOICES:
+        return False, "Pick 1, 5, 15 or 60 minutes."
+    user["lock_idle"] = idle
+    storage.account_save("users", uid, user)
+    return True, None
+
+
+def clear_lock(uid: str, password: str) -> tuple[bool, Optional[str]]:
+    user = get_user(uid)
+    if not user:
+        return False, "Account not found."
+    if not verify_password(password or "", user.get("salt", ""), user.get("password_hash", "")):
+        return False, "That password isn't right."
+    for k in ("lock_pin_hash", "lock_pin_salt"):
+        user.pop(k, None)
+    storage.account_save("users", uid, user)
+    for sess in storage.account_list("sessions"):   # nothing stays locked behind it
+        if sess.get("uid") == uid and sess.get("locked"):
+            sess["locked"] = False
+            storage.account_save("sessions", sess["sid"], sess)
+    return True, None
+
+
+def session_locked(sid: Optional[str], user: Optional[dict], touch: bool = True) -> bool:
+    """Whether this session is locked right now. Locks it if it has been idle
+    longer than the user's lock time; otherwise (touch) records the activity."""
+    if not sid or not lock_info(user)["enabled"]:
+        return False
+    sess = storage.account_get("sessions", sid)
+    if not sess:
+        return False
+    if sess.get("locked"):
+        return True
+    now = time.time()
+    seen = float(sess.get("seen") or sess.get("created") or now)
+    if now - seen > lock_info(user)["idle"] * 60:
+        sess["locked"] = True
+        storage.account_save("sessions", sid, sess)
+        return True
+    if touch and now - seen > _SEEN_WRITE_EVERY:
+        sess["seen"] = now
+        storage.account_save("sessions", sid, sess)
+    return False
+
+
+def lock_session(sid: Optional[str]) -> bool:
+    sess = storage.account_get("sessions", sid) if sid else None
+    if not sess:
+        return False
+    sess["locked"] = True
+    storage.account_save("sessions", sid, sess)
+    return True
+
+
+def unlock_session(sid: Optional[str], user: dict, pin: str) -> tuple[bool, Optional[str], int]:
+    """Check the PIN for this session. Returns (ok, error, status): status is 200,
+    400 (wrong PIN), 429 (pausing after several wrong PINs) or 401 (too many —
+    this session was signed out and needs the password again)."""
+    sess = storage.account_get("sessions", sid) if sid else None
+    if not sess or not lock_info(user)["enabled"]:
+        return True, None, 200
+    now = time.time()
+    if float(sess.get("pin_wait_until") or 0) > now:
+        wait = int(float(sess["pin_wait_until"]) - now) + 1
+        return False, f"Too many tries. Wait {wait} seconds.", 429
+    if verify_password(str(pin or ""), user.get("lock_pin_salt", ""), user.get("lock_pin_hash", "")):
+        sess.update({"locked": False, "seen": now, "pin_fails": 0, "pin_wait_until": 0})
+        storage.account_save("sessions", sid, sess)
+        return True, None, 200
+    fails = int(sess.get("pin_fails") or 0) + 1
+    if fails >= LOCK_SIGNOUT_AFTER:
+        destroy_session(sid)
+        return False, "Too many wrong PINs. Sign in again with your password.", 401
+    sess["pin_fails"] = fails
+    if fails % LOCK_COOLDOWN_AFTER == 0:
+        sess["pin_wait_until"] = now + LOCK_COOLDOWN_SECONDS
+    storage.account_save("sessions", sid, sess)
+    left = LOCK_SIGNOUT_AFTER - fails
+    return False, f"That PIN isn't right. {left} {'try' if left == 1 else 'tries'} left before you're signed out.", 400
+
+
+# ---- deleting an account -----------------------------------------------------
+
+def delete_user(uid: str) -> bool:
+    """Remove the account record and every session. (Its data is purged by the
+    caller: storage.purge_scope, social.purge_user, the profile photo.)"""
+    if not uid or not get_user(uid):
+        return False
+    destroy_user_sessions(uid)
+    storage.account_delete("users", uid)
+    return True

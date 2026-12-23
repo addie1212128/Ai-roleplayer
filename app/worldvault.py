@@ -156,7 +156,7 @@ def _gather(story_ids, world=None):
         if scoped:
             summaries = scoped
     stories = [storage.get_story(s.get("id")) for s in summaries]
-    stories = [s for s in stories if s]
+    stories = [s for s in stories if s and not s.get("off_record")]   # off the record stays out
 
     char_ids, characters = [], []
     for s in stories:

@@ -136,6 +136,8 @@ def export_all(out_dir, stamp: Optional[str] = None, scopes=None) -> int:
         with storage.using_scope(scope):
             for s in storage.list_stories():
                 full = storage.get_story(s.get("id"))
+                if full and full.get("off_record"):
+                    continue          # off the record: never written to the vault
                 if full and [m for m in full.get("messages", []) if m.get("role") in ("user", "assistant")]:
                     write_chapter(full, out_dir, stamp=stamp)
                     n += 1

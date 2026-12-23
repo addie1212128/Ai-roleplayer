@@ -206,3 +206,34 @@ def mark_all_read(uid: str) -> int:
             storage.account_save("notifications", note["id"], note)
             n += 1
     return n
+
+
+# --- deleting an account ------------------------------------------------------
+
+def purge_user(uid: str, username: str = "") -> dict:
+    """Remove a deleted account from the social graph: its follows and blocks
+    (both directions), its favorites, its notifications (and the ones naming it
+    as the actor), and the community cards it published (plus anyone's favorites
+    of them). Moderation reports are kept: they're safety records."""
+    if not uid:
+        return {}
+    gone = {"follows": 0, "blocks": 0, "favorites": 0, "notifications": 0, "cards": 0}
+    for e in storage.account_list("follows"):
+        if uid in (e.get("follower"), e.get("followee")) and storage.account_delete("follows", e.get("id", "")):
+            gone["follows"] += 1
+    for e in storage.account_list("blocks"):
+        if uid in (e.get("blocker"), e.get("blocked")) and storage.account_delete("blocks", e.get("id", "")):
+            gone["blocks"] += 1
+    card_ids = {c.get("id") for c in storage.shared_list("cards") if c.get("author_uid") == uid}
+    for f in storage.account_list("favorites"):
+        if (f.get("uid") == uid or f.get("ref_id") in card_ids) and storage.account_delete("favorites", f.get("id", "")):
+            gone["favorites"] += 1
+    uname = (username or "").strip().lower()
+    for n in storage.account_list("notifications"):
+        mine = n.get("uid") == uid or (uname and (n.get("actor") or "").strip().lower() == uname)
+        if mine and storage.account_delete("notifications", n.get("id", "")):
+            gone["notifications"] += 1
+    for cid in card_ids:
+        if cid and storage.shared_delete("cards", cid):
+            gone["cards"] += 1
+    return gone

@@ -28,7 +28,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 
-from . import auth, cards, chapters, context, images, llm, memory, objectives, rag, relationship, safety, sharing, social, starters, storage, tts, vault, worldvault
+from . import auth, cards, chapters, context, images, llm, memory, objectives, rag, recall, relationship, safety, sharing, social, starters, storage, tts, userprefs, vault, worldvault
 from .samplers import DEFAULTS, build_options, pick_sampler_fields, preset_for
 
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
@@ -72,6 +72,8 @@ storage.seed_presets()
 # Endpoints reachable without a session (they establish or report one). Everything
 # else under /api/ requires a logged-in user when accounts mode is on.
 _OPEN_API = {"/api/me", "/api/signup", "/api/login", "/api/logout", "/api/contact", "/api/takedown"}
+# Reachable while the app lock is on (everything else answers 423 until the PIN).
+_LOCK_OPEN = {"/api/lock/unlock", "/api/lock/engage"}
 
 
 @app.middleware("http")
@@ -87,6 +89,10 @@ async def _gate(request: Request, call_next):
         user = auth.user_for_request(request)
         if not user:
             return JSONResponse({"detail": "Login required."}, status_code=401)
+        # App lock: a locked session reaches nothing but the unlock screen.
+        if path not in _LOCK_OPEN and auth.session_locked(request.cookies.get(auth.COOKIE), user):
+            return JSONResponse({"detail": "LANTERN is locked. Enter your PIN.", "locked": True},
+                                status_code=423)
         token = storage.set_scope(user["id"])   # Phase 0c seam: isolate every store
         try:
             return await call_next(request)
@@ -201,6 +207,10 @@ class StoryMeta(BaseModel):
     # The story's own limits, sent to the AI every turn (one per line):
     lines: Optional[str] = None   # never happen, never mentioned
     veils: Optional[str] = None   # may happen, but off-screen (a scene break)
+    ask_first: Optional[str] = None   # the story checks in before going there
+    intensity: Optional[str] = None   # "" = the account default; fade / suggestive / explicit
+    pacing: Optional[str] = None      # "" = the account default; slow / natural / fast
+    off_record: Optional[bool] = None  # kept out of long-term memory and chapter exports
 
 
 class ChapterReq(BaseModel):
@@ -707,6 +717,7 @@ def effective_settings(story: dict, override: dict, char_defaults: Optional[dict
     s.update(override or {})
     s["model"] = model
     s["content_allowed"] = _content_allowed()   # per-account content boundary
+    s["account_prefs"] = userprefs.get()         # Content & limits, applied to every story
     return s
 
 
@@ -901,9 +912,14 @@ async def llm_status():
 @app.get("/api/me")
 async def api_me(request: Request):
     """Whether accounts are on, and who (if anyone) is logged in. Always open."""
+    user = auth.user_for_request(request)
+    lock = auth.lock_info(user) if user else {"enabled": False, "idle": auth.LOCK_IDLE_DEFAULT}
+    locked = bool(user) and auth.session_locked(request.cookies.get(auth.COOKIE), user, touch=False)
     return {"accounts": auth.accounts_enabled(),
             "needs_admin": bool(os.environ.get("LANTERN_ADMIN", "").strip()),
-            "user": auth.public_user(auth.user_for_request(request))}
+            # A locked session learns only that it's locked — not whose it is.
+            "user": None if locked else auth.public_user(user),
+            "lock": dict(lock, locked=locked)}
 
 
 @app.post("/api/signup")
@@ -1252,6 +1268,34 @@ async def generate_character(req: GenCharReq):
 
 # --- chat ---------------------------------------------------------------------
 
+def _push_swipe_recall(m: dict, trace: Optional[dict], cap: int = 10) -> None:
+    """A swipe was just appended to m['swipes']: keep m['recalls'] aligned with
+    it (one trace per alternate), bound both to the newest `cap`, and expose the
+    current one as m['recall']."""
+    n = len(m.get("swipes") or [])
+    recs = (list(m.get("recalls") or []) + [None] * n)[:max(0, n - 1)] + [trace or None]
+    if n > cap:
+        m["swipes"] = m["swipes"][-cap:]
+        recs = recs[-cap:]
+    m["recalls"] = recs
+    if trace:
+        m["recall"] = trace
+    else:
+        m.pop("recall", None)
+
+
+def _merge_swipe_recall(m: dict, trace: Optional[dict]) -> None:
+    """A reply was continued: its current alternate's trace gains the new part's."""
+    if not trace:
+        return
+    i = int(m.get("swipe_id") or 0)
+    n = max(len(m.get("swipes") or []), i + 1)
+    recs = (list(m.get("recalls") or []) + [None] * n)[:n]
+    recs[i] = recall.merge(recs[i] or m.get("recall") or {}, trace)
+    m["recalls"] = recs
+    m["recall"] = recs[i]
+
+
 @app.post("/api/chat")
 async def chat(req: ChatReq):
     if _rate_limited(storage.get_scope()):
@@ -1356,14 +1400,16 @@ async def chat(req: ChatReq):
             # Semantic recall of older scenes — ALWAYS on, built in (not a toggle).
             # Degrades to "" if the embed model isn't installed, so it's always safe.
             rag_block = ""
+            rag_chunks: list = []
             embed_model = settings.get("embed_model") or rag.DEFAULT_EMBED_MODEL
+            last_user = next((m.get("content", "") for m in reversed(ctx_msgs)
+                              if m.get("role") == "user"), "")
             try:
                 await rag.update_store(ctx_story, embed_model, OLLAMA_URL)
-                last_user = next((m.get("content", "") for m in reversed(ctx_msgs)
-                                  if m.get("role") == "user"), "")
-                rag_block = await rag.retrieve(ctx_story, last_user, embed_model, OLLAMA_URL)
+                rag_chunks = await rag.retrieve_chunks(ctx_story, last_user, embed_model, OLLAMA_URL)
+                rag_block = rag.format_block(rag_chunks)
             except Exception:
-                rag_block = ""
+                rag_block, rag_chunks = "", []
 
             # Shared "world memory" read from an Obsidian vault (RP_VAULT_DIR).
             if _vault_dir() and settings.get("world_memory", True):
@@ -1454,23 +1500,38 @@ async def chat(req: ChatReq):
                     msg["ooc"] = True        # an out-of-character answer from the narrator
                 return msg
 
+            # Which remembered facts / earlier moments this reply drew on (the spark).
+            trace = {}
+            if not ooc_turn:
+                try:
+                    trace = recall.trace(clean, built.get("recall_pool") or [], rag_chunks,
+                                         names=[character.get("name"), user_name],
+                                         user_text=last_user if action != "continue" else "")
+                except Exception:
+                    trace = {}
+
+            def _fresh(msg):                  # a brand-new reply: its first swipe's trace
+                msg["recalls"] = [trace or None]
+                if trace:
+                    msg["recall"] = trace
+                return msg
+
             # Commit the result to the right place (first write to disk).
             if action in ("send", "group_speak"):
-                msgs.append(_attach({"role": "assistant", "content": clean,
-                                     "swipes": [clean], "swipe_id": 0}))
+                msgs.append(_fresh(_attach({"role": "assistant", "content": clean,
+                                            "swipes": [clean], "swipe_id": 0})))
                 idx = len(msgs) - 1
             elif action == "regenerate":
                 if msgs and msgs[-1].get("role") == "assistant":
                     msgs.pop()               # drop old reply only now that we have a new one
-                msgs.append(_attach({"role": "assistant", "content": clean,
-                                     "swipes": [clean], "swipe_id": 0}))
+                msgs.append(_fresh(_attach({"role": "assistant", "content": clean,
+                                            "swipes": [clean], "swipe_id": 0})))
                 idx = len(msgs) - 1
             elif action == "swipe":
                 last = msgs[-1]
                 last.setdefault("swipes", [last.get("content", "")])
                 last["swipes"].append(clean)
-                if len(last["swipes"]) > 10:        # bound stored alternates
-                    last["swipes"] = last["swipes"][-10:]
+                _push_swipe_recall(last, trace)     # also bounds stored alternates to 10
                 last["swipe_id"] = len(last["swipes"]) - 1
                 last["content"] = clean
                 _attach(last)   # keep attribution matching the card actually used
@@ -1481,6 +1542,7 @@ async def chat(req: ChatReq):
                 last["content"] = last.get("content", "") + sep + clean
                 if last.get("swipes"):
                     last["swipes"][last.get("swipe_id", 0)] = last["content"]
+                _merge_swipe_recall(last, trace)
                 _attach(last)
                 idx = len(msgs) - 1
 
@@ -1493,7 +1555,7 @@ async def chat(req: ChatReq):
             # the relationship, objectives or summaries.
             if action in ("send", "regenerate", "group_speak") and not ooc_turn:
                 summarized = await _maybe_summarize(story, model)
-                if settings.get("auto_memory", True):
+                if settings.get("auto_memory", True) and not story.get("off_record"):
                     try:
                         memorized = await memory.auto_extract(story, character, model, OLLAMA_URL, user_name)
                     except Exception:
@@ -1544,7 +1606,14 @@ async def debug_prompt(story_id: str):
 
 @app.get("/api/characters")
 async def get_characters():
-    return storage.list_characters()
+    # However much a character remembers, the list stays light: memory banks are
+    # read through /api/characters/{cid}/memory and the story's memory panel.
+    out = []
+    for c in storage.list_characters():
+        c = dict(c)
+        c["memory_count"] = len(c.pop("memories", None) or [])
+        out.append(c)
+    return out
 
 
 @app.get("/api/characters/{cid}")
@@ -2007,13 +2076,7 @@ async def export_story(sid: str):
             f"attachment; filename=\"{ascii_name}.json\"; filename*=UTF-8''{quote(fname)}.json"})
 
 
-@app.get("/api/stories/{sid}/transcript")
-async def export_transcript(sid: str):
-    """Export a story as a readable Markdown transcript (human-friendly, unlike
-    the JSON export which is for re-import)."""
-    story = storage.get_story(sid)
-    if not story:
-        raise HTTPException(404, "Story not found")
+def _transcript_md(story: dict) -> str:
     char = story.get("character_name") or "Character"
     out = [f"# {story.get('title', 'Untitled')}", "", f"*Character: {char}*", ""]
     for m in story.get("messages", []):
@@ -2028,7 +2091,17 @@ async def export_transcript(sid: str):
         if content:
             out.append(f"**{who}:** {content}")
             out.append("")
-    md = "\n".join(out)
+    return "\n".join(out)
+
+
+@app.get("/api/stories/{sid}/transcript")
+async def export_transcript(sid: str):
+    """Export a story as a readable Markdown transcript (human-friendly, unlike
+    the JSON export which is for re-import)."""
+    story = storage.get_story(sid)
+    if not story:
+        raise HTTPException(404, "Story not found")
+    md = _transcript_md(story)
     fname = (story.get("title") or "story").replace(" ", "_")
     ascii_name = _attachment_ascii(fname, "story")
     return Response(content=md, media_type="text/markdown", headers={
@@ -2045,6 +2118,9 @@ async def save_chapter(sid: str, req: ChapterReq):
         raise HTTPException(404, "Story not found")
     if not [m for m in story.get("messages", []) if m.get("role") in ("user", "assistant")]:
         raise HTTPException(400, "Nothing to save yet — play a turn first.")
+    if story.get("off_record"):
+        raise HTTPException(400, "This story is off the record, so it isn't saved as a chapter. "
+                                 "Turn that off in its settings first.")
     try:
         path = chapters.write_chapter(story, _chapters_dir(), label=(req.label or "")[:60].strip())
     except OSError as e:
@@ -2445,6 +2521,148 @@ async def api_change_password(req: ChangePwReq, request: Request, response: Resp
     return {"ok": True}
 
 
+class PrefsReq(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+
+@app.get("/api/prefs")
+async def api_get_prefs(request: Request):
+    """Content & limits and discretion settings, plus what the account's approval
+    allows (an unapproved account stays non-explicit whatever it picks)."""
+    allowed = _content_allowed()
+    p = userprefs.get()
+    return dict(p, content_allowed=allowed,
+                effective_intensity=userprefs.effective_intensity(p["intensity"], allowed))
+
+
+@app.put("/api/prefs")
+async def api_put_prefs(req: PrefsReq):
+    patch = req.model_dump()
+    for k in userprefs.LIST_KEYS:
+        v = patch.get(k)
+        if v is not None and len(json.dumps(v)) > context.LIMITS_MAX_CHARS * 2:
+            raise HTTPException(400, "That list is too long.")
+    try:
+        p = userprefs.update(patch)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    allowed = _content_allowed()
+    return dict(p, content_allowed=allowed,
+                effective_intensity=userprefs.effective_intensity(p["intensity"], allowed))
+
+
+class LockSetReq(BaseModel):
+    pin: str
+    password: str
+    idle: Optional[int] = None
+
+
+class LockIdleReq(BaseModel):
+    idle: int
+
+
+class LockPinReq(BaseModel):
+    pin: str
+
+
+class PasswordOnlyReq(BaseModel):
+    password: str
+
+
+def _lock_user(request: Request) -> dict:
+    if not auth.accounts_enabled():
+        raise HTTPException(400, "The app lock needs accounts.")
+    return _require_user(request)
+
+
+@app.get("/api/lock")
+async def api_lock_get(request: Request):
+    return auth.lock_info(_lock_user(request))
+
+
+@app.post("/api/lock")
+async def api_lock_set(req: LockSetReq, request: Request):
+    """Turn the app lock on (or change the PIN). Needs the account password."""
+    me = _lock_user(request)
+    ok, err = auth.set_lock(me["id"], req.pin, req.password, req.idle)
+    if not ok:
+        raise HTTPException(400, err)
+    return auth.lock_info(auth.get_user(me["id"]))
+
+
+@app.put("/api/lock")
+async def api_lock_idle(req: LockIdleReq, request: Request):
+    me = _lock_user(request)
+    ok, err = auth.set_lock_idle(me["id"], req.idle)
+    if not ok:
+        raise HTTPException(400, err)
+    return auth.lock_info(auth.get_user(me["id"]))
+
+
+@app.post("/api/lock/disable")
+async def api_lock_disable(req: PasswordOnlyReq, request: Request):
+    me = _lock_user(request)
+    ok, err = auth.clear_lock(me["id"], req.password)
+    if not ok:
+        raise HTTPException(400, err)
+    return auth.lock_info(auth.get_user(me["id"]))
+
+
+@app.post("/api/lock/engage")
+async def api_lock_engage(request: Request):
+    """Lock this session now (idle timer, panic key, or the lock button)."""
+    me = _lock_user(request)
+    if not auth.lock_info(me)["enabled"]:
+        return {"ok": True, "locked": False}
+    auth.lock_session(request.cookies.get(auth.COOKIE))
+    return {"ok": True, "locked": True}
+
+
+@app.post("/api/lock/unlock")
+async def api_lock_unlock(req: LockPinReq, request: Request):
+    me = _lock_user(request)
+    sid = request.cookies.get(auth.COOKIE)
+    ok, err, status = auth.unlock_session(sid, me, req.pin)
+    if not ok:
+        if status == 401:              # too many wrong PINs: this session is gone
+            out = JSONResponse({"detail": err, "signed_out": True}, status_code=401)
+            out.delete_cookie(auth.COOKIE, path="/")
+            return out
+        raise HTTPException(status, err)
+    return {"ok": True, "user": auth.public_user(me)}
+
+
+class DeleteAccountReq(BaseModel):
+    password: str
+    confirm: str = ""
+
+
+@app.post("/api/account/delete")
+async def api_delete_account(req: DeleteAccountReq, request: Request, response: Response):
+    """Delete this account and everything it owns, for good: stories, characters,
+    worlds, memories, images, voices, settings, published cards, follows and
+    favorites. Safety records (moderation reports, refused image requests) stay."""
+    if not auth.accounts_enabled():
+        raise HTTPException(400, "Accounts aren't on, so there's no account to delete.")
+    me = _require_user(request)
+    if (req.confirm or "").strip().upper() != "DELETE":
+        raise HTTPException(400, "Type DELETE to confirm.")
+    if not auth.verify_password(req.password or "", me.get("salt", ""), me.get("password_hash", "")):
+        raise HTTPException(400, "That password isn't right.")
+    if me.get("role") == "admin" and not any(
+            u.get("role") == "admin" and u.get("id") != me["id"] and not u.get("suspended")
+            for u in auth.list_users()):
+        raise HTTPException(400, "You're the only admin, so this account can't be deleted. "
+                                 "Make another account an admin first.")
+    uid = me["id"]
+    social.purge_user(uid, me.get("username", ""))
+    storage.purge_scope(uid)
+    storage.delete_profile_photo(uid)
+    auth.delete_user(uid)
+    response.delete_cookie(auth.COOKIE, path="/")
+    return {"ok": True}
+
+
 @app.post("/api/profile/photo")
 async def api_profile_photo(req: AvatarReq, request: Request):
     me = _require_user(request)
@@ -2659,31 +2877,104 @@ async def api_notifications_read(request: Request):
     return {"ok": True}
 
 
+_EXPORT_README = """LANTERN — everything you've made, in one download.
+
+transcripts/   every story as a readable transcript (Markdown)
+memories/      what each character remembers, by story (Markdown)
+stories/       every story in full, as JSON (messages, memories, bond, goals, limits)
+characters/    your characters (JSON), with their lasting memories
+lorebooks/ personas/ items/ groups/ locations/   your worlds and the rest (JSON)
+gallery/ + images/       images you generated, with their prompts
+avatars/ backgrounds/    portraits and scene art
+voices/ + voicelib/      cloned voice samples and your voice library
+vectors/                 the long-term recall index (a cache LANTERN can rebuild)
+preferences.json         your Content & limits and discretion settings
+account.json             your profile (never your password or PIN)
+"""
+
+
+def _safe_file(name: str, fallback: str) -> str:
+    out = re.sub(r"[^\w\- .]+", "", str(name or "")).strip()[:60].strip(" .")
+    return out or fallback
+
+
+def _memories_md(char: dict, stories: list) -> str:
+    name = char.get("name") or "Character"
+    out = [f"# What {name} remembers", ""]
+    lasting = char.get("memories") or []
+    if lasting:
+        out += ["## In every story", ""]
+        out += [f"- {'📌 ' if m.get('pinned') else ''}{(m.get('text') or '').strip()}" for m in lasting]
+        out.append("")
+    for st in stories:
+        mems = st.get("memories") or []
+        if mems:
+            out += [f"## {st.get('title') or 'Untitled'}", ""]
+            out += [f"- {'📌 ' if m.get('pinned') else ''}{(m.get('text') or '').strip()}" for m in mems]
+            out.append("")
+    if len(out) == 2:
+        out.append("_Nothing yet._")
+    return "\n".join(out)
+
+
 @app.get("/api/backup")
-async def backup():
-    """Download every piece of local data (characters, stories, lorebooks,
-    personas, avatars) as a single zip, so a lost container never loses saves."""
+async def backup(request: Request):
+    """Export everything: one zip of every record you own (stories, characters,
+    worlds, memories, settings) plus your media (portraits, images, voices), with
+    readable transcripts and memory notes — so nothing is locked in, and a lost
+    container never loses saves. Always scoped to the signed-in account."""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("README.txt", _EXPORT_README)
         # Documents (SQLite) — one JSON per record, grouped by store.
         for base in (storage.CHAR_DIR, storage.STORY_DIR, storage.LORE_DIR,
                      storage.PERSONA_DIR, storage.ITEM_DIR, storage.GROUP_DIR,
-                     storage.LOCATION_DIR, storage.SAMPLER_DIR, storage.VOICELIB_DIR):
+                     storage.LOCATION_DIR, storage.SAMPLER_DIR, storage.VOICELIB_DIR,
+                     storage.GALLERY_DIR):
             for doc in storage.all_docs(base):   # scoped to the signed-in user
                 oid = doc.get("id")
                 if oid:
                     z.writestr(f"{base.name}/{oid}.json",
                                json.dumps(doc, ensure_ascii=False, indent=2))
+        # Readable copies: transcripts, and each character's memories by story.
+        stories = [st for st in storage.all_docs(storage.STORY_DIR) if st.get("id")]
+        used = set()
+        for st in stories:
+            fn = _safe_file(st.get("title"), "story")
+            if fn.lower() in used:
+                fn = f"{fn} ({st['id'][:6]})"
+            used.add(fn.lower())
+            z.writestr(f"transcripts/{fn}.md", _transcript_md(st))
+        used = set()
+        for ch in storage.all_docs(storage.CHAR_DIR):
+            cid = ch.get("id")
+            if not cid:
+                continue
+            mine = [st for st in stories
+                    if st.get("character_id") == cid or cid in (st.get("member_ids") or [])]
+            fn = _safe_file(ch.get("name"), "character")
+            if fn.lower() in used:
+                fn = f"{fn} ({cid[:6]})"
+            used.add(fn.lower())
+            z.writestr(f"memories/{fn}.md", _memories_md(ch, mine))
+        z.writestr("preferences.json", json.dumps(userprefs.get(), ensure_ascii=False, indent=2))
+        user = auth.user_for_request(request) if auth.accounts_enabled() else None
+        if user:
+            prof = auth.public_user(user) or {}
+            prof.update({k: user.get(k) for k in ("created", "terms_version", "terms_agreed_at") if user.get(k)})
+            z.writestr("account.json", json.dumps(prof, ensure_ascii=False, indent=2))
         # Media + vector caches still live on disk.
-        for base in (storage.AVATAR_DIR, storage.BG_DIR, storage.VOICES_DIR, storage.VEC_DIR):
+        for base in (storage.AVATAR_DIR, storage.BG_DIR, storage.VOICES_DIR,
+                     storage.IMAGES_DIR, storage.VEC_DIR):
             d = storage.scoped_dir(base)   # the signed-in user's data in accounts mode
             if not d.exists():
                 continue
             for f in d.rglob("*"):
                 if f.is_file():
                     z.write(f, arcname=f"{base.name}/{f.relative_to(d)}")
+    stamp = time.strftime("%Y-%m-%d")
     return Response(content=buf.getvalue(), media_type="application/zip",
-                    headers={"Content-Disposition": 'attachment; filename="ai-roleplayer-backup.zip"'})
+                    headers={"Content-Disposition": f'attachment; filename="lantern-export-{stamp}.zip"'})
 
 
 @app.post("/api/stories")
@@ -2716,11 +3007,22 @@ async def update_story_meta(sid: str, meta: StoryMeta):
         # exclude_unset so a client can explicitly clear persona_id/lorebook_id
         # (sent as null) while omitted fields stay untouched.
         patch = meta.model_dump(exclude_unset=True)
-        for k in ("lines", "veils"):
+        for k in ("lines", "veils", "ask_first"):
             if k in patch:
                 patch[k] = (patch[k] or "").strip()
                 if len(patch[k]) > context.LIMITS_MAX_CHARS:
-                    raise HTTPException(400, f"Keep the story's {k} under {context.LIMITS_MAX_CHARS} characters.")
+                    label = "ask-first list" if k == "ask_first" else k
+                    raise HTTPException(400, f"Keep the story's {label} under {context.LIMITS_MAX_CHARS} characters.")
+        if "intensity" in patch:
+            patch["intensity"] = (patch["intensity"] or "").strip()
+            if patch["intensity"] and patch["intensity"] not in userprefs.INTENSITIES:
+                raise HTTPException(400, "Intensity must be fade, suggestive or explicit.")
+        if "pacing" in patch:
+            patch["pacing"] = (patch["pacing"] or "").strip()
+            if patch["pacing"] and patch["pacing"] not in userprefs.PACINGS:
+                raise HTTPException(400, "Pacing must be slow, natural or fast.")
+        if "off_record" in patch:
+            patch["off_record"] = bool(patch["off_record"])
         story.update(patch)
         return _story_response(storage.save_story(story))
 
@@ -2779,7 +3081,8 @@ async def keep_partial(sid: str, req: KeepPartialReq):
                 if swipes and swipes[-1].startswith(clean[:200]):
                     return _story_response(story)
                 swipes.append(clean)
-                last["swipes"] = swipes[-10:]
+                last["swipes"] = swipes
+                _push_swipe_recall(last, None)      # a stopped reply has no trace
                 last["swipe_id"] = len(last["swipes"]) - 1
                 last["content"] = clean
             else:
@@ -2831,6 +3134,12 @@ async def select_swipe(sid: str, idx: int, sel: SwipeSelect):
         m["swipes"] = swipes
         m["swipe_id"] = sel.swipe_id
         m["content"] = swipes[sel.swipe_id]
+        recs = m.get("recalls") or []
+        trace = recs[sel.swipe_id] if sel.swipe_id < len(recs) else None
+        if trace:
+            m["recall"] = trace          # the spark follows the alternate shown
+        else:
+            m.pop("recall", None)
         storage.save_story(story)
         return m
 
@@ -3149,6 +3458,235 @@ async def delete_char_memory(cid: str, mid: str):
     char["memories"] = kept
     storage.save_character(char)
     return {"ok": True}
+
+
+# --- the Memory page: one character, across every story ------------------------
+# Auto-capture saves each new fact twice (the story's bank and the character's
+# lasting one), so the page merges copies by their normalized text and every
+# edit / pin / forget applies to all of them — a forgotten fact must not survive
+# in a second bank and keep reaching the AI.
+
+def _stories_with(cid: str) -> list[dict]:
+    out = []
+    for summ in storage.list_stories():
+        if summ.get("character_id") == cid or cid in (summ.get("member_ids") or []):
+            st = storage.get_story(summ.get("id"))
+            if st:
+                out.append(st)
+    out.sort(key=lambda st: -(st.get("updated") or 0))
+    return out
+
+
+def _user_names(stories: list[dict], request: Optional[Request] = None) -> list[str]:
+    names: list[str] = []
+    personas = {p.get("id"): p.get("name") for p in storage.list_personas()}
+    for st in stories:
+        for n in (personas.get(st.get("persona_id")), (st.get("settings") or {}).get("user_name")):
+            if n and n not in names:
+                names.append(n)
+    user = auth.user_for_request(request) if (request is not None and auth.accounts_enabled()) else None
+    for n in ((user or {}).get("display_name"), (user or {}).get("username")):
+        if n and n not in names:
+            names.append(n)
+    return names
+
+
+def _week_delta(rel: dict) -> Optional[int]:
+    hist = [h for h in (rel.get("history") or []) if isinstance(h, dict)]
+    if not hist:
+        return None
+    since = time.time() - 7 * 86400
+    before = [h for h in hist if (h.get("t") or 0) <= since]
+    base = int(before[-1].get("affinity") or 0) if before else 0
+    return int(rel.get("affinity") or 0) - base
+
+
+def _memory_view(cid: str, request: Optional[Request] = None) -> dict:
+    char = storage.get_character(cid)
+    if not char:
+        raise HTTPException(404, "Character not found")
+    stories = _stories_with(cid)
+    users = _user_names(stories, request)
+    facts: dict[str, dict] = {}
+
+    def add(m: dict, home: dict) -> None:
+        text = (m.get("text") or "").strip()
+        key = memory._norm(text)
+        if not key:
+            return
+        f = facts.get(key)
+        if f is None:
+            f = facts[key] = {"key": key, "text": text, "pinned": False, "auto": True,
+                              "edited": False, "created": m.get("created") or 0, "homes": []}
+        f["pinned"] = f["pinned"] or bool(m.get("pinned"))
+        if m.get("source") != "auto":
+            f["auto"] = False                       # you added it
+        f["edited"] = f["edited"] or bool(m.get("edited"))
+        c = m.get("created") or 0
+        if c and (not f["created"] or c < f["created"]):
+            f["created"] = c
+        f["homes"].append(home)
+        if home["scope"] == "character":
+            f["text"] = text                        # the lasting copy's wording wins
+
+    for m in char.get("memories") or []:
+        add(m, {"scope": "character"})
+    for st in stories:
+        for m in st.get("memories") or []:
+            add(m, {"scope": "story", "story_id": st.get("id"), "title": st.get("title") or "Untitled"})
+    out_facts = sorted(facts.values(), key=lambda f: (not f["pinned"], -(f["created"] or 0)))
+    for f in out_facts:
+        f["kind"] = memory.classify(f["text"], char.get("name", ""), users)
+
+    st_info, recent = [], None
+    for st in stories:
+        rel = st.get("relationship") or None
+        info = {"id": st.get("id"), "title": st.get("title") or "Untitled", "updated": st.get("updated") or 0,
+                "turns": len(st.get("messages") or []), "off_record": bool(st.get("off_record")),
+                "group": bool(st.get("member_ids")), "memory_count": len(st.get("memories") or []),
+                "objectives": [{"id": o.get("id"), "text": o.get("text"), "status": o.get("status", "active"),
+                                "updated": o.get("updated")} for o in (st.get("objectives") or [])]}
+        if rel and not st.get("member_ids"):
+            aff = int(rel.get("affinity") or 0)
+            info["relationship"] = {"affinity": aff, "status": rel.get("status") or "",
+                                    "band": relationship.band(aff), "updated": rel.get("updated"),
+                                    "week_delta": _week_delta(rel),
+                                    "history": [{"t": h.get("t"), "affinity": h.get("affinity")}
+                                                for h in (rel.get("history") or [])[-30:] if isinstance(h, dict)]}
+        st_info.append(info)
+        if recent is None:                          # newest story first: its latest recall
+            replies = [m for m in (st.get("messages") or []) if m.get("role") == "assistant"]
+            for back, m in enumerate(reversed(replies[-20:])):
+                if m.get("recall"):
+                    recent = {"story_id": st.get("id"), "title": st.get("title") or "Untitled",
+                              "last": back == 0, **m["recall"]}
+                    break
+            if recent is None and replies:
+                recent = {"story_id": st.get("id"), "title": st.get("title") or "Untitled", "last": True}
+
+    updated = max([f["created"] or 0 for f in out_facts] + [st.get("updated") or 0 for st in stories] + [0])
+    return {
+        "character": {"id": char.get("id"), "name": char.get("name"), "avatar": char.get("avatar"),
+                      "avatar_image": char.get("avatar_image")},
+        "facts": out_facts,
+        "stories": st_info,
+        "recall": recent,
+        "counts": {"total": len(out_facts), "pinned": sum(1 for f in out_facts if f["pinned"]),
+                   "auto": sum(1 for f in out_facts if f["auto"])},
+        "updated": updated,
+        "user_names": users,
+    }
+
+
+class CharMemoryAdd(BaseModel):
+    text: str
+    story_id: Optional[str] = None     # None = lasting (every story with them)
+    pinned: bool = False
+
+
+class CharMemoryEdit(BaseModel):
+    key: str
+    text: Optional[str] = None
+    pinned: Optional[bool] = None
+
+
+class CharMemoryKey(BaseModel):
+    key: str
+
+
+@app.get("/api/characters/{cid}/memory")
+async def character_memory(cid: str, request: Request):
+    return _memory_view(cid, request)
+
+
+@app.post("/api/characters/{cid}/memory")
+async def character_memory_add(cid: str, req: CharMemoryAdd):
+    text = (req.text or "").strip()[:memory.MAX_MEMORY_LEN]
+    if not text:
+        raise HTTPException(400, "Write the memory first.")
+    char = storage.get_character(cid)
+    if not char:
+        raise HTTPException(404, "Character not found")
+    mem = memory.new_memory(text, "manual")
+    mem["pinned"] = bool(req.pinned)
+    if req.story_id:
+        if req.story_id not in {st.get("id") for st in _stories_with(cid)}:
+            raise HTTPException(404, "That story isn't one of theirs.")
+        async with _lock(req.story_id):
+            st = storage.get_story(req.story_id)
+            if not st:
+                raise HTTPException(404, "Story not found")
+            st.setdefault("memories", []).append(mem)
+            memory.enforce_cap(st["memories"], memory.STORY_CAP)
+            storage.save_story(st)
+    else:
+        char.setdefault("memories", []).append(mem)
+        memory.enforce_cap(char["memories"], memory.CHARACTER_CAP)
+        storage.save_character(char)
+    return {"ok": True, "key": memory._norm(text)}
+
+
+async def _each_copy(cid: str, key: str, fn) -> int:
+    """Apply fn(memories_list) -> changed count to the character's lasting bank
+    and to every story bank of theirs; saves what changed. Returns the total."""
+    total = 0
+    char = storage.get_character(cid)
+    if not char:
+        raise HTTPException(404, "Character not found")
+    n = fn(char.setdefault("memories", []))
+    if n:
+        storage.save_character(char)
+        total += n
+    for summ in _stories_with(cid):
+        sid = summ.get("id")
+        async with _lock(sid):
+            st = storage.get_story(sid)
+            if not st:
+                continue
+            n = fn(st.setdefault("memories", []))
+            if n:
+                storage.save_story(st)
+                total += n
+    return total
+
+
+@app.patch("/api/characters/{cid}/memory")
+async def character_memory_edit(cid: str, req: CharMemoryEdit):
+    new_text = None
+    if req.text is not None:
+        new_text = req.text.strip()[:memory.MAX_MEMORY_LEN]
+        if not new_text:
+            raise HTTPException(400, "A memory can't be empty — use Forget instead.")
+
+    def apply(mems: list) -> int:
+        n = 0
+        for m in mems:
+            if memory._norm(m.get("text", "")) == req.key:
+                if new_text is not None and m.get("text") != new_text:
+                    m["text"] = new_text
+                    m["edited"] = True
+                if req.pinned is not None:
+                    m["pinned"] = bool(req.pinned)
+                n += 1
+        return n
+
+    changed = await _each_copy(cid, req.key, apply)
+    if not changed:
+        raise HTTPException(404, "Memory not found")
+    return {"ok": True, "changed": changed, "key": memory._norm(new_text) if new_text else req.key}
+
+
+@app.post("/api/characters/{cid}/memory/forget")
+async def character_memory_forget(cid: str, req: CharMemoryKey):
+    def apply(mems: list) -> int:
+        before = len(mems)
+        mems[:] = [m for m in mems if memory._norm(m.get("text", "")) != req.key]
+        return before - len(mems)
+
+    removed = await _each_copy(cid, req.key, apply)
+    if not removed:
+        raise HTTPException(404, "Memory not found")
+    return {"ok": True, "removed": removed}
 
 
 # --- relationship (per-story character↔user standing) -------------------------

@@ -21,6 +21,8 @@
         if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
         var p = localStorage.getItem("rp-palette");
         if (p && /^[a-z]+$/.test(p) && p !== "violet") document.documentElement.setAttribute("data-palette", p);
+        // Discreet mode (Preferences › Privacy & lock): a neutral tab title from the first paint.
+        if (localStorage.getItem("rp-discreet") === "1") document.title = "Notes";
       } catch (e) {}
     })();
   </script>
@@ -66,6 +68,11 @@
     <symbol id="ic-tag" viewBox="0 0 24 24"><path d="M3.5 12.6V4.5a1 1 0 0 1 1-1h8.1l8 8a1.4 1.4 0 0 1 0 2l-6.6 6.6a1.4 1.4 0 0 1-2 0z"/><circle cx="8.3" cy="8.3" r="1.4"/></symbol>
     <symbol id="ic-download" viewBox="0 0 24 24"><path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14"/></symbol>
     <symbol id="ic-star" viewBox="0 0 24 24"><path d="m12 3.8 2.5 5.1 5.6.8-4 3.9.9 5.6-5-2.6-5 2.6.9-5.6-4-3.9 5.6-.8z"/></symbol>
+    <symbol id="ic-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/><path d="M12 14.5v2.5"/></symbol>
+    <symbol id="ic-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></symbol>
+    <symbol id="ic-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+    <symbol id="ic-heart" viewBox="0 0 24 24"><path d="M12 19.5S4 14.6 4 9.3A4 4 0 0 1 12 7.4a4 4 0 0 1 8 1.9c0 5.3-8 10.2-8 10.2z"/></symbol>
+    <symbol id="ic-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1" fill="currentColor"/></symbol>
     <symbol id="ic-sound" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></symbol>
   </svg>
   <div id="toast" class="toast hidden"></div>
@@ -278,46 +285,86 @@
       <section class="page hidden" data-page="preferences" id="page-preferences" aria-labelledby="h-preferences">
         <div class="page-wrap prefs-wrap">
           <header class="page-head"><h1 id="h-preferences">Preferences</h1></header>
-          <nav class="prefs-jump" aria-label="Preference groups"><a href="#/preferences/appearance" data-jump="appearance">Appearance</a><a href="#/preferences/voice" data-jump="voice">Voice</a><a href="#/preferences/model" data-jump="model">Model</a><a href="#/preferences/account" data-jump="account" class="accounts-only">Account</a><a href="#/preferences/data" data-jump="data">Data</a><a href="#/preferences/help" data-jump="help">Help</a></nav>
-          <div class="prefs">
-            <section class="prefs-group" id="prefs-appearance" data-group="appearance"><h2>Appearance</h2>
-              <div class="set-row"><div class="set-lab"><b>Theme</b><span>Follow your device, or choose</span></div><div class="set-ctl"><div class="seg" id="prefs-theme" role="radiogroup" aria-label="Theme"><button type="button" role="radio" data-theme-opt="system">System</button><button type="button" role="radio" data-theme-opt="dark">Dark</button><button type="button" role="radio" data-theme-opt="light">Light</button></div></div></div>
-              <div class="set-row"><div class="set-lab"><b>Palette</b><span><span id="prefs-palette-name">Candlelight</span></span></div><div class="set-ctl"><div class="swatches" id="prefs-palette" role="group" aria-label="Palette"><button type="button" class="swatch" data-palette="violet" title="Candlelight" aria-label="Candlelight" aria-pressed="false"><span class="dot" style="background:#9a6cf5"></span></button><button type="button" class="swatch" data-palette="ocean" title="Abyssal" aria-label="Abyssal" aria-pressed="false"><span class="dot" style="background:#3fb8d4"></span></button><button type="button" class="swatch" data-palette="ember" title="Ember" aria-label="Ember" aria-pressed="false"><span class="dot" style="background:#f5744c"></span></button><button type="button" class="swatch" data-palette="forest" title="Verdant" aria-label="Verdant" aria-pressed="false"><span class="dot" style="background:#4fc98a"></span></button><button type="button" class="swatch" data-palette="wasteland" title="Wasteland" aria-label="Wasteland" aria-pressed="false"><span class="dot" style="background:#b7d13f"></span></button><button type="button" class="swatch" data-palette="rose" title="Rosewood" aria-label="Rosewood" aria-pressed="false"><span class="dot" style="background:#f25c9c"></span></button></div></div></div>
-              <div class="set-row"><div class="set-lab"><b>Scene art behind chats</b><span>Each story's scene image, else its illustrated night</span></div><div class="set-ctl"><button type="button" id="prefs-scene-art" class="switch" role="switch" aria-checked="true" aria-label="Scene art behind chats"><span></span></button></div></div>
+          <div class="lib-search prefs-search"><svg class="ic" aria-hidden="true"><use href="#ic-search"/></svg><input id="prefs-search" type="search" placeholder="Search settings" aria-label="Search settings" autocomplete="off" /></div>
+          <div class="prefs-layout">
+            <nav class="prefs-nav" aria-label="Preference groups"><a href="#/preferences/appearance" data-jump="appearance"><svg class="ic" aria-hidden="true"><use href="#ic-monitor"/></svg><span>Appearance</span></a><a href="#/preferences/content" data-jump="content"><svg class="ic" aria-hidden="true"><use href="#ic-shield"/></svg><span>Content &amp; limits</span></a><a href="#/preferences/privacy" data-jump="privacy"><svg class="ic" aria-hidden="true"><use href="#ic-lock"/></svg><span>Privacy &amp; lock</span></a><a href="#/preferences/voice" data-jump="voice"><svg class="ic" aria-hidden="true"><use href="#ic-sound"/></svg><span>Voice</span></a><a href="#/preferences/model" data-jump="model"><svg class="ic" aria-hidden="true"><use href="#ic-spark"/></svg><span>Model</span></a><a href="#/preferences/account" data-jump="account" class="accounts-only"><svg class="ic" aria-hidden="true"><use href="#ic-user"/></svg><span>Account</span></a><a href="#/preferences/data" data-jump="data"><svg class="ic" aria-hidden="true"><use href="#ic-download"/></svg><span>Data</span></a><a href="#/preferences/help" data-jump="help"><svg class="ic" aria-hidden="true"><use href="#ic-book"/></svg><span>Help</span></a></nav>
+            <div class="prefs" id="prefs-groups">
+              <p id="prefs-searching" class="sr-only" role="status" aria-live="polite"></p>
+              <div id="prefs-noresults" class="lib-empty hidden"><h3>No settings match</h3><p>Try another word — like “dark”, “PIN” or “export”.</p></div>
+            <section class="prefs-group" id="prefs-appearance" data-group="appearance"><h2>Appearance</h2><p class="prefs-lede">How LANTERN looks on this device.</p>
+              <div class="set-row" data-keys="dark light mode night colour color"><div class="set-lab"><b>Theme</b><span>Follows your device unless you choose</span></div><div class="set-ctl"><div class="seg" id="prefs-theme" role="radiogroup" aria-label="Theme"><button type="button" role="radio" aria-checked="false" data-theme-opt="system">System</button><button type="button" role="radio" aria-checked="false" data-theme-opt="dark">Dark</button><button type="button" role="radio" aria-checked="false" data-theme-opt="light">Light</button></div></div></div>
+              <div class="set-row" data-keys="colour color accent palette"><div class="set-lab"><b>Palette</b><span><span id="prefs-palette-name">Candlelight</span></span></div><div class="set-ctl"><div class="swatches" id="prefs-palette" role="group" aria-label="Palette"><button type="button" class="swatch" data-palette="violet" title="Candlelight" aria-label="Candlelight" aria-pressed="false"><span class="dot" style="background:#9a6cf5"></span></button><button type="button" class="swatch" data-palette="ocean" title="Abyssal" aria-label="Abyssal" aria-pressed="false"><span class="dot" style="background:#3fb8d4"></span></button><button type="button" class="swatch" data-palette="ember" title="Ember" aria-label="Ember" aria-pressed="false"><span class="dot" style="background:#f5744c"></span></button><button type="button" class="swatch" data-palette="forest" title="Verdant" aria-label="Verdant" aria-pressed="false"><span class="dot" style="background:#4fc98a"></span></button><button type="button" class="swatch" data-palette="wasteland" title="Wasteland" aria-label="Wasteland" aria-pressed="false"><span class="dot" style="background:#b7d13f"></span></button><button type="button" class="swatch" data-palette="rose" title="Rosewood" aria-label="Rosewood" aria-pressed="false"><span class="dot" style="background:#f25c9c"></span></button></div></div></div>
+              <div class="set-row" data-keys="font size reading text bigger smaller"><div class="set-lab"><b>Story text</b><span>EB Garamond · <span id="prefs-story-size-label">18px</span></span></div><div class="set-ctl"><div class="seg" id="prefs-story-size" role="radiogroup" aria-label="Story text size"><button type="button" role="radio" aria-checked="false" data-size="16">16</button><button type="button" role="radio" aria-checked="false" data-size="18">18</button><button type="button" role="radio" aria-checked="false" data-size="20">20</button></div></div></div>
+              <div class="set-row" data-keys="background picture image wallpaper"><div class="set-lab"><b>Scene art behind chats</b><span>Each story's scene image, else its illustrated night</span></div><div class="set-ctl"><button type="button" id="prefs-scene-art" class="switch" role="switch" aria-checked="false" aria-label="Scene art behind chats"><span></span></button></div></div>
+              <div class="set-row" data-keys="animation movement accessibility calm"><div class="set-lab"><b>Reduce motion</b><span>Turns off lanterns, shimmer and smooth scrolling</span></div><div class="set-ctl"><button type="button" id="prefs-reduce-motion" class="switch" role="switch" aria-checked="false" aria-label="Reduce motion"><span></span></button></div></div>
+              <div class="set-row" data-keys="buttons toolbar copy edit regenerate"><div class="set-lab"><b>Show message actions on hover</b><span>Off: always show them. Phones and tablets always do.</span></div><div class="set-ctl"><button type="button" id="prefs-hover-actions" class="switch" role="switch" aria-checked="false" aria-label="Show message actions on hover"><span></span></button></div></div>
+            </section>
+            <section class="prefs-group" id="prefs-content" data-group="content"><h2>Content &amp; limits</h2><p class="prefs-lede">For every story, unless it sets its own. Sent to the AI every turn.</p>
+              <div class="set-row" data-keys="explicit nsfw sex intimate spicy fade suggestive content level"><div class="set-lab"><b>Intensity</b><span>How far intimate scenes go<span id="prefs-intensity-note" class="set-note hidden"></span></span></div><div class="set-ctl"><div class="seg" id="prefs-intensity" role="radiogroup" aria-label="Intensity"><button type="button" role="radio" aria-checked="false" data-intensity="fade">Fade to black</button><button type="button" role="radio" aria-checked="false" data-intensity="suggestive">Suggestive</button><button type="button" role="radio" aria-checked="false" data-intensity="explicit">Explicit</button></div></div></div>
+              <div class="set-row set-col" data-keys="lines limits hard never block avoid"><div class="set-lab"><b>Lines</b><span>Never happens, never mentioned</span></div><div class="chip-edit" id="prefs-lines" data-key="lines" role="group" aria-label="Lines"><span class="chips"></span><form class="chip-add"><input type="text" maxlength="120" placeholder="Add a line, like “spiders”" aria-label="Add to lines" /><button type="submit" class="ghost sm"><svg class="ic" aria-hidden="true"><use href="#ic-plus"/></svg>Add</button></form></div></div>
+              <div class="set-row set-col" data-keys="veils fade off-screen"><div class="set-lab"><b>Veils</b><span>Can happen, but off-screen — the story fades to black</span></div><div class="chip-edit" id="prefs-veils" data-key="veils" role="group" aria-label="Veils"><span class="chips"></span><form class="chip-add"><input type="text" maxlength="120" placeholder="Add a veil, like “graphic violence”" aria-label="Add to veils" /><button type="submit" class="ghost sm"><svg class="ic" aria-hidden="true"><use href="#ic-plus"/></svg>Add</button></form></div></div>
+              <div class="set-row set-col" data-keys="ask first check in consent"><div class="set-lab"><b>Ask first</b><span>The story checks in before going there</span></div><div class="chip-edit" id="prefs-ask_first" data-key="ask_first" role="group" aria-label="Ask first"><span class="chips"></span><form class="chip-add"><input type="text" maxlength="120" placeholder="Add one, like “jealousy”" aria-label="Add to ask first" /><button type="submit" class="ghost sm"><svg class="ic" aria-hidden="true"><use href="#ic-plus"/></svg>Add</button></form></div></div>
+              <div class="set-row" data-keys="slow burn pacing romance speed"><div class="set-lab"><b>Pacing</b><span>How fast relationships move</span></div><div class="set-ctl"><div class="seg" id="prefs-pacing" role="radiogroup" aria-label="Pacing"><button type="button" role="radio" aria-checked="false" data-pacing="slow">Slow burn</button><button type="button" role="radio" aria-checked="false" data-pacing="natural">Natural</button><button type="button" role="radio" aria-checked="false" data-pacing="fast">Fast</button></div></div></div>
+              <div class="set-row" data-keys="blur hide nsfw art images discreet"><div class="set-lab"><b>Blur 18+ art until tapped</b><span>18+ community cards, and portraits and covers of characters with an Intimate section</span></div><div class="set-ctl"><button type="button" id="prefs-blur" class="switch" role="switch" aria-checked="false" aria-label="Blur 18+ art until tapped"><span></span></button></div></div>
+              <div class="set-row rule-row" data-keys="rules minors real people safety"><div class="set-lab"><b>Platform rules</b><span>Always on: no minors, no real people. <a href="/safety" target="_blank" rel="noopener">Read the rules</a></span></div><div class="set-ctl"><span class="rule-lock"><svg class="ic" aria-hidden="true"><use href="#ic-lock"/></svg>Always on</span></div></div>
+              <p class="prefs-foot">A story can add its own lines, veils and ask-first in its settings (the sliders in chat) — never fewer than these. Your intensity works inside your account's approval: an account an admin hasn't approved stays non-explicit, whatever it picks.</p>
+            </section>
+            <section class="prefs-group" id="prefs-privacy" data-group="privacy"><h2>Privacy &amp; lock</h2><p class="prefs-lede">Discretion on this device, and plain answers about your data.</p>
+              <div class="set-row accounts-only" data-keys="pin lock passcode password security idle"><div class="set-lab"><b>App lock</b><span><span id="prefs-lock-sub">Off</span></span></div><div class="set-ctl"><span id="prefs-lock-off-ctl"><button type="button" id="prefs-lock-setup" class="ghost">Set a PIN</button></span><span id="prefs-lock-on-ctl" class="hidden"><select id="prefs-lock-idle" aria-label="Lock after"><option value="1">After 1 minute</option><option value="5">After 5 minutes</option><option value="15">After 15 minutes</option><option value="60">After 1 hour</option></select><button type="button" id="prefs-lock-now" class="ghost">Lock now</button><button type="button" id="prefs-lock-change" class="ghost">Change PIN</button><button type="button" id="prefs-lock-disable" class="ghost">Turn off</button></span></div></div>
+              <div class="set-row" data-keys="panic hide blank cover screen escape boss key"><div class="set-lab"><b>Privacy cover</b><span>The screen blanks when you switch away. Press Esc twice — or double-tap the top-right corner on a phone — to cover it at once.</span></div><div class="set-ctl"><button type="button" id="prefs-cover" class="switch" role="switch" aria-checked="false" aria-label="Privacy cover"><span></span></button></div></div>
+              <div class="set-row" data-keys="tab title name discreet hide incognito"><div class="set-lab"><b>Discreet tab title</b><span>Your browser tab says “Notes” instead of LANTERN</span></div><div class="set-ctl"><button type="button" id="prefs-discreet" class="switch" role="switch" aria-checked="false" aria-label="Discreet tab title"><span></span></button></div></div>
+              <div class="set-row" data-keys="off the record private incognito memory"><div class="set-lab"><b>Off the record</b><span>Mark a story off the record from its ⋯ menu or settings: what happens there stays out of long-term memory and chapter exports. <span id="prefs-offrecord-count"></span></span></div><div class="set-ctl"></div></div>
+              <details class="plain-words" data-keys="privacy plain words who can read data stored server ai pod delete export" open>
+                <summary>Privacy in plain words</summary>
+                <dl>
+                  <dt>Who can read your chats</dt><dd>You. LANTERN's admin runs the server, so they can technically read anything stored on it — like any hosted app. No one else can, and nothing is shared or sold.</dd>
+                  <dt>Where they're kept</dt><dd>On the LANTERN server, in its database and its backups: your stories, characters, memories, images and voices.</dd>
+                  <dt>What goes to the AI server</dt><dd>To write each reply, LANTERN sends the recent story, the character and what they remember to the AI server (a rented GPU). Pictures and voices are made there too. LANTERN doesn't ask it to keep anything.</dd>
+                  <dt>Safety records</dt><dd>Refused image requests (with your account name) and reports are kept so the admin can keep the rules. The crisis card keeps only a count — never your words.</dd>
+                  <dt>Your data, your call</dt><dd>Download everything below, any time. <span class="accounts-only">Delete your account at the bottom of Account — that removes it all, for good.</span></dd>
+                </dl>
+              </details>
+              <div class="set-row" data-keys="export download backup data copy zip"><div class="set-lab"><b>Export everything</b><span>Stories, characters, memories, images and voices — one download</span></div><div class="set-ctl"><button type="button" id="prefs-export" class="ghost">Download</button></div></div>
             </section>
             <section class="prefs-group" id="prefs-voice" data-group="voice"><h2>Voice</h2>
-              <div class="set-row"><div class="set-lab"><b>Read replies aloud</b><span>Speak each new reply in the character's voice</span></div><div class="set-ctl"><button type="button" id="prefs-tts" class="switch" role="switch" aria-checked="false" aria-label="Read replies aloud"><span></span></button></div></div>
-              <div class="set-row"><div class="set-lab"><b>Voice library</b><span>Cloned voices you can give characters</span></div><div class="set-ctl"><button type="button" id="prefs-voices" class="ghost">Manage voices</button></div></div>
+              <div class="set-row" data-keys="tts speech speak audio read aloud"><div class="set-lab"><b>Read replies aloud</b><span>Speak each new reply in the character's voice</span></div><div class="set-ctl"><button type="button" id="prefs-tts" class="switch" role="switch" aria-checked="false" aria-label="Read replies aloud"><span></span></button></div></div>
+              <div class="set-row" data-keys="clone voices library"><div class="set-lab"><b>Voice library</b><span>Cloned voices you can give characters</span></div><div class="set-ctl"><button type="button" id="prefs-voices" class="ghost">Manage voices</button></div></div>
             </section>
             <section class="prefs-group" id="prefs-model" data-group="model"><h2>Model</h2>
-              <div class="set-row"><div class="set-lab"><b>Status</b><span><span id="prefs-model-status">Connecting…</span></span></div><div class="set-ctl"><button type="button" id="prefs-model-retry" class="ghost">Check again</button></div></div>
-              <div class="set-row"><div class="set-lab"><b>Roleplay model</b><span><span id="model-hint"></span></span></div><div class="set-ctl"><select id="model-select" aria-label="Roleplay model"></select></div></div>
-              <div class="set-row"><div class="set-lab"><b>Image server</b><span><span id="prefs-img-status">Checking…</span></span></div></div>
-              <div class="set-row"><div class="set-lab"><b>Voice server</b><span><span id="prefs-voice-status">Checking…</span></span></div></div>
+              <div class="set-row" data-keys="ai status running asleep offline"><div class="set-lab"><b>Status</b><span><span id="prefs-model-status">Connecting…</span></span></div><div class="set-ctl"><button type="button" id="prefs-model-retry" class="ghost">Check again</button></div></div>
+              <div class="set-row" data-keys="ai llm model ollama"><div class="set-lab"><b>Roleplay model</b><span><span id="model-hint"></span></span></div><div class="set-ctl"><select id="model-select" aria-label="Roleplay model"></select></div></div>
+              <div class="set-row" data-keys="images pictures stable diffusion"><div class="set-lab"><b>Image server</b><span><span id="prefs-img-status">Checking…</span></span></div><div class="set-ctl"></div></div>
+              <div class="set-row" data-keys="tts voices audio"><div class="set-lab"><b>Voice server</b><span><span id="prefs-voice-status">Checking…</span></span></div><div class="set-ctl"></div></div>
             </section>
             <section class="prefs-group accounts-only" id="prefs-account" data-group="account"><h2>Account</h2>
-              <div class="set-row"><div class="set-lab"><b><span id="prefs-account-name">Your account</span></b><span><span id="prefs-account-sub"></span></span></div><div class="set-ctl"><button type="button" id="prefs-profile" class="ghost">Your profile</button></div></div>
-              <div class="set-row"><div class="set-lab"><b>Notifications</b><span>Follows, favorites and clones</span></div><div class="set-ctl"><button type="button" id="prefs-notifs" class="ghost">Open</button></div></div>
-              <div class="set-row"><div class="set-lab"><b>Find people</b><span>Follow other players</span></div><div class="set-ctl"><button type="button" id="prefs-people" class="ghost">Search</button></div></div>
-              <div class="set-row" data-admin-only><div class="set-lab"><b>Invite a tester</b><span>Copy a single-use invite code</span></div><div class="set-ctl"><button type="button" id="prefs-invite" class="ghost">Create invite</button></div></div>
-              <div class="set-row" data-admin-only><div class="set-lab"><b>Admin dashboard</b><span>Safety queue, testers and messages</span></div><div class="set-ctl"><button type="button" id="prefs-admin" class="ghost">Open</button></div></div>
-              <div class="set-row"><div class="set-lab"><b>Log out</b><span>Sign out on this device</span></div><div class="set-ctl"><button type="button" id="prefs-logout" class="ghost">Log out</button></div></div>
+              <div class="set-row" data-keys="profile name bio photo"><div class="set-lab"><b><span id="prefs-account-name">Your account</span></b><span><span id="prefs-account-sub"></span></span></div><div class="set-ctl"><button type="button" id="prefs-profile" class="ghost">Your profile</button></div></div>
+              <div class="set-row" data-keys="notifications alerts bell"><div class="set-lab"><b>Notifications</b><span>Follows, favorites and clones</span></div><div class="set-ctl"><button type="button" id="prefs-notifs" class="ghost">Open</button></div></div>
+              <div class="set-row" data-keys="people follow friends"><div class="set-lab"><b>Find people</b><span>Follow other players</span></div><div class="set-ctl"><button type="button" id="prefs-people" class="ghost">Search</button></div></div>
+              <div class="set-row" data-keys="invite code tester" data-admin-only><div class="set-lab"><b>Invite a tester</b><span>Copy a single-use invite code</span></div><div class="set-ctl"><button type="button" id="prefs-invite" class="ghost">Create invite</button></div></div>
+              <div class="set-row" data-keys="admin moderation dashboard" data-admin-only><div class="set-lab"><b>Admin dashboard</b><span>Safety queue, testers and messages</span></div><div class="set-ctl"><button type="button" id="prefs-admin" class="ghost">Open</button></div></div>
+              <div class="set-row" data-keys="log out logout sign out leave"><div class="set-lab"><b>Sign out</b><span>On this device</span></div><div class="set-ctl"><button type="button" id="prefs-logout" class="ghost">Sign out</button></div></div>
+              <div class="set-row danger-row" data-keys="delete remove close account erase"><div class="set-lab"><b>Delete account</b><span>Everything you've made, gone for good. Export it first if you want a copy.</span></div><div class="set-ctl"><button type="button" id="prefs-delete" class="danger">Delete account…</button></div></div>
             </section>
             <section class="prefs-group" id="prefs-data" data-group="data"><h2>Data</h2>
-              <div class="set-row"><div class="set-lab"><b>Download a backup</b><span>Everything you've made, as one file</span></div><div class="set-ctl"><button type="button" id="prefs-backup" class="ghost">Download</button></div></div>
-              <div class="set-row"><div class="set-lab"><b>Import a story</b><span>A story you exported from LANTERN (.json)</span></div><div class="set-ctl"><button type="button" id="prefs-import-story" class="ghost">Import</button></div></div>
-              <div class="set-row"><div class="set-lab"><b>Import a character card</b><span>Tavern / SillyTavern cards (.json or .png)</span></div><div class="set-ctl"><button type="button" id="prefs-import-char" class="ghost">Import</button></div></div>
+              <div class="set-row" data-keys="export download backup data copy zip"><div class="set-lab"><b>Export everything</b><span>Stories, characters, memories, images and voices — one download</span></div><div class="set-ctl"><button type="button" id="prefs-backup" class="ghost">Download</button></div></div>
+              <div class="set-row" data-keys="import story upload"><div class="set-lab"><b>Import a story</b><span>A story you exported from LANTERN (.json)</span></div><div class="set-ctl"><button type="button" id="prefs-import-story" class="ghost">Import</button></div></div>
+              <div class="set-row" data-keys="import card tavern sillytavern character"><div class="set-lab"><b>Import a character card</b><span>Tavern / SillyTavern cards (.json or .png)</span></div><div class="set-ctl"><button type="button" id="prefs-import-char" class="ghost">Import</button></div></div>
             </section>
             <section class="prefs-group" id="prefs-help" data-group="help"><h2>Help</h2>
-              <div class="set-row"><div class="set-lab"><b>Guide</b><span>How everything in LANTERN works</span></div><div class="set-ctl"><a class="btn ghost" href="/help" target="_blank" rel="noopener">Open guide</a></div></div>
-              <div class="set-row"><div class="set-lab"><b>Keyboard shortcuts</b><span>Press ? in a story, or Ctrl/⌘ K anywhere</span></div><div class="set-ctl"><button type="button" id="prefs-shortcuts" class="ghost">Show</button></div></div>
-              <div class="set-row"><div class="set-lab"><b>Safety &amp; support</b><span>Crisis lines, our rules, and image removal requests</span></div><div class="set-ctl"><a class="btn ghost" href="/safety" target="_blank" rel="noopener">Open</a></div></div>
-              <div class="set-row"><div class="set-lab"><b>Support LANTERN</b><span>Help keep the servers running</span></div><div class="set-ctl"><a class="btn ghost" href="/donate" target="_blank" rel="noopener">Support</a></div></div>
-              <div class="set-row"><div class="set-lab"><b>Contact</b><span>Bugs, ideas or questions</span></div><div class="set-ctl"><a class="btn ghost" href="/contact" target="_blank" rel="noopener">Write to us</a></div></div>
-              <div class="set-row"><div class="set-lab"><b>Terms</b><span>The LANTERN user agreement</span></div><div class="set-ctl"><a class="btn ghost" href="/terms" target="_blank" rel="noopener">Read</a></div></div>
+              <div class="set-row" data-keys="help guide manual how"><div class="set-lab"><b>Guide</b><span>How everything in LANTERN works</span></div><div class="set-ctl"><a class="btn ghost" href="/help" target="_blank" rel="noopener">Open guide</a></div></div>
+              <div class="set-row" data-keys="keyboard shortcuts keys hotkeys"><div class="set-lab"><b>Keyboard shortcuts</b><span>Press ? in a story, or Ctrl/⌘ K anywhere</span></div><div class="set-ctl"><button type="button" id="prefs-shortcuts" class="ghost">Show</button></div></div>
+              <div class="set-row" data-keys="safety support crisis help rules takedown"><div class="set-lab"><b>Safety &amp; support</b><span>Crisis lines, our rules, and image removal requests</span></div><div class="set-ctl"><a class="btn ghost" href="/safety" target="_blank" rel="noopener">Open</a></div></div>
+              <div class="set-row" data-keys="donate support money"><div class="set-lab"><b>Support LANTERN</b><span>Help keep the servers running</span></div><div class="set-ctl"><a class="btn ghost" href="/donate" target="_blank" rel="noopener">Support</a></div></div>
+              <div class="set-row" data-keys="contact bug feedback email"><div class="set-lab"><b>Contact</b><span>Bugs, ideas or questions</span></div><div class="set-ctl"><a class="btn ghost" href="/contact" target="_blank" rel="noopener">Write to us</a></div></div>
+              <div class="set-row" data-keys="terms agreement legal"><div class="set-lab"><b>Terms</b><span>The LANTERN user agreement</span></div><div class="set-ctl"><a class="btn ghost" href="/terms" target="_blank" rel="noopener">Read</a></div></div>
             </section>
+            </div>
           </div>
         </div>
+      </section>
+
+      <section class="page hidden" data-page="memory" id="page-memory" aria-label="Memory">
+        <div class="page-wrap mp-wrap" id="memory-page"></div>
       </section>
 
       <!-- The story (chat) view -->
@@ -351,6 +398,7 @@
                 <button type="button" role="menuitemcheckbox" id="tts-btn" aria-checked="false">Read replies aloud</button>
                 <button type="button" role="menuitem" id="branch-btn">Branches…</button>
                 <button type="button" role="menuitem" id="chapter-btn">Save chapter</button>
+                <button type="button" role="menuitemcheckbox" id="off-record-btn" aria-checked="false">Off the record</button>
                 <button type="button" role="menuitem" id="story-export-btn">Export story (.json)</button>
                 <button type="button" role="menuitem" id="story-transcript-btn">Download transcript (.md)</button>
                 <button type="button" role="menuitem" id="edit-active-char">Edit character</button>
@@ -638,6 +686,18 @@
           <label class="field" style="flex:1"><span>Veils <em>(can happen, but off-screen — the story fades to black)</em></span>
             <textarea id="s-veils" rows="2" maxlength="2000" placeholder="e.g. graphic violence"></textarea></label>
         </div>
+        <div class="row">
+          <label class="field" style="flex:1"><span>Ask first <em>(the story checks in before going there)</em></span>
+            <textarea id="s-ask_first" rows="2" maxlength="2000" placeholder="e.g. jealousy"></textarea></label>
+          <div class="field" style="flex:1">
+            <label class="field"><span>Intensity <em>(this story only)</em></span>
+              <select id="s-intensity"><option value="">Your default</option><option value="fade">Fade to black</option><option value="suggestive">Suggestive</option><option value="explicit">Explicit</option></select></label>
+            <label class="field"><span>Pacing</span>
+              <select id="s-pacing"><option value="">Your default</option><option value="slow">Slow burn</option><option value="natural">Natural</option><option value="fast">Fast</option></select></label>
+          </div>
+        </div>
+        <label class="check off-record-check"><input type="checkbox" id="s-off-record" /> <span><b>Off the record</b> — what happens in this story stays out of long-term memory and chapter exports</span></label>
+        <p class="hint s-limits-hint">Your Preferences › Content &amp; limits apply here too; these add to them.</p>
       </div>
       <div class="row">
         <label class="field" style="flex:1">
@@ -782,6 +842,7 @@
         story; <b>character</b> memories follow the character into every story. Pin (📌) the
         important ones so they're always included. With auto-memory on (Settings), the bot
         adds facts here itself as you play.</p>
+      <p class="hint"><button type="button" class="link-btn" id="mem-full-page">See everything they remember, across every story →</button></p>
       <div class="mem-section">
         <div class="mem-head">This story</div>
         <div class="gen-row">
@@ -1066,6 +1127,46 @@
 
   <!-- A card's ⋯ / right-click menu (library pages, profile) -->
   <span id="card-menu" class="pop-menu floating hidden" role="menu" aria-label="Actions"></span>
+  <div id="recall-pop" class="recall-pop hidden" role="dialog" aria-label="What this reply remembered"></div>
+
+  <!-- App lock: a PIN in front of a signed-in session (the server enforces it) -->
+  <div id="lock-screen" class="lock-screen hidden" role="dialog" aria-modal="true" aria-labelledby="lock-title">
+    <form class="lock-card" id="lock-form" autocomplete="off">
+      <div class="lock-ic"><svg class="ic" aria-hidden="true"><use href="#ic-lock"/></svg></div>
+      <h2 id="lock-title">Locked</h2>
+      <p>Enter your PIN to continue.</p>
+      <input id="lock-pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="8" autocomplete="off" aria-label="PIN" aria-describedby="lock-error" />
+      <p id="lock-error" class="lock-error" role="alert"></p>
+      <button type="submit" class="primary" id="lock-go">Unlock</button>
+      <button type="button" id="lock-signout" class="link-btn">Forgot your PIN? Sign out</button>
+    </form>
+  </div>
+  <!-- Privacy cover: blank when you switch away, or at once with the panic key -->
+  <div id="privacy-cover" class="privacy-cover hidden"><span>Tap to continue</span></div>
+
+  <div id="lock-modal" class="modal hidden">
+    <div class="modal-card narrow-card" role="dialog" aria-modal="true" aria-labelledby="lk-title">
+      <h3 id="lk-title">Set a PIN</h3>
+      <p class="hint">After you've been away, LANTERN asks for it before showing anything. It's stored scrambled, so not even the admin can read it.</p>
+      <label class="field"><span>PIN <em>(4–8 digits)</em></span><input id="lk-pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="8" autocomplete="new-password" /></label>
+      <label class="field"><span>Type it again</span><input id="lk-pin2" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="8" autocomplete="new-password" /></label>
+      <label class="field" id="lk-idle-field"><span>Lock after</span><select id="lk-idle"><option value="1">1 minute away</option><option value="5" selected>5 minutes away</option><option value="15">15 minutes away</option><option value="60">1 hour away</option></select></label>
+      <label class="field"><span>Your password <em>(so it's really you)</em></span><input id="lk-pass" type="password" autocomplete="current-password" /></label>
+      <p id="lk-error" class="form-error" role="alert"></p>
+      <div class="modal-actions"><button type="button" class="ghost" id="lk-cancel">Cancel</button><button type="button" class="primary" id="lk-save">Turn on</button></div>
+    </div>
+  </div>
+  <div id="delete-modal" class="modal hidden">
+    <div class="modal-card narrow-card" role="dialog" aria-modal="true" aria-labelledby="del-title">
+      <h3 id="del-title">Delete your account?</h3>
+      <p>This removes everything you've made — stories, characters, worlds, memories, images, voices, settings and the cards you published. It can't be undone.</p>
+      <p class="hint">Want a copy first? <button type="button" class="link-btn" id="del-export">Export everything</button></p>
+      <label class="field"><span>Your password</span><input id="del-pass" type="password" autocomplete="current-password" /></label>
+      <label class="field"><span>Type DELETE to confirm</span><input id="del-confirm" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" /></label>
+      <p id="del-error" class="form-error" role="alert"></p>
+      <div class="modal-actions"><button type="button" class="ghost" id="del-cancel">Keep my account</button><button type="button" class="danger solid" id="del-go" disabled>Delete everything</button></div>
+    </div>
+  </div>
 
   <!-- New story: pick who it's with -->
   <div id="newstory-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="ns-h">

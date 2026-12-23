@@ -32,6 +32,28 @@ const TOKEN = (() => {
 function authH(h) { return TOKEN ? { ...(h || {}), "X-RP-Token": TOKEN } : (h || {}); }
 function tokenQ() { return TOKEN ? ("?token=" + encodeURIComponent(TOKEN)) : ""; }
 
+// Discretion that has to hold from the very first paint (Preferences › Privacy &
+// lock): a neutral tab title — and the app lock, whose "locked" (423) answer can
+// come back from any call. The server enforces the lock; this only shows the PIN.
+const DISCREET_TITLE = "Notes";
+const NEUTRAL_ICON = "data:image/svg+xml," + encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'>" +
+  "<rect x='6' y='4' width='20' height='24' rx='3' fill='#d6d6d6'/><path d='M11 11h10M11 16h10M11 21h6' stroke='#9a9a9a' " +
+  "stroke-width='2' stroke-linecap='round'/></svg>");
+function _flag(k, dflt) { try { const v = localStorage.getItem(k); return v == null ? dflt : v === "1"; } catch { return dflt; } }
+function _setFlag(k, on) { try { localStorage.setItem(k, on ? "1" : "0"); } catch {} }
+let _lastTitle = "LANTERN";
+function setTitle(t) { _lastTitle = t || "LANTERN"; document.title = _flag("rp-discreet", false) ? DISCREET_TITLE : _lastTitle; }
+if (_flag("rp-discreet", false)) document.title = DISCREET_TITLE;
+const _rawFetch = window.fetch.bind(window);
+window.fetch = async (input, init) => {
+  const r = await _rawFetch(input, init);
+  if (r.status === 423) {
+    const u = typeof input === "string" ? input : ((input && input.url) || "");
+    if (u.includes("/api/")) { try { showLockScreen(); } catch (e) { /* the page is still starting */ } }
+  }
+  return r;
+};
+
 async function jget(u) { const r = await fetch(u, { headers: authH() }); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText); return r.json(); }
 async function jsend(u, method, body) {
   const r = await fetch(u, { method, headers: authH({ "Content-Type": "application/json" }), body: body != null ? JSON.stringify(body) : undefined });
@@ -42,6 +64,17 @@ const api = {
   models: () => jget("/api/models"),
   presets: (m) => jget("/api/presets?model=" + encodeURIComponent(m || "")),
   me: () => jget("/api/me"),
+  prefs: () => jget("/api/prefs"),
+  savePrefs: (patch) => jsend("/api/prefs", "PUT", patch),
+  lockSet: (pin, password, idle) => jsend("/api/lock", "POST", { pin, password, idle }),
+  lockIdle: (idle) => jsend("/api/lock", "PUT", { idle }),
+  lockDisable: (password) => jsend("/api/lock/disable", "POST", { password }),
+  lockEngage: () => jsend("/api/lock/engage", "POST"),
+  deleteAccount: (password, confirm) => jsend("/api/account/delete", "POST", { password, confirm }),
+  charMemory: (cid) => jget(`/api/characters/${encodeURIComponent(cid)}/memory`),
+  addCharFact: (cid, body) => jsend(`/api/characters/${encodeURIComponent(cid)}/memory`, "POST", body),
+  editCharFact: (cid, key, patch) => jsend(`/api/characters/${encodeURIComponent(cid)}/memory`, "PATCH", { key, ...patch }),
+  forgetCharFact: (cid, key) => jsend(`/api/characters/${encodeURIComponent(cid)}/memory/forget`, "POST", { key }),
   signup: (b) => jsend("/api/signup", "POST", b),
   login: (b) => jsend("/api/login", "POST", b),
   logout: () => jsend("/api/logout", "POST"),
@@ -423,8 +456,28 @@ function aiNoticeHtml() {
   const char = currentCharacter();
   const who = isGroupStory() ? "Everyone in this scene is an AI character"
     : `${escapeHtml((char && char.name) || "This character")} is an AI character`;
-  return `<div class="ai-notice" role="note">${who}, not a person · Companion AI may not be suitable for minors · ` +
-    `<a href="/safety" target="_blank" rel="noopener">Safety &amp; support</a></div>`;
+  const lim = storyLimitsSummary();
+  return `<div class="ai-notice" role="note">${who}, not a person${lim ? " · " + escapeHtml(lim) : ""} · ` +
+    `Companion AI may not be suitable for minors · <a href="/safety" target="_blank" rel="noopener">Safety &amp; support</a></div>`;
+}
+// "your limits are on · Explicit · Slow burn · off the record" — what this story runs under.
+function effectiveIntensity() {
+  const p = state.uprefs || {};
+  const lvl = (state.story && state.story.intensity) || p.intensity || "explicit";
+  return (lvl === "explicit" && p.content_allowed === false) ? "suggestive" : lvl;
+}
+function storyLimitsSummary() {
+  if (!state.story) return "";
+  const p = state.uprefs || {};
+  const st = state.story;
+  const parts = [];
+  const has = (v) => (Array.isArray(v) ? v.length : String(v || "").trim().length) > 0;
+  if (has(p.lines) || has(p.veils) || has(p.ask_first) || has(st.lines) || has(st.veils) || has(st.ask_first)) parts.push("your limits are on");
+  if (state.uprefs || st.intensity) parts.push(INTENSITY_LABEL[effectiveIntensity()] || "");
+  const pace = st.pacing || p.pacing;
+  if (pace && pace !== "natural") parts.push(PACING_LABEL[pace]);
+  if (st.off_record) parts.push("off the record");
+  return parts.filter(Boolean).join(" · ");
 }
 
 // Consecutive turns by the same speaker group together (one avatar per run).
@@ -482,9 +535,60 @@ function buildBubble(m, i, char, isLast, first = true) {
   bubble.innerHTML = `<span class="sr-only">${escapeHtml(name)}${m.ooc ? ", out of character" : ""}: </span>` +
     (m.ooc ? `<span class="ooc-tag" aria-hidden="true">OOC</span>` : "") + formatContent(m.content);
   col.appendChild(bubble);
+  const rc = !isUser && m.recall;
+  const nFacts = rc ? (rc.facts || []).length : 0, nMoments = rc ? (rc.moments || []).length : 0;
+  if (nFacts || nMoments) {
+    const sp = document.createElement("button");
+    sp.type = "button";
+    sp.className = "recall-spark";
+    const what = nFacts ? `${nFacts} ${_plural(nFacts, "memory", "memories")}` : `${nMoments} earlier ${_plural(nMoments, "moment", "moments")}`;
+    sp.innerHTML = `${_icon("spark")}<span>${what}</span>`;
+    sp.setAttribute("aria-label", `This reply drew on ${what} — show which`);
+    sp.setAttribute("aria-haspopup", "dialog");
+    sp.setAttribute("aria-expanded", "false");
+    sp.title = "Remembered — tap to see what";
+    sp.onclick = (e) => { e.stopPropagation(); openRecallPop(sp, m, speaker); };
+    col.appendChild(sp);
+  }
   col.appendChild(buildControls(m, i, isLast, bubble));
   wrap.appendChild(col);
   return wrap;
+}
+
+// What a reply remembered: the facts it used and the earlier moments it looked back at.
+function openRecallPop(trigger, m, speaker) {
+  const pop = $("#recall-pop"); if (!pop) return;
+  if (!pop.classList.contains("hidden") && pop._trigger === trigger) { closeRecallPop(); return; }
+  closeRecallPop();
+  const rc = m.recall || {};
+  const who = (speaker && speaker.name) || "They";
+  const cid = speaker && speaker.id;
+  pop.innerHTML =
+    `<div class="rp-head">${_icon("spark")}<b>${escapeHtml(who)} remembered</b></div>` +
+    ((rc.facts || []).length ? `<ul class="rp-facts">${rc.facts.map((f) =>
+      `<li>${f.pinned ? _icon("pin") : ""}<span>${escapeHtml(f.text)}</span></li>`).join("")}</ul>` : "") +
+    ((rc.moments || []).length ? `<div class="rp-sub">Looked back at</div><ul class="rp-moments">${rc.moments.map((t) =>
+      `<li>“${escapeHtml(t)}”</li>`).join("")}</ul>` : "") +
+    (cid && !isGroupStory() ? `<button type="button" class="link-btn rp-open">Open ${escapeHtml(who)}'s memory ${_icon("arrow")}</button>` : "");
+  const open = pop.querySelector(".rp-open");
+  if (open) open.onclick = () => { closeRecallPop(); navigate("#/memory/" + encodeURIComponent(cid)); };
+  pop.classList.remove("hidden");
+  pop._trigger = trigger;
+  trigger.setAttribute("aria-expanded", "true");
+  const r = trigger.getBoundingClientRect();
+  const w = Math.min(360, window.innerWidth - 24);
+  pop.style.width = w + "px";
+  pop.style.left = Math.max(12, Math.min(r.left, window.innerWidth - w - 12)) + "px";
+  const below = r.bottom + 8, h = pop.offsetHeight;
+  pop.style.top = (below + h > window.innerHeight - 12 ? Math.max(12, r.top - h - 8) : below) + "px";
+  pop.tabIndex = -1;
+  pop.focus({ preventScroll: true });
+}
+function closeRecallPop() {
+  const pop = $("#recall-pop"); if (!pop || pop.classList.contains("hidden")) return;
+  pop.classList.add("hidden");
+  if (pop._trigger) { pop._trigger.setAttribute("aria-expanded", "false"); pop._trigger.focus({ preventScroll: true }); }
+  pop._trigger = null;
 }
 
 function _iconBtn(icon, label, fn, cls) {
@@ -821,6 +925,7 @@ function updateHeader() {
   ["#memory-btn", "#objectives-btn", "#chapter-btn", "#branch-btn", "#settings-btn", "#context-btn",
    "#scene-btn", "#scene-art-btn", "#story-more-btn"].forEach((sel) => { const el = $(sel); if (el) el.classList.toggle("hidden", !open); });
   $("#composer").classList.toggle("hidden", !open);
+  const orb = $("#off-record-btn"); if (orb) orb.setAttribute("aria-checked", open && state.story.off_record ? "true" : "false");
   const mb = $("#moment-btn"); if (mb) mb.classList.toggle("hidden", !(open && state.imagesEnabled));
   if (open) {
     $("#an-input").value = (state.story.authors_note || {}).text || "";
@@ -1559,6 +1664,8 @@ function swipe(i, dir) {
   if (dir > 0 && id >= swipes.length - 1) { chatAction("swipe"); return; }  // generate a new alternate
   id = Math.max(0, Math.min(swipes.length - 1, id + dir));
   m.swipe_id = id; m.content = swipes[id];
+  const rec = (m.recalls || [])[id];
+  if (rec) m.recall = rec; else delete m.recall;     // the spark follows the version shown
   renderMessages();
   api.selectSwipe(state.story.id, i, id).catch(() => reloadStory());  // resync if the server rejected it
 }
@@ -1978,6 +2085,13 @@ function coverCard(s, glow) {
   go.setAttribute("aria-hidden", "true");
   go.innerHTML = `${_icon("play")}Continue`;
   c.append(art, body, go);
+  if (s.off_record) {
+    const mark = document.createElement("span");
+    mark.className = "cover-mark"; mark.title = "Off the record";
+    mark.innerHTML = `${_icon("eye")}<span>Off the record</span>`;
+    c.appendChild(mark);
+  }
+  if (s.background_image && isAdultChar((state.characters || []).find((x) => x.id === s.character_id))) markAdultArt(c);
   _cardAction(c, () => navigate("#/story/" + encodeURIComponent(s.id)));
   return c;
 }
@@ -2059,8 +2173,27 @@ function castCard(ch) {
     `<div class="cast-portrait${ch.avatar_image ? "" : " is-emoji"}">${avatarHtml(ch)}</div>` +
     `<h3 class="cast-name">${escapeHtml(ch.name)}</h3>` +
     `<p class="cast-tag">${escapeHtml(characterTagline(ch))}</p>`;
+  if (ch.avatar_image && isAdultChar(ch)) markAdultArt(c);
   _cardAction(c, () => navigate("#/character/" + encodeURIComponent(ch.id)));
   return c;
+}
+
+// 18+ art: characters with an Intimate section (or marked 18+), and community
+// cards marked 18+. With "Blur 18+ art" on, they stay blurred until tapped once.
+function isAdultChar(c) { return !!(c && (c.nsfw || String(c.intimate || "").trim())); }
+function markAdultArt(el) { if (el) el.classList.add("nsfw-art"); return el; }
+function wireAdultArt() {
+  const reveal = (e) => {
+    if (!document.body.classList.contains("blur-nsfw")) return;
+    const el = e.target.closest && e.target.closest(".nsfw-art:not(.revealed)");
+    if (!el) return;
+    if (e.type === "keydown" && !(e.key === "Enter" || e.key === " ")) return;
+    e.preventDefault(); e.stopPropagation();
+    el.classList.add("revealed");
+    announce("Shown.");
+  };
+  document.addEventListener("click", reveal, true);
+  document.addEventListener("keydown", reveal, true);
 }
 function addCastCard() {
   const b = document.createElement("button");
@@ -2163,7 +2296,7 @@ function renderCharProfile(id) {
   if (!ch) { navigate("#/characters", { replace: true }); return; }
   if (box.dataset.id !== ch.id) _profileGreet = 0;
   box.dataset.id = ch.id;
-  document.title = ch.name + " · LANTERN";
+  setTitle(ch.name + " · LANTERN");
   const stories = (state.stories || []).filter((s) => s.character_id === ch.id).sort((a, b) => (b.updated || 0) - (a.updated || 0));
   const latest = stories[0];
   const greets = [ch.greeting, ...(ch.alternate_greetings || [])].filter((g) => g && g.trim());
@@ -2177,7 +2310,7 @@ function renderCharProfile(id) {
   box.innerHTML =
     `<a class="profile-back" href="#/characters">${_icon("back")}Characters</a>` +
     `<header class="profile-head">` +
-      `<div class="profile-portrait${ch.avatar_image ? "" : " is-emoji"}">${avatarHtml(ch)}</div>` +
+      `<div class="profile-portrait${ch.avatar_image ? "" : " is-emoji"}${ch.avatar_image && isAdultChar(ch) ? " nsfw-art" : ""}">${avatarHtml(ch)}</div>` +
       `<div class="profile-id">` +
         `<h1>${escapeHtml(ch.name)}</h1>` +
         (hook ? `<p class="profile-hook">${escapeHtml(hook)}</p>` : "") +
@@ -2211,7 +2344,7 @@ function renderCharProfile(id) {
   box.querySelector('[data-act="edit"]').onclick = () => openCharModal(ch);
   const pm = box.querySelector('[data-act="more"]');
   if (pm) pm.onclick = (e) => { e.stopPropagation(); openFloatMenu($("#card-menu"), pm, characterMenuEntries(ch, true)); };
-  renderProfileMemory(ch, latest);
+  renderProfileMemory(ch);
   const vb = box.querySelector('[data-act="voice"]');
   if (vb) vb.onclick = () => speak(cleanForTTS(fillMacros(greets[_profileGreet], ch)), vb, ch.id);
   box.querySelectorAll("[data-greet]").forEach((b) => {
@@ -2219,33 +2352,400 @@ function renderCharProfile(id) {
   });
 }
 
-// "What they remember": the bond from your latest story, and a few memories —
-// pinned first, then the newest — with a way into the full list in that story.
-async function renderProfileMemory(ch, latest) {
+// "What they remember": the bond from your latest story, a pinned promise or
+// two, and the way into the full Memory page.
+async function renderProfileMemory(ch) {
   const box = $("#char-profile");
   const sec = box && box.querySelector("#profile-memory");
   if (!sec) return;
-  let mems = [...(ch.memories || [])];
-  let rel = null;
-  if (latest) {
-    try { const m = await api.memories(latest.id); mems = [...(m.story || []), ...(m.character || [])]; } catch (e) { /* keep the card's own */ }
-    try { rel = await api.relationship(latest.id); } catch (e) { rel = null; }
-  }
+  let mv = null;
+  try { mv = await api.charMemory(ch.id); } catch (e) { mv = null; }
   if (box.dataset.id !== ch.id || !box.contains(sec)) return;    // the profile changed meanwhile
-  const seen = new Set();
-  mems = mems.filter((m) => m && m.text && !seen.has(m.text) && seen.add(m.text))
-    .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || (b.created || 0) - (a.created || 0)).slice(0, 3);
-  const aff = rel ? (+rel.affinity || 0) : null;
-  if (!mems.length && aff === null) return;
+  const facts = ((mv && mv.facts) || []).slice(0, 3);
+  const bondSt = ((mv && mv.stories) || []).find((x) => x.relationship);
+  const rel = bondSt && bondSt.relationship;
   const body = sec.querySelector(".pm-body");
+  const total = (mv && mv.counts && mv.counts.total) || 0;
   body.innerHTML =
-    (aff !== null ? `<div class="pm-bond"><span>Bond</span><b>${escapeHtml((rel.status && rel.status.trim()) || rel.band || affinityBand(aff))}</b>` +
-      `<span class="pm-bar"><span style="width:${Math.round((aff + 100) / 2)}%"></span></span><span class="pm-n">${aff}</span></div>` : "") +
-    (mems.length ? `<ul class="pm-list">${mems.map((m) => `<li>${m.pinned ? _icon("pin") : ""}<span>${escapeHtml(m.text)}</span></li>`).join("")}</ul>` : "") +
-    (latest ? `<button type="button" class="ghost pm-open">${_icon("book")}Open their memory in “${escapeHtml(latest.title || "your story")}”</button>` : "");
-  const open = body.querySelector(".pm-open");
-  if (open) open.onclick = () => { state.afterOpen = "memory"; navigate("#/story/" + encodeURIComponent(latest.id)); };
+    (rel ? `<div class="pm-bond"><span>Bond</span><b>${escapeHtml((rel.status && rel.status.trim()) || rel.band || affinityBand(rel.affinity))}</b>` +
+      `<span class="pm-bar"><span style="width:${Math.round(((+rel.affinity || 0) + 100) / 2)}%"></span></span><span class="pm-n">${+rel.affinity || 0}</span></div>` : "") +
+    (facts.length ? `<ul class="pm-list">${facts.map((m) => `<li>${m.pinned ? _icon("pin") : ""}<span>${escapeHtml(m.text)}</span></li>`).join("")}</ul>`
+      : `<p class="pm-empty">Nothing yet — ${escapeHtml(ch.name)} starts remembering as you play.</p>`) +
+    `<button type="button" class="ghost pm-open">${_icon("book")}Open memory${total ? ` · ${_fmtCount(total)}` : ""} ${_icon("arrow")}</button>`;
+  body.querySelector(".pm-open").onclick = () => navigate("#/memory/" + encodeURIComponent(ch.id));
   sec.hidden = false;
+}
+
+// ---------- the Memory page (#/memory/<characterId>) ----------
+// Everything one character remembers, across every story: see it, fix it, pin
+// it, forget it. A fact saved in several banks is one row here, and every change
+// reaches all of its copies (the server sees to that).
+const MEM_SECTIONS = [["threads", "Promises & threads"], ["you", "About you"], ["them", ""], ["world", "The world"]];
+const MEM_TABS = ["pinned", "facts", "timeline", "relationship", "goals"];
+let _mem = null, _memTab = "pinned", _memQuery = "", _memAdding = false, _memEditing = null;
+const _memForgets = new Map();       // key -> { timer, cid } while its Undo is offered
+
+const _short = (t, n) => { t = String(t || ""); return t.length > n ? t.slice(0, n - 1).trimEnd() + "…" : t; };
+const _cap = (t) => { t = String(t || "").trim(); return t ? t[0].toUpperCase() + t.slice(1) : ""; };
+function _dayLabel(ts) {
+  if (!ts) return "Earlier";
+  const d = new Date(ts * 1000), now = new Date();
+  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(now) - day(d)) / 86400000);
+  if (diff === 0) return "Today";
+  if (diff === 1) return "Yesterday";
+  return d.toLocaleDateString(undefined, { month: "long", day: "numeric", ...(d.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}) });
+}
+function _weekDelta(dl) {
+  if (dl == null) return "";
+  if (dl > 0) return `<span class="mb-delta up">up ${dl} this week</span>`;
+  if (dl < 0) return `<span class="mb-delta down">down ${-dl} this week</span>`;
+  return `<span class="mb-delta">steady this week</span>`;
+}
+function _memCounts() {
+  const f = ((_mem && _mem.facts) || []).filter((x) => !_memForgets.has(x.key));
+  return { total: f.length, pinned: f.filter((x) => x.pinned).length, auto: f.filter((x) => x.auto).length };
+}
+function _memWhere(f) {
+  if ((f.homes || []).some((h) => h.scope === "character")) return "In every story";
+  const titles = [...new Set((f.homes || []).filter((h) => h.scope === "story").map((h) => h.title))];
+  return titles.length <= 2 ? titles.join(" · ") : `${titles.slice(0, 2).join(" · ")} +${titles.length - 2}`;
+}
+const _memSource = (f) => (f.auto ? (f.edited ? "Learned automatically · edited by you" : "Learned automatically") : "Added by you");
+
+async function renderMemoryPage(cid, keep) {
+  const box = $("#memory-page"); if (!box || !cid) return;
+  if (!keep) {
+    _memAdding = false; _memEditing = null;
+    box.innerHTML = `<p class="mp-loading" role="status">Opening their memory…</p>`;
+  }
+  let data;
+  try {
+    data = await api.charMemory(cid);
+    if (!data || !data.character || !Array.isArray(data.facts)) throw new Error("Their memory couldn't be read. Try again in a moment.");
+    data.stories = data.stories || [];
+  }
+  catch (e) {
+    if (state.route && state.route.page === "memory" && state.route.id === cid) {
+      box.innerHTML = `<a class="profile-back" href="#/characters">${_icon("back")}Characters</a>`;
+      box.appendChild(libEmpty("That memory isn't here", e.message || "The character may have been deleted.",
+        [["Go to Characters", () => navigate("#/characters"), true]]));
+    }
+    return;
+  }
+  if (!state.route || state.route.page !== "memory" || state.route.id !== cid) return;   // moved on meanwhile
+  _mem = data;
+  if (!keep) { _memTab = (data.counts && data.counts.pinned) ? "pinned" : "facts"; _memQuery = ""; }
+  setTitle((data.character.name || "Their") + "'s memory · LANTERN");
+  paintMemoryPage();
+}
+
+function paintMemoryPage() {
+  const box = $("#memory-page"), d = _mem; if (!box || !d) return;
+  const ch = d.character, name = ch.name || "They";
+  const live = (state.characters || []).find((c) => c.id === ch.id) || ch;
+  const c = _memCounts();
+  const n = d.stories.length;
+  const tabs = [["pinned", "Pinned", c.pinned], ["facts", "Facts", c.total], ["timeline", "Timeline"], ["relationship", "Relationship"], ["goals", "Goals"]];
+  box.innerHTML =
+    `<a class="profile-back" href="#/character/${encodeURIComponent(ch.id)}">${_icon("back")}${escapeHtml(name)}</a>` +
+    `<header class="mp-head">` +
+      `<div class="mp-av${live.avatar_image ? "" : " is-emoji"}">${avatarHtml(live)}</div>` +
+      `<div class="mp-title"><h1 id="h-memory" tabindex="-1">What ${escapeHtml(name)} remembers</h1>` +
+        `<p class="mp-sub">${n ? `across ${n} ${_plural(n, "story", "stories")}` : "no stories yet"}${d.updated ? ` · updated ${timeAgo(d.updated)}` : ""}</p></div>` +
+    `</header>` +
+    `<div class="mp-tools">` +
+      `<div class="lib-search"><svg class="ic" aria-hidden="true"><use href="#ic-search"/></svg><input id="mp-search" type="search" ` +
+        `placeholder="Search memories" aria-label="Search memories" autocomplete="off" value="${escapeHtml(_memQuery)}" /></div>` +
+      `<button type="button" class="primary" id="mp-add-btn" aria-expanded="${_memAdding}" aria-controls="mp-add">${_icon("plus")}Add memory</button>` +
+    `</div>` +
+    `<form class="mp-add${_memAdding ? "" : " hidden"}" id="mp-add">` +
+      `<label class="sr-only" for="mp-add-text">New memory</label>` +
+      `<textarea id="mp-add-text" rows="2" maxlength="280" placeholder="Something ${escapeHtml(name)} should always remember…"></textarea>` +
+      `<div class="mp-add-row"><label class="mp-where">Remember it <select id="mp-add-where">` +
+        `<option value="">in every story with ${escapeHtml(name)}</option>` +
+        d.stories.map((st) => `<option value="${escapeHtml(st.id)}">only in “${escapeHtml(st.title)}”</option>`).join("") +
+      `</select></label><label class="check"><input type="checkbox" id="mp-add-pin" /> Pin it</label><span class="grow"></span>` +
+      `<button type="button" class="ghost" id="mp-add-cancel">Cancel</button><button type="submit" class="primary">Save</button></div>` +
+    `</form>` +
+    `<div class="tabs mp-tabs" role="tablist" aria-label="Memory views">` +
+      tabs.map(([k, lbl, num]) => `<button type="button" role="tab" id="mtab-${k}" data-mtab="${k}" aria-controls="mp-main" ` +
+        `aria-selected="${_memTab === k}" tabindex="${_memTab === k ? 0 : -1}" class="${_memTab === k ? "on" : ""}">${lbl}` +
+        `${num != null ? ` <span class="tab-n">${_fmtCount(num)}</span>` : ""}</button>`).join("") +
+    `</div>` +
+    `<div class="mp-layout">` +
+      `<div class="mp-main" id="mp-main" role="tabpanel" aria-labelledby="mtab-${_memTab}"></div>` +
+      `<aside class="mp-side" id="mp-side" aria-label="At a glance">${memSideHtml()}</aside>` +
+    `</div>`;
+  paintMemTab();
+  wireMemoryPage();
+}
+
+function memFactList(items) {
+  return `<ul class="mp-facts">${items.map((f) => {
+    const k = escapeHtml(f.key);
+    if (_memForgets.has(f.key)) {
+      return `<li class="mp-fact is-forgetting" data-key="${k}"><p class="mf-text">Forgotten: “${escapeHtml(_short(f.text, 70))}”</p>` +
+        `<div class="mf-acts"><button type="button" class="ghost sm" data-mf="undo">Undo</button></div></li>`;
+    }
+    const editing = _memEditing === f.key;
+    return `<li class="mp-fact${f.pinned ? " is-pinned" : ""}" data-key="${k}">` +
+      (editing
+        ? `<div class="mf-edit"><textarea maxlength="280" rows="2" aria-label="Edit this memory">${escapeHtml(f.text)}</textarea>` +
+          `<div class="mf-edit-acts"><button type="button" class="ghost sm" data-mf="cancel">Cancel</button>` +
+          `<button type="button" class="primary sm" data-mf="save">Save</button></div></div>`
+        : `<p class="mf-text">${escapeHtml(f.text)}</p>`) +
+      `<p class="mf-meta">${escapeHtml(_memSource(f))}${_memWhere(f) ? " · " + escapeHtml(_memWhere(f)) : ""}${f.created ? " · " + timeAgo(f.created) : ""}</p>` +
+      (editing ? "" : `<div class="mf-acts">` +
+        `<button type="button" class="mf-btn mf-pin" data-mf="pin" aria-pressed="${!!f.pinned}" ` +
+          `aria-label="${f.pinned ? "Unpin" : "Pin"}: ${escapeHtml(_short(f.text, 50))}" title="${f.pinned ? "Pinned — always in mind. Tap to unpin" : "Pin — keep it always in mind"}">${_icon("pin")}</button>` +
+        `<button type="button" class="mf-btn" data-mf="more" aria-haspopup="menu" aria-expanded="false" aria-label="More for: ${escapeHtml(_short(f.text, 50))}">${_icon("dots")}</button>` +
+      `</div>`) +
+    `</li>`;
+  }).join("")}</ul>`;
+}
+
+function sparkline(hist) {
+  const pts = (hist || []).filter((h) => h && h.affinity != null);
+  if (pts.length < 2) return "";
+  const W = 320, H = 46, n = pts.length;
+  // Scaled to its own range (at least 20 points tall) so real movement shows.
+  const vals = pts.map((h) => +h.affinity);
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  if (hi - lo < 20) { const mid = (hi + lo) / 2; lo = mid - 10; hi = mid + 10; }
+  const y = (v) => Math.round(H - 4 - ((v - lo) / (hi - lo)) * (H - 8));
+  const xy = pts.map((h, i) => `${Math.round(4 + i * (W - 8) / (n - 1))},${y(+h.affinity)}`);
+  const zero = lo < 0 && hi > 0 ? `<line class="mb-zero" x1="0" x2="${W}" y1="${y(0)}" y2="${y(0)}"/>` : "";
+  return `<svg class="mb-spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" ` +
+    `aria-label="The bond over its last ${n} changes: from ${vals[0]} to ${vals[n - 1]}">${zero}<polyline points="${xy.join(" ")}"/></svg>`;
+}
+
+function paintMemTab() {
+  const main = $("#mp-main"), d = _mem; if (!main || !d) return;
+  const name = d.character.name || "They";
+  const q = _memQuery.trim().toLowerCase();
+  if (q) {
+    const words = q.split(/\s+/);
+    const hits = d.facts.filter((f) => words.every((w) => f.text.toLowerCase().includes(w)));
+    main.innerHTML = `<p class="mp-count" role="status">${hits.length ? `${hits.length} ${_plural(hits.length, "memory matches", "memories match")}` : ""}</p>` +
+      (hits.length ? memFactList(hits) : "");
+    if (!hits.length) main.appendChild(libEmpty(`Nothing matches “${_memQuery.trim()}”`, "Try another word — or add it as a memory.",
+      [["Add it as a memory", () => toggleMemAdd(true, _memQuery.trim()), true], ["Clear search", () => { _memQuery = ""; const s2 = $("#mp-search"); if (s2) s2.value = ""; paintMemTab(); }]]));
+    return;
+  }
+  if (_memTab === "pinned" || _memTab === "facts") {
+    const list = _memTab === "pinned" ? d.facts.filter((f) => f.pinned) : d.facts;
+    if (!list.length) {
+      main.innerHTML = "";
+      main.appendChild(_memTab === "pinned"
+        ? libEmpty("Nothing pinned yet", `Pinned memories stay in ${name}'s mind in every reply. Pin the ones that matter from Facts.`, [["See all facts", () => setMemTab("facts"), true]])
+        : libEmpty(`${name} hasn't learned anything yet`, "Memories appear as you play — names, promises, what you like. Or add one yourself.", [["Add a memory", () => toggleMemAdd(true), true]]));
+      return;
+    }
+    main.innerHTML = MEM_SECTIONS.map(([k, lbl]) => {
+      const items = list.filter((f) => (f.kind || "world") === k);
+      if (!items.length) return "";
+      return `<section class="mp-sec"><h2>${escapeHtml(lbl || `About ${name}`)} <span class="tab-n">${items.length}</span></h2>${memFactList(items)}</section>`;
+    }).join("");
+    return;
+  }
+  if (_memTab === "timeline") {
+    if (!d.facts.length) { main.innerHTML = ""; main.appendChild(libEmpty("No timeline yet", `It fills in as ${name} learns things.`, [])); return; }
+    const byDay = new Map();
+    [...d.facts].sort((a, b) => (b.created || 0) - (a.created || 0)).forEach((f) => {
+      const k = _dayLabel(f.created); if (!byDay.has(k)) byDay.set(k, []); byDay.get(k).push(f);
+    });
+    main.innerHTML = `<div class="mp-timeline">${[...byDay].map(([day, fs]) =>
+      `<section class="mt-day"><h2>${_icon("clock")}${escapeHtml(day)}</h2>${memFactList(fs)}</section>`).join("")}</div>`;
+    return;
+  }
+  if (_memTab === "relationship") {
+    const rs = d.stories.filter((st) => st.relationship);
+    if (!rs.length) { main.innerHTML = ""; main.appendChild(libEmpty("No bond yet", `How ${name} feels about you grows as you play a story together.`, [])); return; }
+    main.innerHTML = rs.map((st) => {
+      const r = st.relationship, aff = +r.affinity || 0;
+      return `<section class="mp-bond-card"><h2><a href="#/story/${encodeURIComponent(st.id)}">${escapeHtml(st.title)}</a></h2>` +
+        `<div class="mb-row"><b>${escapeHtml(_cap(r.status || r.band))}</b><span class="mb-band">${escapeHtml(r.band || "")}</span>${_weekDelta(r.week_delta)}</div>` +
+        `<div class="mb-bar" role="img" aria-label="Bond ${aff} out of 100"><span style="width:${Math.round((aff + 100) / 2)}%"></span></div>` +
+        sparkline(r.history) + `</section>`;
+    }).join("");
+    return;
+  }
+  if (_memTab === "goals") {
+    const gs = d.stories.filter((st) => (st.objectives || []).length);
+    if (!gs.length) { main.innerHTML = ""; main.appendChild(libEmpty("No goals yet", "Goals are the quests and aims you set in a story's book panel — they resolve on their own as you play.", [])); return; }
+    const MARK = { done: "✓", failed: "✕" }, SAY = { done: "done", failed: "failed" };
+    main.innerHTML = gs.map((st) => `<section class="mp-goal-card"><h2><a href="#/story/${encodeURIComponent(st.id)}">${escapeHtml(st.title)}</a></h2><ul class="mp-goals">` +
+      st.objectives.map((o) => `<li class="g-${escapeHtml(o.status || "active")}"><span class="g-ic" aria-hidden="true">${MARK[o.status] || "○"}</span>` +
+        `<span>${escapeHtml(o.text || "")}</span><span class="sr-only"> — ${SAY[o.status] || "in progress"}</span></li>`).join("") + `</ul></section>`).join("");
+  }
+}
+
+function memSideHtml() {
+  const d = _mem; if (!d) return "";
+  const rc = d.recall;
+  const facts = (rc && rc.facts) || [], moments = (rc && rc.moments) || [];
+  const any = facts.length || moments.length;
+  const recalled = `<section class="mp-card"><h3>${_icon("spark")}${rc && !rc.last && any ? "Recalled recently" : "Recalled in the last reply"}</h3>` +
+    (any
+      ? (facts.length ? `<ul class="mc-chips">${facts.map((f) => `<li>${escapeHtml(_short(f.text, 64))}</li>`).join("")}</ul>` : "") +
+        (moments.length ? `<ul class="mc-moments">${moments.map((t) => `<li>“${escapeHtml(_short(t, 96))}”</li>`).join("")}</ul>` : "") +
+        `<p class="mc-foot">in <a href="#/story/${encodeURIComponent(rc.story_id)}">${escapeHtml(rc.title)}</a></p>`
+      : `<p class="mc-none">${rc ? "Nothing from memory in the last reply." : "What they recall shows up here once you've played."}</p>`) +
+    `</section>`;
+  const bs = d.stories.find((st) => st.relationship);
+  const r = bs && bs.relationship;
+  const bond = r ? `<section class="mp-card"><h3>${_icon("heart")}Bond</h3><p class="mc-big">${escapeHtml(_cap(r.status || r.band))}</p>` +
+    `<p class="mc-sub">${_weekDelta(r.week_delta) || escapeHtml(r.band || "")}</p>` +
+    `<div class="mb-bar" role="img" aria-label="Bond ${+r.affinity || 0} out of 100"><span style="width:${Math.round(((+r.affinity || 0) + 100) / 2)}%"></span></div>` +
+    `<p class="mc-foot">in <a href="#/story/${encodeURIComponent(bs.id)}">${escapeHtml(bs.title)}</a></p></section>` : "";
+  const c = _memCounts();
+  const size = `<section class="mp-card"><h3>${_icon("book")}Memory size</h3>` +
+    `<p class="mc-big">${_fmtCount(c.total)} ${_plural(c.total, "memory", "memories")}</p>` +
+    `<p class="mc-sub">${_fmtCount(c.pinned)} pinned · ${_fmtCount(c.auto)} learned automatically</p>` +
+    `<p class="mc-foot">Nothing is deleted unless you choose.</p></section>`;
+  return recalled + bond + size;
+}
+function paintMemSide() { const s2 = $("#mp-side"); if (s2) s2.innerHTML = memSideHtml(); paintMemTabCounts(); }
+function paintMemTabCounts() {
+  const c = _memCounts();
+  const set = (k, n) => { const t = document.querySelector(`#mtab-${k} .tab-n`); if (t) t.textContent = _fmtCount(n); };
+  set("pinned", c.pinned); set("facts", c.total);
+}
+
+function setMemTab(k, focus) {
+  if (!MEM_TABS.includes(k)) return;
+  _memTab = k;
+  document.querySelectorAll(".mp-tabs [data-mtab]").forEach((t) => {
+    const on = t.dataset.mtab === k;
+    t.setAttribute("aria-selected", on ? "true" : "false"); t.tabIndex = on ? 0 : -1; t.classList.toggle("on", on);
+    if (on && focus) t.focus();
+  });
+  const main = $("#mp-main"); if (main) main.setAttribute("aria-labelledby", "mtab-" + k);
+  paintMemTab();
+}
+function toggleMemAdd(on, text) {
+  _memAdding = !!on;
+  const f = $("#mp-add"), b = $("#mp-add-btn");
+  if (!f) return;
+  f.classList.toggle("hidden", !on);
+  if (b) b.setAttribute("aria-expanded", on ? "true" : "false");
+  if (on) { const t = $("#mp-add-text"); if (text != null) t.value = text; t.focus(); }
+  else if (b) b.focus();
+}
+async function saveMemAdd() {
+  const cid = _mem && _mem.character.id; if (!cid) return;
+  const t = $("#mp-add-text"), text = t.value.trim();
+  if (!text) { t.focus(); return; }
+  const where = $("#mp-add-where").value, pinned = $("#mp-add-pin").checked;
+  try {
+    await api.addCharFact(cid, { text, story_id: where || null, pinned });
+    _memAdding = false;
+    if (!pinned && _memTab === "pinned") _memTab = "facts";
+    showToast(`Remembered${pinned ? " and pinned" : ""}`); announce("Memory added.");
+    await renderMemoryPage(cid, true);
+  } catch (e) { showToast("⚠️ " + e.message); }
+}
+function _memFact(key) { return ((_mem && _mem.facts) || []).find((f) => f.key === key); }
+async function mpTogglePin(key) {
+  const f = _memFact(key), cid = _mem && _mem.character.id; if (!f || !cid) return;
+  try {
+    await api.editCharFact(cid, key, { pinned: !f.pinned });
+    f.pinned = !f.pinned;
+    const msg = f.pinned ? "Pinned — always in mind" : "Unpinned";
+    showToast(msg); announce(msg);
+    paintMemTab(); paintMemSide();
+    const btn = document.querySelector(`.mp-fact[data-key="${CSS.escape(key)}"] [data-mf="pin"]`);
+    if (btn) btn.focus();
+  } catch (e) { showToast("⚠️ " + e.message); }
+}
+async function saveMemEdit(key, text) {
+  const cid = _mem && _mem.character.id; if (!cid) return;
+  text = String(text || "").trim();
+  if (!text) { showToast("A memory can't be empty — use Forget instead."); return; }
+  try {
+    await api.editCharFact(cid, key, { text });
+    _memEditing = null;
+    showToast("Memory updated"); announce("Memory updated.");
+    await renderMemoryPage(cid, true);
+  } catch (e) { showToast("⚠️ " + e.message); }
+}
+function forgetMemFact(key) {
+  const cid = _mem && _mem.character.id; if (!cid || _memForgets.has(key)) return;
+  _memForgets.set(key, { cid, timer: setTimeout(() => commitMemForget(key), 6000) });
+  paintMemTab(); paintMemSide();
+  announce("Forgotten. Undo is next to it for a few seconds.");
+  const u = document.querySelector(`.mp-fact[data-key="${CSS.escape(key)}"] [data-mf="undo"]`); if (u) u.focus();
+}
+function undoMemForget(key) {
+  const pend = _memForgets.get(key); if (!pend) return;
+  clearTimeout(pend.timer); _memForgets.delete(key);
+  paintMemTab(); paintMemSide(); announce("Kept.");
+}
+async function commitMemForget(key, keepalive) {
+  const pend = _memForgets.get(key); if (!pend) return;
+  clearTimeout(pend.timer); _memForgets.delete(key);
+  try {
+    if (keepalive) {
+      fetch(`/api/characters/${encodeURIComponent(pend.cid)}/memory/forget`, { method: "POST", keepalive: true,
+        headers: authH({ "Content-Type": "application/json" }), body: JSON.stringify({ key }) });
+    } else {
+      await api.forgetCharFact(pend.cid, key);
+    }
+  } catch (e) { showToast("⚠️ " + e.message); }
+  if (_mem && _mem.character.id === pend.cid) {
+    _mem.facts = _mem.facts.filter((f) => f.key !== key);
+    if (state.route && state.route.page === "memory") { paintMemTab(); paintMemSide(); }
+  }
+}
+function flushMemForgets(keepalive) { [..._memForgets.keys()].forEach((k) => commitMemForget(k, keepalive)); }
+
+function wireMemoryPage() {
+  const search = $("#mp-search");
+  if (search) {
+    search.oninput = () => { _memQuery = search.value; paintMemTab(); };
+    search.onkeydown = (e) => { if (e.key === "Escape" && search.value) { e.stopPropagation(); search.value = ""; _memQuery = ""; paintMemTab(); } };
+  }
+  $("#mp-add-btn").onclick = () => toggleMemAdd(!_memAdding);
+  $("#mp-add-cancel").onclick = () => toggleMemAdd(false);
+  $("#mp-add").onsubmit = (e) => { e.preventDefault(); saveMemAdd(); };
+  $("#mp-add-text").onkeydown = (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); saveMemAdd(); } };
+  document.querySelectorAll(".mp-tabs [data-mtab]").forEach((t) => {
+    t.onclick = () => setMemTab(t.dataset.mtab);
+    t.onkeydown = (e) => {
+      const i = MEM_TABS.indexOf(t.dataset.mtab);
+      const go = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: MEM_TABS.length - 1 }[e.key];
+      if (go == null) return;
+      e.preventDefault();
+      setMemTab(MEM_TABS[(go + MEM_TABS.length) % MEM_TABS.length], true);
+    };
+  });
+  const main = $("#mp-main");
+  main.onclick = (e) => {
+    const btn = e.target.closest("[data-mf]"); if (!btn) return;
+    const li = btn.closest(".mp-fact"); const key = li && li.dataset.key; if (!key) return;
+    const act = btn.dataset.mf;
+    if (act === "pin") mpTogglePin(key);
+    else if (act === "undo") undoMemForget(key);
+    else if (act === "cancel") { _memEditing = null; paintMemTab(); }
+    else if (act === "save") saveMemEdit(key, li.querySelector("textarea").value);
+    else if (act === "more") {
+      e.stopPropagation();
+      const f = _memFact(key); if (!f) return;
+      openFloatMenu($("#card-menu"), btn, [
+        { label: "Edit", icon: "edit", fn: () => { _memEditing = key; paintMemTab(); const ta = document.querySelector(`.mp-fact[data-key="${CSS.escape(key)}"] textarea`); if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); } } },
+        { label: f.pinned ? "Unpin" : "Pin — keep it always in mind", icon: "pin", fn: () => mpTogglePin(key) },
+        { sep: true },
+        { label: "Forget…", icon: "trash", cls: "danger-item", fn: () => forgetMemFact(key) },
+      ]);
+    }
+  };
+  main.onkeydown = (e) => {
+    const ta = e.target.closest && e.target.closest(".mf-edit textarea"); if (!ta) return;
+    const key = ta.closest(".mp-fact").dataset.key;
+    if (e.key === "Escape") { e.stopPropagation(); _memEditing = null; paintMemTab(); }
+    else if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); saveMemEdit(key, ta.value); }
+  };
 }
 
 // Refreshes repaint whichever of these is on screen (the rest paint on arrival).
@@ -2430,6 +2930,7 @@ function storyMenuEntries(s) {
       fn: async () => { await toggleFavorite("story", s.id); renderStories(); } } : null,
     { label: "Rename…", icon: "edit", fn: () => renameStory(s) },
     { label: "Edit tags…", icon: "tag", fn: () => editStoryTags(s) },
+    { label: s.off_record ? "Back on the record" : "Off the record", icon: "eye", fn: () => setOffRecord(!s.off_record, s.id) },
     { sep: true },
     { label: "Export (.json)", icon: "download", fn: () => window.open(`/api/stories/${s.id}/export${tokenQ()}`, "_blank") },
     { label: "Download transcript (.md)", icon: "download", fn: () => window.open(`/api/stories/${s.id}/transcript${tokenQ()}`, "_blank") },
@@ -2437,6 +2938,20 @@ function storyMenuEntries(s) {
     { label: "Delete…", icon: "trash", cls: "danger-item", fn: () => deleteStoryById(s) },
   ];
 }
+async function setOffRecord(on, sid) {
+  sid = sid || (state.story && state.story.id); if (!sid) return;
+  try {
+    const st = await api.storyMeta(sid, { off_record: !!on });
+    if (state.story && state.story.id === sid) {
+      state.story = st; updateHeader(); renderMessages();
+      const cb = $("#s-off-record"); if (cb) cb.checked = !!on;
+    }
+    showToast(on ? "Off the record — nothing here goes into long-term memory or chapters" : "Back on the record");
+    announce(on ? "This story is off the record." : "This story is back on the record.");
+    await refreshStories();
+  } catch (e) { showToast("⚠️ " + e.message); }
+}
+
 async function renameStory(s) {
   const t = prompt("Rename this story:", s.title || "");
   if (t == null || !t.trim() || t.trim() === s.title) return;
@@ -2530,6 +3045,7 @@ function characterMenuEntries(c, onProfile) {
   return [
     { label: "Start new chat", icon: "play", fn: () => startStoryWith(c) },
     onProfile ? null : { label: "Open profile", icon: "user", fn: () => navigate("#/character/" + encodeURIComponent(c.id)) },
+    { label: "Open memory", icon: "book", fn: () => navigate("#/memory/" + encodeURIComponent(c.id)) },
     { label: "Edit", icon: "edit", fn: () => openCharModal(c) },
     { label: "Duplicate", icon: "copy", fn: () => duplicateCharacter(c) },
     { sep: true },
@@ -3299,6 +3815,12 @@ async function renderMemories() {
   try { data = await api.memories(state.story.id); }
   catch (e) { showToast("⚠️ " + e.message); return; }
   state.memCharId = data.character_id || null;
+  const full = $("#mem-full-page");
+  if (full) {
+    full.classList.toggle("hidden", !data.character_id || isGroupStory());
+    full.textContent = `See everything ${data.character_name || "they"} remembers, across every story →`;
+    full.onclick = () => { $("#memory-modal").classList.add("hidden"); navigate("#/memory/" + encodeURIComponent(data.character_id)); };
+  }
   $("#mem-char-name").textContent = data.character_name || "This character";
   $("#mem-char-section").classList.toggle("hidden", !data.character_id);
   renderMemList($("#mem-story-list"), data.story || [], "story");
@@ -3476,7 +3998,7 @@ function wireContext() {
 // #/worlds[/items|/places]  #/images  #/community  #/preferences[/<group>]
 // #/story/<id>. Links in the nav/tabs just change the hash; code paths that open
 // a story (cards, ⌘K, imports) push #/story/<id> via syncStoryRoute().
-const PAGES = ["home", "stories", "characters", "worlds", "images", "community", "preferences", "story", "character"];
+const PAGES = ["home", "stories", "characters", "worlds", "images", "community", "preferences", "story", "character", "memory"];
 const PAGE_TITLES = { home: "Home", stories: "Stories", characters: "Characters", worlds: "Worlds",
   images: "Images", community: "Community", preferences: "Preferences" };
 const PAGE_TABS = { characters: ["characters", "personas", "groups"], worlds: ["worlds", "places", "items"] };
@@ -3485,7 +4007,7 @@ function parseRoute(hash) {
   const parts = String(hash || "").replace(/^#\/?/, "").split("/").filter(Boolean)
     .map((p) => { try { return decodeURIComponent(p); } catch { return p; } });
   const page = parts[0] || "home";
-  if (page === "story" || page === "character") return { page, id: parts[1] || "" };
+  if (page === "story" || page === "character" || page === "memory") return { page, id: parts[1] || "" };
   return { page: PAGES.includes(page) ? page : "home", tab: parts[1] || "" };
 }
 function navigate(hash, opts = {}) {
@@ -3497,7 +4019,7 @@ function navigate(hash, opts = {}) {
 }
 function showPage(page) {
   document.querySelectorAll("#main > .page").forEach((p) => p.classList.toggle("hidden", p.dataset.page !== page));
-  const navKey = page === "story" ? "stories" : page === "character" ? "characters" : page;   // a story lives under Stories, a profile under Characters
+  const navKey = page === "story" ? "stories" : (page === "character" || page === "memory") ? "characters" : page;   // a story lives under Stories; profiles and memory under Characters
   document.querySelectorAll("#nav [data-nav]").forEach((a) => {
     const on = a.dataset.nav === navKey;
     a.classList.toggle("on", on);
@@ -3509,8 +4031,9 @@ function showPage(page) {
   closeAccountMenu();
   const title = page === "story" ? ((state.story && state.story.title) || "Story")
     : page === "character" ? (((state.characters || []).find((c) => state.route && c.id === state.route.id) || {}).name || "Character")
+    : page === "memory" ? ((((state.characters || []).find((c) => state.route && c.id === state.route.id) || {}).name || "Their") + "'s memory")
     : PAGE_TITLES[page];
-  document.title = (title ? title + " · " : "") + "LANTERN";
+  setTitle((title ? title + " · " : "") + "LANTERN");
 }
 function setPageTab(page, tab) {
   const sec = $(`#page-${page}`); if (!sec) return;
@@ -3549,7 +4072,9 @@ async function renderRoute() {
     if (state.afterOpen === "memory") { state.afterOpen = null; openMemoryModal(); }
     return;
   }
-  if (r.page === "character" && !r.id) { navigate("#/characters", { replace: true }); return; }
+  if ((r.page === "character" || r.page === "memory") && !r.id) { navigate("#/characters", { replace: true }); return; }
+  flushMemForgets();
+  closeRecallPop();
   leaveStory();
   showPage(r.page);
   onPageShown(r.page, r.tab);
@@ -3557,6 +4082,7 @@ async function renderRoute() {
 function onPageShown(page, tab) {
   if (page === "home") renderHub();
   else if (page === "character") renderCharProfile(state.route && state.route.id);
+  else if (page === "memory") renderMemoryPage(state.route && state.route.id);
   else if (PAGE_TABS[page]) setPageTab(page, tab);
   else if (page === "images") {
     renderGallery();
@@ -3599,7 +4125,7 @@ function closeMoreSheet() {
 }
 function updateMobileTabs() {
   const page = (state.route && state.route.page) || "home";
-  const key = page === "story" ? "stories" : page === "character" ? "characters" : page;
+  const key = page === "story" ? "stories" : (page === "character" || page === "memory") ? "characters" : page;
   const sheetOpen = !$("#more-sheet").classList.contains("hidden");
   document.querySelectorAll("#mobile-tabs .mtab").forEach((t) => {
     const k = t.dataset.mtab;
@@ -3623,7 +4149,9 @@ function wireMobileTabs() {
   updateMobileTabs();
 }
 
-// --- Preferences (step 1: one page of grouped settings; search arrives later) ---
+// --- Preferences: grouped pages (one at a time) and a search across every label ---
+const PREF_GROUPS = ["appearance", "content", "privacy", "voice", "model", "account", "data", "help"];
+let _prefGroup = "appearance";
 function renderPreferences(group) {
   applyTheme(_theme());
   applyPalette(_palette());
@@ -3637,11 +4165,321 @@ function renderPreferences(group) {
     const sub = $("#prefs-account-sub");
     if (sub) sub.textContent = state.me.content_allowed ? "Intimate content: on (approved)" : "Intimate content: off until an admin approves it";
   }
-  document.querySelectorAll(".prefs-jump [data-jump]").forEach((a) => a.classList.toggle("on", a.dataset.jump === group));
-  const target = group && $(`#prefs-${group}`);
-  const pg = $("#page-preferences");
-  if (target) target.scrollIntoView({ block: "start" }); else if (pg) pg.scrollTop = 0;
+  if (!PREF_GROUPS.includes(group) || (group === "account" && !acc)) group = _prefGroup && (_prefGroup !== "account" || acc) ? _prefGroup : "appearance";
+  _prefGroup = group;
+  syncAppearancePrefs();
+  renderContentPrefs();
+  renderPrivacyPrefs();
+  const q = $("#prefs-search");
+  filterPrefs(q ? q.value : "");
+  const pg = $("#page-preferences"); if (pg) pg.scrollTop = 0;
 }
+function showPrefGroup(group) {
+  document.querySelectorAll(".prefs-nav [data-jump]").forEach((a) => {
+    const on = a.dataset.jump === group;
+    a.classList.toggle("on", on);
+    if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+  });
+  document.querySelectorAll("#prefs-groups .prefs-group").forEach((g) => {
+    const accOnly = g.classList.contains("accounts-only") && !(state.accounts && state.me);
+    g.classList.toggle("hidden", accOnly || g.dataset.group !== group);
+  });
+}
+// Search every setting's label, description and synonyms; matching rows from
+// every group show together, grouped under their headings.
+function filterPrefs(raw) {
+  const q = (raw || "").trim().toLowerCase();
+  const groups = [...document.querySelectorAll("#prefs-groups .prefs-group")];
+  const acc = !!(state.accounts && state.me);
+  const pageEl = $("#page-preferences"); if (pageEl) pageEl.classList.toggle("is-searching", !!q);
+  const rows = (g) => g.querySelectorAll(".set-row, .plain-words, .prefs-foot");
+  if (!q) {
+    groups.forEach((g) => rows(g).forEach((r) => r.classList.remove("filtered-out")));
+    $("#prefs-noresults").classList.add("hidden");
+    $("#prefs-searching").textContent = "";
+    showPrefGroup(_prefGroup);
+    return;
+  }
+  const words = q.split(/\s+/);
+  let hits = 0;
+  groups.forEach((g) => {
+    if (g.classList.contains("accounts-only") && !acc) { g.classList.add("hidden"); return; }
+    let n = 0;
+    rows(g).forEach((r) => {
+      if (r.classList.contains("prefs-foot")) { r.classList.add("filtered-out"); return; }
+      if (r.classList.contains("hidden")) return;           // admin-only and similar
+      const hay = (r.textContent + " " + (r.dataset.keys || "") + " " + g.querySelector("h2").textContent).toLowerCase();
+      const hit = words.every((w) => hay.includes(w));
+      r.classList.toggle("filtered-out", !hit);
+      if (hit) n++;
+    });
+    g.classList.toggle("hidden", n === 0);
+    hits += n;
+  });
+  document.querySelectorAll(".prefs-nav [data-jump]").forEach((a) => { a.classList.remove("on"); a.removeAttribute("aria-current"); });
+  $("#prefs-noresults").classList.toggle("hidden", hits > 0);
+  $("#prefs-searching").textContent = hits ? `${hits} ${_plural(hits, "setting matches", "settings match")}` : "No settings match";
+}
+
+// Appearance (this device)
+function _storySize() { try { return localStorage.getItem("rp-story-size") || "18"; } catch { return "18"; } }
+function applyStorySize() { document.documentElement.style.setProperty("--story-size", _storySize() + "px"); }
+function applyMotion() {
+  const on = _flag("rp-reduce-motion", false);
+  document.body.classList.toggle("reduce-motion", on);
+  document.querySelectorAll("video[autoplay]").forEach((v) => { try { if (on) v.pause(); else v.play().catch(() => {}); } catch {} });
+}
+function applyHoverActions() { document.body.classList.toggle("actions-always", !_flag("rp-hover-actions", true)); }
+function _setSwitch(sel, on) { const el = $(sel); if (el) el.setAttribute("aria-checked", on ? "true" : "false"); }
+function syncAppearancePrefs() {
+  const size = _storySize();
+  document.querySelectorAll("#prefs-story-size [data-size]").forEach((b) => b.setAttribute("aria-checked", b.dataset.size === size ? "true" : "false"));
+  const sl = $("#prefs-story-size-label"); if (sl) sl.textContent = size + "px";
+  _setSwitch("#prefs-reduce-motion", _flag("rp-reduce-motion", false));
+  _setSwitch("#prefs-hover-actions", _flag("rp-hover-actions", true));
+}
+
+// Content & limits, and the discretion switches (the account's, on the server)
+async function loadUserPrefs() {
+  try { state.uprefs = await api.prefs(); } catch (e) { /* keep what we had */ }
+  applyUserPrefs();
+}
+function applyUserPrefs() {
+  const p = state.uprefs || {};
+  document.body.classList.toggle("blur-nsfw", p.blur_nsfw !== false);
+  if (state.uprefs) {                       // remembered on this device so the first paint is right
+    _setFlag("rp-discreet", !!p.discreet_title);
+    _setFlag("rp-cover", !!p.privacy_cover);
+  }
+  applyDiscreet();
+  applyPrivacyCover();
+}
+const INTENSITY_LABEL = { fade: "Fade to black", suggestive: "Suggestive", explicit: "Explicit" };
+const PACING_LABEL = { slow: "Slow burn", natural: "Natural", fast: "Fast" };
+function renderContentPrefs() {
+  const p = state.uprefs;
+  const box = $("#prefs-content"); if (!box) return;
+  box.classList.toggle("is-loading", !p);
+  if (!p) { if (!renderContentPrefs._busy) { renderContentPrefs._busy = true; loadUserPrefs().finally(() => { renderContentPrefs._busy = false; if (state.uprefs) { renderContentPrefs(); renderPrivacyPrefs(); } }); } return; }
+  const shown = p.effective_intensity || p.intensity;
+  document.querySelectorAll("#prefs-intensity [data-intensity]").forEach((b) => {
+    b.setAttribute("aria-checked", b.dataset.intensity === shown ? "true" : "false");
+    b.disabled = b.dataset.intensity === "explicit" && !p.content_allowed;
+  });
+  const note = $("#prefs-intensity-note");
+  if (note) { note.classList.toggle("hidden", !!p.content_allowed); note.textContent = p.content_allowed ? "" : " · Explicit opens once an admin approves your account"; }
+  ["lines", "veils", "ask_first"].forEach((k) => {
+    const host = $(`#prefs-${k} .chips`); if (!host) return;
+    host.innerHTML = "";
+    const list = p[k] || [];
+    if (!list.length) { host.innerHTML = `<span class="chip-none">None yet</span>`; return; }
+    list.forEach((t, idx) => {
+      const c = document.createElement("span"); c.className = "chip chip-limit";
+      c.innerHTML = `<span>${escapeHtml(t)}</span>`;
+      const x = document.createElement("button"); x.type = "button"; x.className = "chip-x";
+      x.setAttribute("aria-label", `Remove “${t}”`); x.textContent = "×";
+      x.onclick = () => savePrefsPatch({ [k]: list.filter((_, j2) => j2 !== idx) }, `Removed “${t}”`);
+      c.appendChild(x); host.appendChild(c);
+    });
+  });
+  document.querySelectorAll("#prefs-pacing [data-pacing]").forEach((b) => b.setAttribute("aria-checked", b.dataset.pacing === p.pacing ? "true" : "false"));
+  _setSwitch("#prefs-blur", p.blur_nsfw !== false);
+}
+async function savePrefsPatch(patch, msg) {
+  try {
+    state.uprefs = await api.savePrefs(patch);
+    applyUserPrefs(); renderContentPrefs(); renderPrivacyPrefs();
+    if (state.story) renderMessages();     // the notice line says what applies
+    if (msg) { showToast(msg); announce(msg); }
+  } catch (e) { showToast("⚠️ " + e.message); }
+}
+const _idleLabel = (m) => (+m >= 60 ? "1 hour" : `${m} ${_plural(+m, "minute", "minutes")}`);
+function renderPrivacyPrefs() {
+  const p = state.uprefs || {};
+  _setSwitch("#prefs-cover", !!p.privacy_cover);
+  _setSwitch("#prefs-discreet", !!p.discreet_title);
+  const lk = state.lock || { enabled: false, idle: 5 };
+  const sub = $("#prefs-lock-sub");
+  if (sub) sub.textContent = lk.enabled ? `On · asks for your PIN after ${_idleLabel(lk.idle || 5)} away`
+    : "Off · a PIN that asks before anything shows, after you've been away";
+  const off = $("#prefs-lock-off-ctl"), on = $("#prefs-lock-on-ctl");
+  if (off) off.classList.toggle("hidden", !!lk.enabled);
+  if (on) on.classList.toggle("hidden", !lk.enabled);
+  const sel = $("#prefs-lock-idle"); if (sel) sel.value = String(lk.idle || 5);
+  const n = (state.stories || []).filter((x) => x.off_record).length;
+  const oc = $("#prefs-offrecord-count"); if (oc) oc.textContent = n ? `${n} ${_plural(n, "story is", "stories are")} off the record now.` : "";
+}
+function exportEverything() { window.open("/api/backup" + tokenQ(), "_blank"); showToast("Preparing your download…"); }
+
+// Discreet mode: a neutral tab title and icon
+function applyDiscreet() {
+  const on = _flag("rp-discreet", false);
+  const link = document.querySelector('link[rel="icon"]');
+  if (link) { if (!link.dataset.orig) link.dataset.orig = link.getAttribute("href"); link.setAttribute("href", on ? NEUTRAL_ICON : link.dataset.orig); }
+  setTitle(_lastTitle);
+}
+
+// The app lock's screen. The server refuses a locked session everything but the
+// unlock call, so this is only the way back in — not the lock itself.
+let _lockTimer = null, _lastActivity = Date.now(), _hiddenAt = 0, _needsBoot = false, _coverThenLock = false;
+function _appInert(on) { const app = $("#app"); if (app) app.inert = !!on; }
+function showLockScreen() {
+  const ls = $("#lock-screen"); if (!ls) return;
+  const cover = $("#privacy-cover");
+  if (cover && !cover.classList.contains("hidden")) { _coverThenLock = true; return; }   // the cover stays up first
+  if (!ls.classList.contains("hidden")) return;
+  try { closeMenu(); } catch {}
+  ls.classList.remove("hidden");
+  _appInert(true);
+  $("#lock-error").textContent = "";
+  const pin = $("#lock-pin"); pin.value = "";
+  setTimeout(() => pin.focus(), 30);
+}
+function hideLockScreen() { $("#lock-screen").classList.add("hidden"); _appInert(false); _lastActivity = Date.now(); }
+async function submitUnlock(e) {
+  if (e) e.preventDefault();
+  const pin = $("#lock-pin").value.trim(), err = $("#lock-error"), btn = $("#lock-go");
+  if (!/^\d{4,8}$/.test(pin)) { err.textContent = "Enter your 4–8 digit PIN."; return; }
+  btn.disabled = true;
+  try {
+    const r = await fetch("/api/lock/unlock", { method: "POST", headers: authH({ "Content-Type": "application/json" }), body: JSON.stringify({ pin }) });
+    const j = await r.json().catch(() => ({}));
+    if (r.ok) {
+      if (j.user) { state.me = j.user; updateAccountBar(); }
+      hideLockScreen();
+      startLockWatch();
+      if (_needsBoot) { _needsBoot = false; hideAuthOverlay(); await loadInitialData(); }
+      return;
+    }
+    if (r.status === 401) { location.reload(); return; }      // too many tries: signed out, back to sign-in
+    err.textContent = j.detail || "That PIN isn't right.";
+    $("#lock-pin").value = ""; $("#lock-pin").focus();
+  } catch (e2) { err.textContent = "Couldn't reach LANTERN. Try again."; }
+  finally { btn.disabled = false; }
+}
+async function engageLock() {
+  if (!state.lock || !state.lock.enabled) return;
+  try { await api.lockEngage(); } catch (e) { /* a 423 already shows the screen */ }
+  showLockScreen();
+}
+function startLockWatch() {
+  clearInterval(_lockTimer); _lockTimer = null;
+  if (!state.lock || !state.lock.enabled) return;
+  _lastActivity = Date.now();
+  _lockTimer = setInterval(() => {
+    if (!$("#lock-screen").classList.contains("hidden")) return;
+    if (Date.now() - _lastActivity > (state.lock.idle || 5) * 60000) engageLock();
+  }, 10000);
+}
+
+// The privacy cover: blank when you switch away, or at once with the panic key
+// (Esc twice, or a double-tap on the top-right corner of a phone).
+function applyPrivacyCover() { document.body.classList.toggle("cover-armed", _flag("rp-cover", false)); }
+function showPrivacyCover() {
+  const c = $("#privacy-cover"); if (!c || !c.classList.contains("hidden")) return;
+  if (!$("#lock-screen").classList.contains("hidden")) return;       // the lock already hides everything
+  c.classList.remove("hidden");
+  _appInert(true);
+}
+function hidePrivacyCover() {
+  const c = $("#privacy-cover"); if (!c || c.classList.contains("hidden")) return;
+  c.classList.add("hidden");
+  _appInert(false);
+  if (_coverThenLock) { _coverThenLock = false; showLockScreen(); }
+}
+function panic() {
+  showPrivacyCover();
+  if (state.lock && state.lock.enabled) { _coverThenLock = true; api.lockEngage().catch(() => {}); }
+}
+function wirePrivacy() {
+  $("#lock-form").addEventListener("submit", submitUnlock);
+  $("#lock-signout").onclick = async () => { try { await api.logout(); } catch {} location.reload(); };
+  ["pointerdown", "keydown", "wheel", "touchstart", "mousemove"].forEach((ev) =>
+    window.addEventListener(ev, () => { _lastActivity = Date.now(); }, { passive: true, capture: true }));
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      _hiddenAt = Date.now();
+      if (_flag("rp-cover", false)) showPrivacyCover();
+    } else if (state.lock && state.lock.enabled && _hiddenAt && Date.now() - _hiddenAt > (state.lock.idle || 5) * 60000) {
+      engageLock();
+    }
+  });
+  const cover = $("#privacy-cover");
+  cover.addEventListener("click", hidePrivacyCover);
+  let lastEsc = 0;
+  document.addEventListener("keydown", (e) => {
+    const c = $("#privacy-cover");
+    if (c && !c.classList.contains("hidden")) { e.preventDefault(); hidePrivacyCover(); return; }
+    if (e.key !== "Escape" || !_flag("rp-cover", false)) return;
+    const now = Date.now();
+    if (now - lastEsc < 500) { lastEsc = 0; panic(); } else lastEsc = now;
+  }, true);
+  // Phones: a double-tap in the top-right corner. Listened for on the page (no
+  // overlay), so a single tap there still reaches whatever button sits under it.
+  let lastTap = 0;
+  document.addEventListener("pointerup", (e) => {
+    if (e.pointerType !== "touch" || !_flag("rp-cover", false)) return;
+    if (e.clientX < window.innerWidth - 56 || e.clientY > 56) return;
+    const now = Date.now();
+    if (now - lastTap < 400) { lastTap = 0; panic(); } else lastTap = now;
+  }, true);
+}
+
+// Setting, changing or turning off the PIN (each needs the account password).
+let _lockMode = "set";
+function openLockModal(mode) {
+  _lockMode = mode;
+  const m = $("#lock-modal");
+  $("#lk-title").textContent = mode === "disable" ? "Turn off the app lock" : mode === "change" ? "Change your PIN" : "Set a PIN";
+  m.querySelectorAll("#lk-pin, #lk-pin2").forEach((el) => { el.value = ""; el.closest(".field").classList.toggle("hidden", mode === "disable"); });
+  $("#lk-idle-field").classList.toggle("hidden", mode !== "set");
+  $("#lk-idle").value = String((state.lock && state.lock.idle) || 5);
+  $("#lk-pass").value = "";
+  $("#lk-error").textContent = "";
+  $("#lk-save").textContent = mode === "disable" ? "Turn off" : mode === "change" ? "Save PIN" : "Turn on";
+  m.classList.remove("hidden");
+  setTimeout(() => (mode === "disable" ? $("#lk-pass") : $("#lk-pin")).focus(), 30);
+}
+async function saveLockModal() {
+  const err = $("#lk-error"); err.textContent = "";
+  const pass = $("#lk-pass").value;
+  if (!pass) { err.textContent = "Enter your account password."; $("#lk-pass").focus(); return; }
+  try {
+    if (_lockMode === "disable") {
+      state.lock = { ...(await api.lockDisable(pass)), locked: false };
+      showToast("App lock is off");
+    } else {
+      const pin = $("#lk-pin").value.trim(), pin2 = $("#lk-pin2").value.trim();
+      if (!/^\d{4,8}$/.test(pin)) { err.textContent = "Use a PIN of 4 to 8 digits."; $("#lk-pin").focus(); return; }
+      if (pin !== pin2) { err.textContent = "The two PINs don't match."; $("#lk-pin2").focus(); return; }
+      const idle = _lockMode === "set" ? +$("#lk-idle").value : undefined;
+      state.lock = { ...(await api.lockSet(pin, pass, idle)), locked: false };
+      showToast(_lockMode === "change" ? "PIN changed" : `App lock is on — it asks after ${_idleLabel(state.lock.idle)} away`);
+    }
+    $("#lock-modal").classList.add("hidden");
+    startLockWatch();
+    renderPrivacyPrefs();
+  } catch (e) { err.textContent = e.message; }
+}
+
+// Deleting the account: password + DELETE, after a last chance to export.
+function openDeleteAccount() {
+  ["#del-pass", "#del-confirm"].forEach((s2) => { $(s2).value = ""; });
+  $("#del-error").textContent = "";
+  $("#del-go").disabled = true;
+  $("#delete-modal").classList.remove("hidden");
+  setTimeout(() => $("#del-pass").focus(), 30);
+}
+async function confirmDeleteAccount() {
+  const err = $("#del-error"); err.textContent = "";
+  const btn = $("#del-go"); btn.disabled = true;
+  try {
+    await api.deleteAccount($("#del-pass").value, $("#del-confirm").value);
+    try { localStorage.clear(); sessionStorage.clear(); } catch {}
+    location.replace("/");
+  } catch (e) { err.textContent = e.message; btn.disabled = false; }
+}
+
 function wirePreferences() {
   document.querySelectorAll("#prefs-theme [data-theme-opt]").forEach((b) => { b.onclick = () => setTheme(b.dataset.themeOpt); });
   document.querySelectorAll("#prefs-palette .swatch").forEach((b) => { b.onclick = () => setPalette(b.dataset.palette); });
@@ -3655,14 +4493,85 @@ function wirePreferences() {
   on("#prefs-invite", () => createInviteFlow());
   on("#prefs-admin", () => openAdmin());
   on("#prefs-logout", async () => { try { await api.logout(); } catch {} location.reload(); });
-  on("#prefs-backup", () => window.open("/api/backup" + tokenQ(), "_blank"));
+  on("#prefs-backup", exportEverything);
+  on("#prefs-export", exportEverything);
   on("#prefs-import-story", () => $("#import-story-file").click());
   on("#prefs-import-char", () => $("#import-file").click());
   on("#prefs-shortcuts", () => showShortcuts());
+  // groups + search
+  document.querySelectorAll(".prefs-nav [data-jump]").forEach((a) => a.addEventListener("click", () => {
+    const q = $("#prefs-search"); if (q && q.value) { q.value = ""; }
+  }));
+  const search = $("#prefs-search");
+  if (search) {
+    search.addEventListener("input", () => filterPrefs(search.value));
+    search.addEventListener("keydown", (e) => { if (e.key === "Escape" && search.value) { e.stopPropagation(); search.value = ""; filterPrefs(""); } });
+  }
+  // appearance
+  document.querySelectorAll("#prefs-story-size [data-size]").forEach((b) => {
+    b.onclick = () => { try { localStorage.setItem("rp-story-size", b.dataset.size); } catch {} applyStorySize(); syncAppearancePrefs(); };
+  });
+  on("#prefs-reduce-motion", () => { _setFlag("rp-reduce-motion", !_flag("rp-reduce-motion", false)); applyMotion(); syncAppearancePrefs(); });
+  on("#prefs-hover-actions", () => { _setFlag("rp-hover-actions", !_flag("rp-hover-actions", true)); applyHoverActions(); syncAppearancePrefs(); });
+  // content & limits
+  document.querySelectorAll("#prefs-intensity [data-intensity]").forEach((b) => {
+    b.onclick = () => savePrefsPatch({ intensity: b.dataset.intensity }, `Intensity: ${INTENSITY_LABEL[b.dataset.intensity]}`);
+  });
+  document.querySelectorAll("#prefs-pacing [data-pacing]").forEach((b) => {
+    b.onclick = () => savePrefsPatch({ pacing: b.dataset.pacing }, `Pacing: ${PACING_LABEL[b.dataset.pacing]}`);
+  });
+  document.querySelectorAll("#page-preferences .chip-edit").forEach((ed) => {
+    const form = ed.querySelector(".chip-add"), input = form.querySelector("input"), k = ed.dataset.key;
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const v = input.value.trim(); if (!v) { input.focus(); return; }
+      const cur = (state.uprefs && state.uprefs[k]) || [];
+      if (cur.some((x) => x.toLowerCase() === v.toLowerCase())) { showToast(`“${v}” is already there`); input.select(); return; }
+      await savePrefsPatch({ [k]: [...cur, v] }, `Added “${v}”`);
+      input.value = ""; input.focus();
+    });
+  });
+  on("#prefs-blur", () => savePrefsPatch({ blur_nsfw: !(state.uprefs && state.uprefs.blur_nsfw !== false) }));
+  // privacy & lock
+  on("#prefs-cover", () => savePrefsPatch({ privacy_cover: !(state.uprefs && state.uprefs.privacy_cover) },
+    !(state.uprefs && state.uprefs.privacy_cover) ? "Privacy cover on — press Esc twice to cover the screen" : "Privacy cover off"));
+  on("#prefs-discreet", () => savePrefsPatch({ discreet_title: !(state.uprefs && state.uprefs.discreet_title) }));
+  on("#prefs-lock-setup", () => openLockModal("set"));
+  on("#prefs-lock-change", () => openLockModal("change"));
+  on("#prefs-lock-disable", () => openLockModal("disable"));
+  on("#prefs-lock-now", () => engageLock());
+  const idle = $("#prefs-lock-idle");
+  if (idle) idle.addEventListener("change", async () => {
+    try { state.lock = { ...(await api.lockIdle(+idle.value)), locked: false }; startLockWatch(); renderPrivacyPrefs(); showToast(`Locks after ${_idleLabel(state.lock.idle)} away`); }
+    catch (e) { showToast("⚠️ " + e.message); }
+  });
+  on("#lk-save", saveLockModal);
+  on("#lk-cancel", () => $("#lock-modal").classList.add("hidden"));
+  ["#lk-pin", "#lk-pin2", "#lk-pass"].forEach((sel) => { const el = $(sel); if (el) el.addEventListener("keydown", (e) => { if (e.key === "Enter") saveLockModal(); }); });
+  bindModal("#lock-modal", ["#lk-cancel"]);
+  // account
+  on("#prefs-delete", openDeleteAccount);
+  on("#del-cancel", () => $("#delete-modal").classList.add("hidden"));
+  on("#del-export", exportEverything);
+  on("#del-go", confirmDeleteAccount);
+  const dc = $("#del-confirm"), dp = $("#del-pass");
+  const syncDel = () => { $("#del-go").disabled = !(dp.value && dc.value.trim().toUpperCase() === "DELETE"); };
+  if (dc) dc.addEventListener("input", syncDel);
+  if (dp) dp.addEventListener("input", syncDel);
+  bindModal("#delete-modal", ["#del-cancel"]);
+  wirePrivacy();
+  applyStorySize(); applyMotion(); applyHoverActions(); applyUserPrefs();
 }
 
 function wireShell() {
   window.addEventListener("hashchange", renderRoute);
+  wireAdultArt();
+  document.addEventListener("click", (e) => {
+    const pop = $("#recall-pop");
+    if (pop && !pop.classList.contains("hidden") && !pop.contains(e.target) && !e.target.closest(".recall-spark")) closeRecallPop();
+  });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeRecallPop(); });
+  window.addEventListener("pagehide", () => flushMemForgets(true));
   const st = $("#ai-status"); if (st) st.onclick = () => navigate("#/preferences/model");
   const who = $("#account-who"); if (who) who.onclick = (e) => { e.stopPropagation(); toggleAccountMenu(); };
   const na = $("#nav-admin"); if (na) na.onclick = () => openAdmin();
@@ -3728,6 +4637,10 @@ function _cmdkActions() {
     { icon: "🌐", title: "Community", sub: "Go to", run: go("#/community") },
     { icon: "⚙️", title: "Preferences", sub: "Go to", run: go("#/preferences") },
     { icon: "🎨", title: "Appearance — theme & palette", sub: "Preferences", run: go("#/preferences/appearance") },
+    { icon: "🛡️", title: "Content & limits — intensity, lines, veils, pacing", sub: "Preferences", run: go("#/preferences/content") },
+    { icon: "🔒", title: "Privacy & lock — PIN, privacy cover, discreet title", sub: "Preferences", run: go("#/preferences/privacy") },
+    { icon: "📦", title: "Export everything", sub: "Download all your data", run: () => exportEverything() },
+    ...(state.lock && state.lock.enabled ? [{ icon: "🔒", title: "Lock now", sub: "App lock", run: () => engageLock() }] : []),
     { icon: "🔊", title: "Voice — read aloud & voice library", sub: "Preferences", run: go("#/preferences/voice") },
     { icon: "🧠", title: "Model & AI status", sub: "Preferences", run: go("#/preferences/model") },
     { icon: "🌗", title: "Switch theme (system / dark / light)", sub: "Action", run: () => cycleTheme() },
@@ -3775,6 +4688,8 @@ function _cmdkIndex() {
   const items = _cmdkActions().map((a) => ({ icon: a.icon, title: a.title, sub: a.sub || "Action", run: a.run }));
   (state.characters || []).forEach((ch) =>
     items.push({ icon: ch.avatar_image ? "🎭" : (ch.avatar || "🎭"), title: ch.name, sub: "Character · open profile", run: () => navigate("#/character/" + encodeURIComponent(ch.id)) }));
+  (state.characters || []).forEach((ch) =>
+    items.push({ icon: "🧠", title: `${ch.name}'s memory`, sub: "Memory · what they remember", run: () => navigate("#/memory/" + encodeURIComponent(ch.id)) }));
   (state.stories || []).forEach((s) =>
     items.push({ icon: "💬", title: s.title || "Untitled", sub: (s.character_name ? s.character_name + " · " : "") + "Open story", run: () => openStory(s.id) }));
   (state.personas || []).forEach((p) => items.push({ icon: "🙂", title: p.name, sub: "Persona · edit", run: () => openPersonaModal(p) }));
@@ -4082,6 +4997,12 @@ async function openSettings() {
   $("#s-scene").value = state.story.scene || "";
   $("#s-lines").value = state.story.lines || "";
   $("#s-veils").value = state.story.veils || "";
+  $("#s-ask_first").value = state.story.ask_first || "";
+  $("#s-intensity").value = state.story.intensity || "";
+  $("#s-pacing").value = state.story.pacing || "";
+  $("#s-off-record").checked = !!state.story.off_record;
+  const ex = document.querySelector('#s-intensity option[value="explicit"]');
+  if (ex) ex.disabled = !!(state.uprefs && state.uprefs.content_allowed === false);
   $("#s-tags").value = (state.story.tags || []).join(", ");
   $("#s-world").value = state.story.world || "";
   renderStoryItemsPicker();
@@ -4280,7 +5201,7 @@ function renderCommunityCards() {
   for (const c of list) {
     const pv = c.preview || {};
     const card = document.createElement("div");
-    card.className = "hub-card community-card";
+    card.className = "hub-card community-card" + (c.nsfw ? " nsfw-art" : "");
     card.innerHTML =
       `<div class="st-top"><span class="st-emoji">${escapeHtml(pv.avatar || "🎭")}</span>` +
       `<span class="st-genre">${escapeHtml(c.genre || (c.has_world ? "World" : "Character"))}</span></div>` +
@@ -5209,14 +6130,31 @@ function init() {
   });
 
   // the story's lines + veils (save on change; sent to the AI every turn)
-  ["lines", "veils"].forEach((k) => {
+  const LIMIT_SAVED = { lines: "🚫 Lines saved", veils: "🌒 Veils saved", ask_first: "Ask-first saved" };
+  ["lines", "veils", "ask_first"].forEach((k) => {
     const el = $("#s-" + k);
     if (el) el.addEventListener("change", async () => {
       if (!state.story) return;
-      try { state.story = await api.storyMeta(state.story.id, { [k]: el.value }); showToast(k === "lines" ? "🚫 Lines saved" : "🌒 Veils saved"); }
+      try { state.story = await api.storyMeta(state.story.id, { [k]: el.value }); showToast(LIMIT_SAVED[k]); renderMessages(); }
       catch (e) { showToast("⚠️ " + e.message); }
     });
   });
+  ["intensity", "pacing"].forEach((k) => {
+    const el = $("#s-" + k);
+    if (el) el.addEventListener("change", async () => {
+      if (!state.story) return;
+      try {
+        state.story = await api.storyMeta(state.story.id, { [k]: el.value });
+        const lbl = (k === "intensity" ? INTENSITY_LABEL : PACING_LABEL)[el.value];
+        showToast(`${k === "intensity" ? "Intensity" : "Pacing"} for this story: ${lbl || "your default"}`);
+        renderMessages();
+      } catch (e) { showToast("⚠️ " + e.message); }
+    });
+  });
+  const offRec = $("#s-off-record");
+  if (offRec) offRec.addEventListener("change", () => setOffRecord(offRec.checked));
+  const offBtn = $("#off-record-btn");
+  if (offBtn) offBtn.addEventListener("click", () => { if (state.story) setOffRecord(!state.story.off_record); });
 
   // author's note (save on blur)
   $("#an-input").addEventListener("change", async () => {
@@ -5280,6 +6218,7 @@ function init() {
 }
 
 async function loadInitialData() {
+  loadUserPrefs();         // Content & limits + discretion (blur, discreet title, privacy cover)
   await refreshModels();
   startAiPolling();        // keep the sidebar's AI card live (asleep / waking / running / offline)
   await loadFavorites();   // so story / community stars render correct on first paint
@@ -5294,10 +6233,17 @@ async function ensureAuth() {
   let me;
   try { me = await api.me(); } catch { me = { accounts: false, user: null }; }
   state.accounts = !!me.accounts;
+  state.lock = me.lock || null;
+  if (me.lock && me.lock.locked) {            // locked: only the PIN screen until it's entered
+    state.me = null; _needsBoot = true;
+    hideAuthOverlay(); showLockScreen();
+    return false;
+  }
   state.me = me.user || null;
   updateAccountBar();
   if (me.accounts && !me.user) { showAuthOverlay(); return false; }
   hideAuthOverlay();
+  startLockWatch();
   return true;
 }
 

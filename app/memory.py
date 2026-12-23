@@ -33,8 +33,12 @@ MEMORY_EVERY = 8
 # Only look this far back when extracting, so a long cold story can't send a
 # giant transcript to the model in one call.
 MEMORY_LOOKBACK = 40
-STORY_CAP = 80           # bound how many memories each scope stores
-CHARACTER_CAP = 120
+# Nothing is forgotten unless the user chooses: these are runaway guards, far
+# past any real story (8 new facts at most every 8 messages). Only the newest
+# that fit the token budget are sent each turn (context.select_memories); the
+# rest stay on the Memory page, where the user can pin what matters.
+STORY_CAP = 5000
+CHARACTER_CAP = 8000
 MAX_PER_EXTRACTION = 8   # cap how many new facts one extraction can add
 MAX_MEMORY_LEN = 280     # a memory is a short fact, not a paragraph
 
@@ -213,3 +217,40 @@ async def auto_extract(story: dict, character: Optional[dict], model: str,
     story["memory_cursor"] = len(msgs)
     storage.save_story(story)
     return bool(added)
+
+
+# --- the Memory page: sorting facts into sections -------------------------------
+
+_THREAD_RE = re.compile(
+    r"\b(promis\w*|swore|sworn|swear\w*|vow\w*|oath|pact|bargain|deal|owes?|owed|"
+    r"agreed? to|plans? to|planned to|intends? to|will (?:return|come back|meet|find|be back|wait)|"
+    r"must (?:return|find|meet)|unfinished|someday|one day|until)\b", re.I)
+
+
+def _mentions(text: str, name: str) -> bool:
+    first = (name or "").strip().split(" ")[0]
+    return bool(first) and re.search(r"\b" + re.escape(first) + r"\b", text, re.I) is not None
+
+
+def _starts_with(text: str, name: str) -> bool:
+    first = (name or "").strip().split(" ")[0]
+    return bool(first) and re.match(r"\s*" + re.escape(first) + r"\b", text, re.I) is not None
+
+
+def classify(text: str, char_name: str, user_names=()) -> str:
+    """Which section of the Memory page a fact belongs in: "threads" (promises,
+    plans and open threads), "you", "them" (the character) or "world". Decided by
+    who the fact is about — its subject first, then who it mentions."""
+    t = (text or "").strip()
+    if _THREAD_RE.search(t):
+        return "threads"
+    users = [n for n in user_names if n and n.lower() != "you"]
+    if re.match(r"\s*(you|your)\b", t, re.I) or any(_starts_with(t, n) for n in users):
+        return "you"
+    if _starts_with(t, char_name) or re.match(r"\s*(he|she|they|his|her|their)\b", t, re.I):
+        return "them"
+    if re.search(r"\b(you|your|yours|yourself)\b", t, re.I) or any(_mentions(t, n) for n in users):
+        return "you"
+    if _mentions(t, char_name):
+        return "them"
+    return "world"

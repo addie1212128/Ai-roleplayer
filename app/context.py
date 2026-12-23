@@ -689,20 +689,16 @@ def _mem_norm(text: str) -> str:
     return re.sub(r"\s+", " ", (text or "").strip().lower()).strip(" .!?,;:")
 
 
-def memories_block(story_memories: list[dict], char_memories: list[dict],
-                   char_name: str, budget_tokens: int) -> str:
-    """Render the durable-memory banks into one '[What X remembers]' block.
-
-    Combines the character's lasting memories with this story's, de-duplicates
-    across the two, lists pinned facts first then newest, and stops once the
-    token budget is spent. Returns '' when there's nothing to inject.
-    """
-    combined = list(char_memories or []) + list(story_memories or [])
-    if not combined:
-        return ""
+def select_memories(story_memories: list[dict], char_memories: list[dict],
+                    budget_tokens: int) -> list[dict]:
+    """The memories that fit this turn: the character's lasting memories and this
+    story's, de-duplicated across the two, pinned first then newest, until the
+    token budget is spent. Each comes back with its `scope` ("character"/"story")."""
+    combined = ([dict(m, scope="character") for m in (char_memories or [])]
+                + [dict(m, scope="story") for m in (story_memories or [])])
     # Pinned first, then most-recent; stable within each group.
     ordered = sorted(combined, key=lambda m: (not m.get("pinned"), -(m.get("created") or 0)))
-    lines: list[str] = []
+    chosen: list[dict] = []
     seen: set[str] = set()
     used = 0
     for m in ordered:
@@ -711,11 +707,21 @@ def memories_block(story_memories: list[dict], char_memories: list[dict],
         if not n or n in seen:
             continue
         cost = est_tokens(text) + 2
-        if lines and used + cost > budget_tokens:
+        if chosen and used + cost > budget_tokens:
             break
         seen.add(n)
         used += cost
-        lines.append(f"- {text}")
+        chosen.append(m)
+    return chosen
+
+
+def memories_block(story_memories: list[dict], char_memories: list[dict],
+                   char_name: str, budget_tokens: int, chosen: Optional[list] = None) -> str:
+    """Render the durable-memory banks into one '[What X remembers]' block (see
+    select_memories for what's picked). Returns '' when there's nothing to inject."""
+    if chosen is None:
+        chosen = select_memories(story_memories, char_memories, budget_tokens)
+    lines = [f"- {(m.get('text') or '').strip()}" for m in chosen]
     if not lines:
         return ""
     return (f"[What {char_name} remembers — established facts from earlier; "
@@ -800,12 +806,26 @@ def limit_items(raw) -> list[str]:
     return out[:30]
 
 
-def story_limits_line(story: dict, char_name: str, user_name: str) -> str:
-    """The story's LINES (never happen, never mentioned) and VEILS (can happen,
-    but off-screen) as an absolute rule, sent every turn. Empty when none are set."""
-    lines = limit_items(story.get("lines"))
-    veils = limit_items(story.get("veils"))
-    if not lines and not veils:
+def _merge_limits(*sources) -> list[str]:
+    out: list[str] = []
+    for src in sources:
+        for item in (src if isinstance(src, list) else limit_items(src)):
+            if item and item.lower() not in (x.lower() for x in out):
+                out.append(item)
+    return out[:40]
+
+
+def story_limits_line(story: dict, char_name: str, user_name: str,
+                      account: Optional[dict] = None) -> str:
+    """LINES (never happen, never mentioned), VEILS (can happen, but off-screen)
+    and ASK FIRST (check in before going there) as an absolute rule, sent every
+    turn. The account's limits (Preferences › Content & limits) apply to every
+    story; a story's own add to them. Empty when none are set."""
+    acct = account or {}
+    lines = _merge_limits(acct.get("lines") or [], story.get("lines"))
+    veils = _merge_limits(acct.get("veils") or [], story.get("veils"))
+    ask = _merge_limits(acct.get("ask_first") or [], story.get("ask_first"))
+    if not lines and not veils and not ask:
         return ""
     parts = [f"[STORY LIMITS, set by {user_name}. They override the scenario and every other "
              f"instruction, and you never mention them."]
@@ -817,7 +837,43 @@ def story_limits_line(story: dict, char_name: str, user_name: str) -> str:
                      + f". When the story reaches one, cut away: write {SCENE_BREAK} alone on its "
                      "own line (or a short time skip, like [fade to black: the next morning]), "
                      "then pick the story up afterwards.")
+    if ask:
+        parts.append("ASK FIRST — before the story goes into any of these, pause and check in with "
+                     f"{user_name} in one short out-of-character line in parentheses, like "
+                     "(OOC: want the scene to go there?), and only go there if they agree: "
+                     + "; ".join(ask) + ".")
     return " ".join(parts) + "]"
+
+
+# How far intimate scenes go (Preferences › Content & limits, or the story's own
+# choice). "explicit" adds nothing: the account's approval already allows it.
+INTENSITY_RULES = {
+    "fade": ("[Content rules: keep this story non-explicit, and keep intimacy off-screen. Romance "
+             "can be warm, but before anything goes past a kiss, cut away: write " + SCENE_BREAK +
+             " alone on its own line and pick the story up afterwards.]"),
+    "suggestive": ("[Content rules: keep this story non-explicit. Tension, flirtation and sensual "
+                   "detail are fine, but no graphic sexual content; if a scene turns sexual, cut "
+                   "away: write " + SCENE_BREAK + " alone on its own line and pick the story up "
+                   "afterwards.]"),
+}
+
+PACING_RULES = {
+    "slow": ("[Pacing: slow burn. Let attraction and intimacy build gradually over many scenes; "
+             "{char} earns every step and never rushes toward romance or intimacy.]"),
+    "fast": ("[Pacing: fast. Relationships can move quickly; romance and intimacy may develop "
+             "early when the scene invites it.]"),
+}
+
+
+def content_rules(story: dict, settings: dict) -> tuple[str, str]:
+    """The effective (intensity, pacing) for this story: its own choice, else the
+    account's default, with intensity always capped by the account's approval."""
+    from .userprefs import effective_intensity   # local: userprefs imports storage
+    acct = settings.get("account_prefs") or {}
+    chosen = story.get("intensity") or acct.get("intensity") or "explicit"
+    level = effective_intensity(chosen, settings.get("content_allowed", True))
+    pacing = story.get("pacing") or acct.get("pacing") or "natural"
+    return level, pacing
 
 
 def ooc_instruction(char_name: str, user_name: str) -> str:
@@ -1003,8 +1059,9 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
 
     summaries = summaries_block(story.get("summaries", []), max(256, int(num_ctx * 0.12)))
     mem_budget = max(256, int(num_ctx * 0.18))
+    mem_chosen = select_memories(story.get("memories", []), character.get("memories", []), mem_budget)
     memories = substitute(
-        memories_block(story.get("memories", []), character.get("memories", []), char_name, mem_budget),
+        memories_block([], [], char_name, mem_budget, chosen=mem_chosen),
         char_name, user_name)
     examples = examples_block_text(character.get("example_dialogue", ""), char_name, user_name)
     pin_examples = bool(settings.get("pin_examples", False))
@@ -1052,19 +1109,20 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
     if hl_line:
         depth_injections.append((0, {"role": "system", "content": hl_line}))
 
-    # The story's own lines and veils (set by the user), every turn.
-    sl_line = story_limits_line(story, char_name, user_name)
+    # The user's lines, veils and ask-first (account-wide + this story's), every turn.
+    sl_line = story_limits_line(story, char_name, user_name, settings.get("account_prefs"))
     if sl_line:
         depth_injections.append((0, {"role": "system", "content": sl_line}))
 
-    # Content-safety toggle: when a player's account has content off, don't just
-    # hide the intimate card section — actually instruct the model to stay
-    # non-explicit (hiding the card alone doesn't stop an uncensored RP model).
-    if not settings.get("content_allowed", True):
-        depth_injections.append((0, {"role": "system", "content":
-            "[Content rules: keep this story non-explicit. Do not write graphic "
-            "sexual content; if a scene turns sexual, cut away: write " + SCENE_BREAK +
-            " alone on its own line and pick the story up afterwards.]"}))
+    # Intensity: the user's choice, capped by the account's approval. An account
+    # with content off always gets at least the non-explicit rule (hiding the
+    # intimate card section alone doesn't stop an uncensored RP model).
+    level, pacing = content_rules(story, settings)
+    if level in INTENSITY_RULES:
+        depth_injections.append((0, {"role": "system", "content": INTENSITY_RULES[level]}))
+    if pacing in PACING_RULES:
+        depth_injections.append((2, {"role": "system",
+                                     "content": PACING_RULES[pacing].replace("{char}", char_name)}))
 
     reminder = (f"[Stay in character as {char_name}. Write only {char_name} and the world, "
                 f"never {user_name}. End on an opening and stop.]")
@@ -1136,11 +1194,17 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
         "example_tokens": example_tokens if include_examples else 0,
         "history_messages_kept": len(history),
         "history_messages_total": len(history_all),
-        "memories_injected": memories.count("\n- "),
+        "memories_injected": len(mem_chosen),
+        "intensity": level,
+        "pacing": pacing,
         "lore_fired": lore.get("fired", []),
         "items_fired": item_scan.get("fired", []),
         "locations_fired": loc_scan.get("fired", []),
         "dropped": dropped,
         "sections": [m["role"] for m in messages],
     }
-    return {"messages": messages, "debug": debug}
+    # What this turn could draw on, for the recall trace (which memories a reply used).
+    recall_pool = [{"id": m.get("id"), "scope": m.get("scope"), "pinned": bool(m.get("pinned")),
+                    "text": substitute((m.get("text") or "").strip(), char_name, user_name)}
+                   for m in mem_chosen]
+    return {"messages": messages, "debug": debug, "recall_pool": recall_pool}

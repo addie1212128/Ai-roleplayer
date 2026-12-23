@@ -427,6 +427,7 @@ def list_stories() -> list[dict]:
             "world": s.get("world") or "",
             "lorebook_id": s.get("lorebook_id"),
             "member_ids": s.get("member_ids") or [],
+            "off_record": bool(s.get("off_record")),   # kept out of memory + exports
         })
     # Pinned first, then most-recently-updated.
     out.sort(key=lambda s: (not s["pinned"], -s.get("updated", 0)))
@@ -717,6 +718,31 @@ def find_profile_photo(uid: str) -> Optional[Path]:
     d = profile_photo_dir()
     hits = sorted(d.glob(f"{uid}.*")) if d.exists() else []
     return hits[0] if hits else None
+
+
+# ----- per-account preferences (SCOPED — Content & limits, discretion) ---------
+
+def get_user_prefs() -> Optional[dict]:
+    """The signed-in user's preferences doc (the flat store in single-user mode)."""
+    return _db_get("user_prefs", _scope_key(), "prefs")
+
+
+def save_user_prefs(doc: dict) -> None:
+    _db_put("user_prefs", _scope_key(), "prefs", doc, time.time())
+
+
+def purge_scope(uid: str) -> int:
+    """Delete EVERYTHING one account owns: every document in its scope (stories,
+    characters, worlds, memories, preferences, gallery, …) and its media folder
+    (portraits, images, voices, vectors). Returns how many documents went.
+    Refuses an empty/unsafe id, so it can never touch the shared or flat store."""
+    if not uid or not _safe_id(uid):
+        return 0
+    with _db_lock, _conn() as c:
+        n = c.execute("DELETE FROM docs WHERE scope=?", (uid,)).rowcount
+    import shutil
+    shutil.rmtree(DATA / "users" / uid, ignore_errors=True)
+    return n
 
 
 def delete_profile_photo(uid: str) -> bool:

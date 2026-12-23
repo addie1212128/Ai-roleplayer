@@ -1235,7 +1235,9 @@ def _start_fake_ollama(port):
                 yield json.dumps({"message": {"content": ""}, "done": True,
                                   "prompt_eval_count": 5, "eval_count": 0}) + "\n"
                 return
-            for tok in ["*She ", "smiles.* ", "\"Hello", " there.\""]:
+            said = _fake_ctl.get("reply")
+            toks = [said[:len(said) // 2], said[len(said) // 2:]] if said else ["*She ", "smiles.* ", "\"Hello", " there.\""]
+            for tok in toks:
                 yield json.dumps({"message": {"content": tok}, "done": False}) + "\n"
             yield json.dumps({"message": {"content": ""}, "done": True,
                               "prompt_eval_count": 123, "eval_count": 45}) + "\n"
@@ -2928,6 +2930,285 @@ def test_safety_floor():
             os.environ["LANTERN_ACCOUNTS"] = saved_acc
 
 
+def test_step5():
+    """Redesign step 5: Content & limits, the recall trace, the Memory page API,
+    off the record, and Export everything (single-user mode, fake model)."""
+    import io as _io
+    import zipfile as _zip
+    import app.main as main
+    from fastapi.testclient import TestClient
+    from app import memory, recall, storage, userprefs, worldvault
+    main.OLLAMA_URL = "http://127.0.0.1:11577"
+    client = TestClient(main.app)
+    char = client.post("/api/characters", json={"name": "Caelan", "description": "A displaced prince.",
+                                                 "greeting": "There you are."}).json()
+    cid = char["id"]
+    st = client.post("/api/stories", json={"title": "The Crownless Heir", "character_id": cid,
+                                           "character_name": "Caelan", "model": "mistral-nemo:12b",
+                                           "messages": [{"role": "assistant", "content": "There you are."}]}).json()
+    sid = st["id"]
+
+    def send(text, action="send"):
+        r = client.post("/api/chat", json={"story_id": sid, "action": action, "user_message": text})
+        evs = [json.loads(l[6:]) for l in r.text.splitlines() if l.startswith("data: ")]
+        return next((e for e in evs if e.get("done")), {})
+
+    def sysjoined():
+        return "\n".join(m["content"] for m in _last_payload.get("messages", []) if m.get("role") == "system")
+
+    # --- Content & limits: account-wide, sent every turn --------------------------
+    p = client.get("/api/prefs").json()
+    check("prefs: defaults (explicit ceiling, natural pacing, blur on, no limits)",
+          p["intensity"] == "explicit" and p["pacing"] == "natural" and p["blur_nsfw"] is True
+          and p["lines"] == [] and p["content_allowed"] is True, str(p))
+    r = client.put("/api/prefs", json={"intensity": "suggestive", "pacing": "slow",
+                                       "lines": ["Spiders", "spiders", " gore "], "veils": "drug use",
+                                       "ask_first": ["jealousy"]})
+    p = r.json()
+    check("prefs: saved, cleaned and de-duplicated",
+          r.status_code == 200 and p["lines"] == ["Spiders", "gore"] and p["veils"] == ["drug use"]
+          and p["ask_first"] == ["jealousy"] and p["effective_intensity"] == "suggestive", str(p))
+    check("prefs: an unknown intensity is refused", client.put("/api/prefs", json={"intensity": "max"}).status_code == 400)
+    send("We ride north.")
+    j = sysjoined()
+    check("prefs: the account's lines, veils and ask-first reach the model",
+          "Spiders; gore" in j and "drug use" in j and "ASK FIRST" in j and "jealousy" in j, j[-500:])
+    check("prefs: suggestive adds the non-explicit rule", "non-explicit" in j and "Tension, flirtation" in j)
+    check("prefs: slow-burn pacing is sent", "slow burn" in j)
+    client.put(f"/api/stories/{sid}/meta", json={"intensity": "explicit", "pacing": "fast", "lines": "heights",
+                                                 "ask_first": "betrayal"})
+    send("Onward.")
+    j = sysjoined()
+    check("story: its own intensity overrides the account's", "non-explicit" not in j)
+    check("story: its lines add to the account's (never replace them)", "Spiders; gore; heights" in j, j[-400:])
+    check("story: its ask-first adds too", "jealousy; betrayal" in j)
+    check("story: its pacing overrides", "Pacing: fast" in j and "slow burn" not in j)
+    check("story: an unknown intensity is refused",
+          client.put(f"/api/stories/{sid}/meta", json={"intensity": "max"}).status_code == 400)
+    check("prefs: approval caps intensity at suggestive",
+          userprefs.effective_intensity("explicit", False) == "suggestive"
+          and userprefs.effective_intensity("fade", False) == "fade"
+          and userprefs.effective_intensity("explicit", True) == "explicit")
+    client.put("/api/prefs", json={"intensity": "explicit", "pacing": "natural", "lines": [], "veils": [], "ask_first": []})
+    client.put(f"/api/stories/{sid}/meta", json={"intensity": "", "pacing": "", "lines": "", "ask_first": ""})
+    send("We rest.")
+    j = sysjoined()
+    check("prefs: cleared limits and pacing stop being sent", "STORY LIMITS" not in j and "Pacing:" not in j)
+
+    # --- the recall trace (the spark) ---------------------------------------------
+    r1 = client.post(f"/api/characters/{cid}/memory",
+                     json={"text": "Caelan keeps your silver ring on a cord under his armour.", "pinned": True})
+    r2 = client.post(f"/api/characters/{cid}/memory",
+                     json={"text": "You hate the sea after the shipwreck at Vael.", "story_id": sid})
+    check("memory page: add a lasting memory and a story memory", r1.status_code == 200 and r2.status_code == 200)
+    _fake_ctl["reply"] = "*He turns the silver ring over, the cord still warm.* Always."
+    try:
+        done = send("Do you still have it?")
+    finally:
+        _fake_ctl["reply"] = None
+    msg = done.get("message") or {}
+    rc = msg.get("recall") or {}
+    check("recall: the memory the reply used is traced",
+          [f["text"] for f in rc.get("facts", [])] == ["Caelan keeps your silver ring on a cord under his armour."], str(rc))
+    check("recall: one trace per swipe", msg.get("recalls") == [rc])
+    send("", action="swipe")                   # the default reply uses no memory
+    full = client.get(f"/api/stories/{sid}").json()
+    last, li = full["messages"][-1], len(full["messages"]) - 1
+    check("recall: a swipe that used no memory has no spark",
+          "recall" not in last and len(last.get("recalls") or []) == 2
+          and bool(last["recalls"][0]) and last["recalls"][1] is None, str(last.get("recalls")))
+    client.put(f"/api/stories/{sid}/message/{li}/swipe", json={"swipe_id": 0})
+    last = client.get(f"/api/stories/{sid}").json()["messages"][-1]
+    check("recall: choosing the first swipe brings its spark back", bool(last.get("recall")))
+    check("recall: an unrelated reply traces nothing",
+          recall.trace('*She smiles.* "Hello there."', [{"text": "Sam is a tired traveler."}], []) == {})
+
+    # --- the Memory page API -------------------------------------------------------
+    mv = client.get(f"/api/characters/{cid}/memory").json()
+    texts = [f["text"] for f in mv["facts"]]
+    check("memory page: facts from the lasting bank and the story's",
+          "Caelan keeps your silver ring on a cord under his armour." in texts
+          and "You hate the sea after the shipwreck at Vael." in texts, str(texts))
+    ring = next(f for f in mv["facts"] if "silver ring" in f["text"])
+    sea = next(f for f in mv["facts"] if "the sea" in f["text"])
+    check("memory page: pinned, added by you, lasting, about him",
+          ring["pinned"] and not ring["auto"] and ring["homes"] == [{"scope": "character"}] and ring["kind"] == "them",
+          str(ring))
+    check("memory page: a story memory says which story, about you",
+          sea["homes"][0].get("story_id") == sid and sea["kind"] == "you", str(sea))
+    check("memory page: pinned first", mv["facts"][0]["pinned"])
+    check("memory page: the latest recall is shown", bool((mv.get("recall") or {}).get("facts")), str(mv.get("recall")))
+    check("memory page: their stories, newest first", mv["stories"] and mv["stories"][0]["id"] == sid)
+    client.post(f"/api/characters/{cid}/memory", json={"text": "Caelan fears the dark."})
+    client.post(f"/api/characters/{cid}/memory", json={"text": "Caelan fears the dark", "story_id": sid})
+    mv = client.get(f"/api/characters/{cid}/memory").json()
+    dark = [f for f in mv["facts"] if f["key"] == memory._norm("Caelan fears the dark.")]
+    check("memory page: copies in two banks merge into one fact", len(dark) == 1 and len(dark[0]["homes"]) == 2,
+          str(dark))
+    r = client.patch(f"/api/characters/{cid}/memory",
+                     json={"key": dark[0]["key"], "pinned": True, "text": "Caelan fears the dark, since the dungeon."})
+    check("memory page: edit + pin reach every copy", r.status_code == 200 and r.json()["changed"] == 2, r.text)
+    sm = client.get(f"/api/stories/{sid}/memories").json()
+    both = [m for m in sm["story"] + sm["character"] if "since the dungeon" in m["text"]]
+    check("memory page: both copies now say the new text, pinned",
+          len(both) == 2 and all(m["pinned"] and m.get("edited") for m in both), str(both))
+    r = client.post(f"/api/characters/{cid}/memory/forget", json={"key": r.json()["key"]})
+    sm = client.get(f"/api/stories/{sid}/memories").json()
+    check("memory page: forget removes every copy (none keeps reaching the AI)",
+          r.json().get("removed") == 2 and not [m for m in sm["story"] + sm["character"] if "dungeon" in m["text"]])
+    check("memory page: an unknown memory is 404",
+          client.post(f"/api/characters/{cid}/memory/forget", json={"key": "nope"}).status_code == 404)
+    check("memory page: an unknown character is 404", client.get("/api/characters/nope/memory").status_code == 404)
+    check("memory page: an empty memory is refused",
+          client.post(f"/api/characters/{cid}/memory", json={"text": "  "}).status_code == 400)
+    check("memory page: another character's story is refused",
+          client.post(f"/api/characters/{cid}/memory", json={"text": "x", "story_id": "nope"}).status_code == 404)
+    lst = next(c for c in client.get("/api/characters").json() if c["id"] == cid)
+    check("characters list: memory banks stay off the list (a count instead)",
+          "memories" not in lst and lst.get("memory_count", 0) >= 1, str(lst.get("memory_count")))
+
+    # --- off the record -------------------------------------------------------------
+    client.put(f"/api/stories/{sid}/meta", json={"off_record": True})
+    full = storage.get_story(sid)
+    full["memory_cursor"] = 0          # the next turn would normally learn new facts
+    storage.save_story(full)
+    n_before = len(client.get(f"/api/stories/{sid}/memories").json()["story"])
+    send("Something private.")
+    sm = client.get(f"/api/stories/{sid}/memories").json()
+    check("off the record: no facts are learned (extraction never ran)",
+          len(sm["story"]) == n_before and int(storage.get_story(sid).get("memory_cursor") or 0) == 0,
+          str(len(sm["story"])))
+    check("off the record: no chapter is saved",
+          client.post(f"/api/stories/{sid}/chapter", json={}).status_code == 400)
+    check("off the record: kept out of world exports", worldvault._gather([sid])[0] == [])
+    check("off the record: shown on the story list",
+          next(x for x in client.get("/api/stories").json() if x["id"] == sid).get("off_record") is True)
+    client.put(f"/api/stories/{sid}/meta", json={"off_record": False})
+    send("Back on the record.")
+    check("off the record: back on, facts are learned again (extraction ran)",
+          int(storage.get_story(sid).get("memory_cursor") or 0) > 0)
+
+    # --- Export everything ------------------------------------------------------------
+    r = client.get("/api/backup")
+    z = _zip.ZipFile(_io.BytesIO(r.content))
+    names = z.namelist()
+    mem_files = [n for n in names if n.startswith("memories/")]
+    check("export: one zip with a README, transcripts, memories and preferences",
+          r.status_code == 200 and "README.txt" in names and "preferences.json" in names
+          and any(n.startswith("transcripts/") for n in names) and bool(mem_files), str(names[:12]))
+    caelan_md = next((z.read(n).decode() for n in mem_files if "Caelan" in n), "")
+    check("export: the memory note has the pinned ring", "📌 Caelan keeps your silver ring" in caelan_md, caelan_md[:200])
+    check("export: named for LANTERN and the day", "lantern-export-" in r.headers.get("content-disposition", ""))
+
+
+def test_step5_accounts():
+    """Redesign step 5, accounts mode: the app lock (server-enforced) and
+    deleting an account with everything it owns."""
+    import time as _t
+    import app.main as main
+    from fastapi.testclient import TestClient
+    from app import auth, social, storage
+    saved_acc = os.environ.get("LANTERN_ACCOUNTS")
+    os.environ["LANTERN_ACCOUNTS"] = "1"
+    try:
+        def mk(username, role="user"):
+            uid = storage.new_id()
+            salt, ph = auth.hash_password("pw-" + username)
+            storage.account_save("users", uid, {
+                "id": uid, "username": username, "salt": salt, "password_hash": ph, "role": role,
+                "content_allowed": False, "suspended": False, "created": _t.time()})
+            return uid
+
+        def login(username):
+            cl = TestClient(main.app)
+            cl.post("/api/login", json={"username": username, "password": "pw-" + username})
+            return cl
+
+        uid = mk("lockme")
+        c = login("lockme")
+        check("lock: off by default", c.get("/api/me").json()["lock"] == {"enabled": False, "idle": 5, "locked": False})
+        check("lock: needs the account password",
+              c.post("/api/lock", json={"pin": "2468", "password": "wrong"}).status_code == 400)
+        check("lock: a PIN must be 4-8 digits",
+              c.post("/api/lock", json={"pin": "12a4", "password": "pw-lockme"}).status_code == 400)
+        r = c.post("/api/lock", json={"pin": "2468", "password": "pw-lockme", "idle": 15})
+        check("lock: turned on", r.status_code == 200 and r.json() == {"enabled": True, "idle": 15}, r.text)
+        check("lock: the PIN is stored hashed",
+              "2468" not in json.dumps(auth.get_user(uid)) and bool(auth.get_user(uid).get("lock_pin_hash")))
+        check("lock: unlocked right after", c.get("/api/characters").status_code == 200)
+        c.post("/api/lock/engage")
+        r = c.get("/api/characters")
+        check("lock: a locked session reaches nothing (423)", r.status_code == 423 and r.json().get("locked"), r.text)
+        me = c.get("/api/me").json()
+        check("lock: /api/me says locked and doesn't say who", me["lock"]["locked"] and me["user"] is None, str(me))
+        r = c.post("/api/lock/unlock", json={"pin": "0000"})
+        check("lock: a wrong PIN is refused, with tries left", r.status_code == 400 and "tries left" in r.text, r.text)
+        r = c.post("/api/lock/unlock", json={"pin": "2468"})
+        check("lock: the right PIN unlocks", r.status_code == 200 and c.get("/api/characters").status_code == 200, r.text)
+        # idle: a session unseen for longer than the lock time locks on its own
+        sid_c = c.cookies.get(auth.COOKIE)
+        sess = storage.account_get("sessions", sid_c)
+        sess["seen"] = _t.time() - 16 * 60
+        storage.account_save("sessions", sid_c, sess)
+        check("lock: an idle session locks itself", c.get("/api/characters").status_code == 423)
+        # brute force: a pause after 5 wrong PINs, signed out after 10
+        codes = [c.post("/api/lock/unlock", json={"pin": "1111"}).status_code for _ in range(5)]
+        check("lock: five wrong PINs, then a pause", codes[:4] == [400] * 4 and codes[4] == 400
+              and c.post("/api/lock/unlock", json={"pin": "2468"}).status_code == 429, str(codes))
+        sess = storage.account_get("sessions", sid_c)
+        sess["pin_wait_until"] = 0
+        storage.account_save("sessions", sid_c, sess)
+        codes = [c.post("/api/lock/unlock", json={"pin": "1111"}).status_code for _ in range(5)]
+        check("lock: ten wrong PINs sign the session out", codes[-1] == 401 and storage.account_get("sessions", sid_c) is None,
+              str(codes))
+        c = login("lockme")
+        check("lock: signing in with the password gets you back in", c.get("/api/characters").status_code == 200)
+        check("lock: idle time can change", c.put("/api/lock", json={"idle": 60}).json().get("idle") == 60)
+        check("lock: an odd idle time is refused", c.put("/api/lock", json={"idle": 7}).status_code == 400)
+        r = c.post("/api/lock/disable", json={"password": "pw-lockme"})
+        check("lock: turned off with the password", r.status_code == 200 and r.json()["enabled"] is False)
+
+        # --- deleting an account -----------------------------------------------------
+        uid_d = mk("leaving")
+        d = login("leaving")
+        ch = d.post("/api/characters", json={"name": "Wren", "description": "A courier."}).json()
+        d.post("/api/stories", json={"title": "Last ride", "character_id": ch["id"], "character_name": "Wren"})
+        d.put("/api/prefs", json={"lines": ["spiders"]})
+        social.follow(uid_d, uid)
+        social.follow(uid, uid_d)
+        storage.shared_save("cards", "leavingcard", {"id": "leavingcard", "title": "Wren", "author_uid": uid_d,
+                                                     "payload": {}, "created": _t.time()})
+        check("delete: needs DELETE typed", d.post("/api/account/delete",
+                                                   json={"password": "pw-leaving", "confirm": "nope"}).status_code == 400)
+        check("delete: needs the password", d.post("/api/account/delete",
+                                                   json={"password": "nope", "confirm": "DELETE"}).status_code == 400)
+        r = d.post("/api/account/delete", json={"password": "pw-leaving", "confirm": "delete"})
+        check("delete: done", r.status_code == 200, r.text)
+        with storage.using_scope(uid_d):
+            left = (storage.list_characters(), storage.list_stories(), storage.get_user_prefs())
+        check("delete: every record in the account is gone", left == ([], [], None), str(left)[:200])
+        check("delete: the account and its sessions are gone",
+              auth.get_user(uid_d) is None and d.get("/api/characters").status_code == 401)
+        check("delete: follows both ways and its published cards are gone",
+              uid_d not in social.followers(uid) and uid_d not in social.following(uid)
+              and storage.shared_get("cards", "leavingcard") is None)
+        check("delete: the other account is untouched", auth.get_user(uid) is not None)
+        # the only admin can't delete the account (someone must run the place)
+        for u in auth.list_users():
+            if u.get("role") == "admin":
+                u["role"] = "user"
+                storage.account_save("users", u["id"], u)
+        mk("onlyadmin", "admin")
+        a = login("onlyadmin")
+        r = a.post("/api/account/delete", json={"password": "pw-onlyadmin", "confirm": "DELETE"})
+        check("delete: the only admin is refused", r.status_code == 400 and "only admin" in r.text, r.text)
+    finally:
+        if saved_acc is None:
+            os.environ.pop("LANTERN_ACCOUNTS", None)
+        else:
+            os.environ["LANTERN_ACCOUNTS"] = saved_acc
+
+
 def main():
     print("Running AI Roleplayer backend self-test...\n")
     for fn in [test_samplers, test_strip_think, test_substitute, test_examples,
@@ -2941,7 +3222,8 @@ def main():
                test_worldvault_logic, test_world_export_character_lore,
                test_world_export_idempotent_chapters, test_starters, test_sharing,
                test_tts_client, test_llm_backend, test_storage_scope, test_storage_migration,
-               test_integration, test_accounts, test_social, test_images, test_safety_floor]:
+               test_integration, test_step5, test_accounts, test_social, test_images, test_safety_floor,
+               test_step5_accounts]:
         try:
             fn()
         except Exception as e:

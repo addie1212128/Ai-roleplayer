@@ -120,12 +120,25 @@ async def update_store(story: dict, model: str, ollama_url: str) -> Optional[dic
 
 async def retrieve(story: dict, query_text: str, model: str, ollama_url: str, k: int = 3) -> str:
     """Return a '[Relevant earlier moments]' block, or '' if nothing applies."""
+    return format_block(await retrieve_chunks(story, query_text, model, ollama_url, k))
+
+
+def format_block(chunks: list[str]) -> str:
+    if not chunks:
+        return ""
+    return "[Relevant earlier moments]\n" + "\n---\n".join(chunks)
+
+
+async def retrieve_chunks(story: dict, query_text: str, model: str, ollama_url: str,
+                          k: int = 3) -> list[str]:
+    """The earlier moments most relevant to the query (raw chunk texts), newest
+    window excluded. [] when nothing applies — the recall trace reads these."""
     store = storage.get_vec(story.get("id"))
     if not store or not store.get("chunks") or not (query_text or "").strip():
-        return ""
+        return []
     qv = await embed_texts(["search_query: " + query_text], model, ollama_url)
     if not qv or not qv[0]:
-        return ""
+        return []
     q = qv[0]
     recent = "\n".join(m.get("content", "") for m in story.get("messages", [])[-KEEP_RAW:])
     scored = sorted(((cosine(q, c.get("vec")), c) for c in store["chunks"]),
@@ -139,6 +152,4 @@ async def retrieve(story: dict, query_text: str, model: str, ollama_url: str, k:
         picked.append(c["text"])
         if len(picked) >= k:
             break
-    if not picked:
-        return ""
-    return "[Relevant earlier moments]\n" + "\n---\n".join(picked)
+    return picked

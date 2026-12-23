@@ -3,6 +3,56 @@
 LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod via the
 SSH tunnel, built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## Shipped 2026-12-23 — REDESIGN STEP 5: PREFERENCES + MEMORY (NOT deployed yet)
+CSS: "Redesign step 5" block. No new env vars; deploy as usual (VPS, then pod — pod unchanged).
+- **Preferences** (`renderPreferences`/`filterPrefs`): one group at a time from a left nav
+  (chips on phones) — Appearance · Content & limits · Privacy & lock · Voice · Model ·
+  Account · Data · Help — plus a search across every label + `data-keys` synonyms.
+  Appearance adds story text size (`rp-story-size` → `--story-size`), Reduce motion
+  (`rp-reduce-motion`), and message actions on hover (`rp-hover-actions`, off = always shown).
+  Account ends with Sign out + **Delete account** (password + type DELETE).
+- **Content & limits** (`app/userprefs.py`, `GET/PUT /api/prefs`, SQLite `user_prefs` doc,
+  scoped): intensity fade/suggestive/explicit (capped at suggestive unless the admin approved
+  the account — replaces the old content-off rule, same "non-explicit" wording), lines / veils /
+  ask-first (account-wide; a story's own ADD to them, never replace), pacing, blur 18+ art (on by
+  default), platform rules shown locked. Sent every turn via `settings["account_prefs"]` →
+  `context.story_limits_line` + `INTENSITY_RULES` / `PACING_RULES`. Stories gain `intensity`,
+  `pacing`, `ask_first` (story settings) — the chat notice shows "your limits are on · Explicit ·
+  Slow burn · off the record".
+- **Privacy & lock**: **app lock** = PIN (4–8 digits, PBKDF2-hashed on the user doc:
+  `lock_pin_hash/salt`, `lock_idle` 1/5/15/60 min). Server-enforced in the `_gate` middleware:
+  a locked session gets 423 on everything but `/api/lock/unlock|engage` (and `/api/me` says
+  `lock.locked` without naming the user). Sessions lock when idle past the time (`seen` on the
+  session doc) or when the page says so (idle timer, panic, Lock now); 5 wrong PINs → 30 s pause,
+  10 → that session is signed out. Setting/changing/turning off needs the password. Passkey /
+  face unlock NOT built (follow-up). **Privacy cover**: blank screen on tab hide; panic = Esc
+  twice, or double-tap the top-right corner on phones (page-level listener, no overlay).
+  **Discreet tab title** ("Notes" + neutral favicon, from first paint). **Off the record**
+  (story `off_record`; ⋯ menu, story settings, story cards): no memory extraction, no chapter
+  save, kept out of world/vault exports. "Privacy in plain words" + **Export everything**.
+- **Export everything** = `/api/backup` extended: README, transcripts/*.md, memories/*.md per
+  character, preferences.json, account.json (no hashes), + gallery docs and generated images.
+- **Delete account**: `POST /api/account/delete` → `social.purge_user` (follows, blocks,
+  favorites, notifications, published cards), `storage.purge_scope(uid)` (every scoped doc +
+  data/users/<uid>/), profile photo, `auth.delete_user`. Refuses the only admin. Safety records
+  (reports, refused image requests) are kept on purpose.
+- **Memory page** `#/memory/<characterId>` (`renderMemoryPage`, `mp-` classes): search, Add
+  memory (every story / one story, pin), tabs Pinned · Facts · Timeline · Relationship · Goals,
+  sections Promises & threads / About you / About {name} / The world (`memory.classify`), pin,
+  edit, forget with a 6-second inline Undo. Side: recalled in the last reply, bond (+ week
+  change, sparkline in the tab), memory size. API: `GET/POST/PATCH /api/characters/{cid}/memory`
+  + `POST …/memory/forget` — copies of a fact in several banks (auto-capture saves to both the
+  story and the character) merge by normalized text and every edit/pin/forget hits all copies.
+- **Recall spark** (`app/recall.py`): after each reply, which sent memories it actually used
+  (≥2 shared distinctive word stems; names/filler/stopwords ignored) + which RAG moments it
+  drew on (≥3 shared words the user didn't type). Stored per swipe (`m.recalls`, `m.recall` =
+  the shown one); chat shows "✦ 2 memories" → popover → "Open Caelan's memory".
+- Memory caps raised to runaway guards (story 5000 / character 8000) — nothing is forgotten
+  unless the user chooses; only the newest + pinned that fit the budget are sent each turn.
+  `/api/characters` (list) no longer carries `memories` (adds `memory_count`).
+- 18+ art blur: community cards marked 18+, and portraits/scene covers of characters with an
+  Intimate section; first tap reveals.
+
 ## Shipped 2026-12-23 — REDESIGN STEP 4: LIBRARY PAGES (NOT deployed yet)
 Stories, Characters (+ profile) and Worlds are real library pages; everything the old
 sidebar held is two clicks away or one ⌘K search. CSS: "Redesign step 4" block.
