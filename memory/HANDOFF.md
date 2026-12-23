@@ -3,7 +3,7 @@
 LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod via the
 SSH tunnel, built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
-## Shipped 2026-12-23 — HOUSE ART STYLE A "CANDLELIT GLOW" (NOT deployed yet — VPS pull + restart)
+## Shipped 2026-12-23 — HOUSE ART STYLE A "CANDLELIT GLOW" (LIVE 2026-12-23; CI all 5 jobs green on 1a3da2b)
 The owner picked style A from three Canva-made options (docs/art-style/: options.jpg, the A portrait +
 cover references, README). app/houseart.py `STYLE_PORTRAIT` / `STYLE_COVER` rewritten to A: glowing
 fantasy digital painting, candle-gold light + violet rim, full moon, floating lanterns, violet night
