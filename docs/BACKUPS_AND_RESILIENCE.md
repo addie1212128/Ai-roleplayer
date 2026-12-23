@@ -7,7 +7,7 @@ scripts live in `scripts/`:
 |---|---|---|
 | `backup_lantern.sh` | the VPS | consistent, rotated backup of all app data |
 | `restore_lantern.sh` | the VPS | restore data from one of those backups |
-| `pod_watchdog.sh` | the RunPod box | (re)start Ollama / TTS / SD if any is down |
+| `pod_watchdog.sh` | the RunPod box | start Ollama / TTS / SD and restart any that stop |
 
 ---
 
@@ -102,37 +102,71 @@ If the restore looked wrong, the previous data is still sitting in that
 
 The pod runs three services the app reaches over Tailscale:
 
-| Service | Port | Brought up by |
+| Service | Port | Started by |
 |---|---|---|
 | Ollama (32B `my-roleplayer`) | 11434 | `ollama serve` |
-| Chatterbox TTS (cloned voices) | 5005 | `curl -s https://playlantern.world/pod/pod_tts_setup.sh \| bash` |
-| Stable Diffusion (images) | 5006 | `curl -s https://playlantern.world/pod/pod_sd_setup.sh \| bash` |
+| Chatterbox TTS (cloned voices) | 5005 | `pod_tts_setup.sh` |
+| Stable Diffusion (images) | 5006 | `pod_sd_setup.sh` |
 
-Model/weight caches live on `/workspace`, which persists across pod restarts, so
-re-running a setup script after a restart is fast (no re-download).
-
-### After a pod restart
-
-Re-run whichever services you use:
+### One command after the pod boots
 
 ```bash
-curl -s https://playlantern.world/pod/pod_tts_setup.sh | bash   # cloned voices
-curl -s https://playlantern.world/pod/pod_sd_setup.sh  | bash   # image generation
+curl -fsS https://playlantern.world/pod/pod_watchdog.sh | bash
 ```
 
-### Keep them up automatically
+That starts `pod_watchdog.sh` in the background (closing the terminal is fine).
+On its first check it starts whatever is down, then checks every 60 seconds and
+restarts anything that stops. Run the same line again any time: it swaps in the
+latest watchdog and leaves the services running.
 
-`pod_watchdog.sh` health-checks all three and relaunches any that are down.
-Grab it and run it in a long-lived `tmux`/`screen` session on the pod:
+Day to day:
 
 ```bash
-curl -s https://playlantern.world/pod/pod_watchdog.sh -o /workspace/pod_watchdog.sh
-chmod +x /workspace/pod_watchdog.sh
-tmux new -d -s watchdog '/workspace/pod_watchdog.sh'   # checks every 60s
+bash /root/lantern-pod/pod_watchdog.sh status        # up / still starting / down, with the latest log line
+bash /root/lantern-pod/pod_watchdog.sh restart sd    # restart one service: sd | tts | ollama | all
+bash /root/lantern-pod/pod_watchdog.sh stop          # stop watching (the services keep running)
 ```
+
+Logs: `/root/lantern-pod/logs/` (`watchdog.log`, `ollama.log`, `tts.log`, `sd.log`).
+
+How it behaves:
+
+- **Nothing blocks.** Each service starts in the background, in its own session,
+  so a slow one never holds up the others.
+- **One copy each.** The setup scripts hold a lock while they install, load and
+  run, so a second start (by hand or by the watchdog) exits straight away. A
+  service that's still loading is left alone; the image model takes minutes.
+- **Hangs and crashes.** A service that was up and stops answering for 3 checks
+  in a row is restarted. One that crashes while starting is retried after 1, 2,
+  4… minutes (at most 15), so a broken install doesn't loop every minute.
+- **Ollama comes back the same way.** The watchdog saves the `OLLAMA_*` settings
+  of the running server (in `/workspace/lantern-pod/ollama.env`, so they survive
+  a pod restart) and reuses them. Settings in the watchdog's own environment
+  win; if nothing is known it uses `OLLAMA_HOST=0.0.0.0:11434`.
 
 Env: `SITE` (default `https://playlantern.world`), `EVERY` (seconds between
-checks, default 60), `WATCH=0` to check once and exit (handy from cron).
+checks, default 60), `HANG_CHECKS` (default 3), `SERVICES` (default
+`ollama tts sd`), `WATCH=0` for a single check pass (e.g. from cron).
 
-> The watchdog assumes Ollama's model is already pulled and the HF caches are on
-> `/workspace`; it restarts services, it doesn't re-provision a blank pod.
+> A pod restart resets everything outside `/workspace`, the watchdog included, so
+> run the one-liner again (and bring Tailscale back up if yours doesn't). The
+> watchdog restarts services; it doesn't re-provision a blank pod (Ollama's
+> model must already be pulled).
+
+### Why the image server starts faster now
+
+`/workspace` is a network volume: it keeps files across pod restarts, but reading
+a model straight off it is slow (about 13 MB/s on this pod, so the full-size
+SDXL-Turbo, ~14 GB, took 17 minutes to load). Now:
+
+- The server loads the **half-size fp16 files** (~7 GB), which is what runs on the
+  GPU anyway. The first start after this change downloads them into the cache once.
+- It **copies them to the container disk with parallel reads** before loading
+  (`/root/lantern-sd/models`), and reuses that copy until the next pod restart.
+  `sd.log` shows the copy speed. If there isn't room (it keeps 4 GB free) or
+  anything goes wrong, it loads from the cache as before.
+- `pod_sd_setup.sh` **skips pip** when its libraries are already installed in this
+  container, so a restart doesn't reinstall ~3 GB of torch/CUDA wheels.
+
+`LANTERN_SD_LOCAL=off` turns the local copy off; `LANTERN_SD_REINSTALL=1` forces a
+fresh pip install.

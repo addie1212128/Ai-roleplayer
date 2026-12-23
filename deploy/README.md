@@ -119,9 +119,10 @@ on `:5005`):
 ```bash
 curl -s https://your-domain/pod/pod_tts_setup.sh | bash
 ```
-Keep it running next to Ollama (its own `tmux`/`screen`, or add it to your pod
-startup). Allow the VPS to reach the pod's `:5005` in your Tailscale ACL, exactly
-like `:11434`.
+To keep it (and Ollama, and image generation) running, start the watchdog once
+after the pod boots instead: `curl -fsS https://your-domain/pod/pod_watchdog.sh | bash`
+(see [`../docs/BACKUPS_AND_RESILIENCE.md`](../docs/BACKUPS_AND_RESILIENCE.md) §6).
+Allow the VPS to reach the pod's `:5005` in your Tailscale ACL, exactly like `:11434`.
 
 **On the VPS**, point LANTERN at it and restart:
 ```bash

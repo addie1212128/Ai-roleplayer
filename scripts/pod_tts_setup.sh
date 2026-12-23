@@ -7,17 +7,32 @@
 # are conda/system-python based and `python3 -m venv` is unreliable on them, and a
 # venv in /workspace would break on the next pod restart anyway.
 #
-# On the pod:
+# On the pod (pod_watchdog.sh runs this for you):
 #     curl -s https://playlantern.world/pod/pod_tts_setup.sh | bash
 #
+# Only one copy runs at a time: started again (by hand or by the watchdog) while
+# the server is installing, loading or running, this exits straight away.
+#
 # Overrides (env vars): LANTERN_APP_URL, LANTERN_TTS_HOME, LANTERN_TTS_PORT,
-# LANTERN_TTS_PYTHON (point at a specific python if `python3` isn't the one with torch).
+# LANTERN_TTS_PYTHON (point at a specific python if `python3` isn't the one with torch),
+# LANTERN_POD_STATE (where the run lock lives).
 set -euo pipefail
 
 APP_URL="${LANTERN_APP_URL:-https://playlantern.world}"
 WORK="${LANTERN_TTS_HOME:-/workspace/lantern-tts}"
 PORT="${LANTERN_TTS_PORT:-5005}"
 PY="${LANTERN_TTS_PYTHON:-python3}"
+STATE="${LANTERN_POD_STATE:-/root/lantern-pod}"
+
+# One copy at a time. The lock stays held by the server process (exec keeps fd 9).
+mkdir -p "$STATE"
+if command -v flock >/dev/null 2>&1; then
+  exec 9>"$STATE/tts.lock"
+  if ! flock -n 9; then
+    echo "[lantern-tts] already running or starting — not starting a second copy"
+    exit 0
+  fi
+fi
 
 echo "[lantern-tts] setup in $WORK (app: $APP_URL, port: $PORT, python: $PY)"
 mkdir -p "$WORK"

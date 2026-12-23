@@ -21,6 +21,20 @@ Env:
     LANTERN_SD_PORT    bind port   (default 5006)
     LANTERN_SD_DEVICE  cuda | cpu  (default: cuda if available else cpu)
     LANTERN_SD_OFFLOAD 1 to enable model CPU offload (default 1 — saves VRAM)
+    LANTERN_SD_LOCAL   folder on the fast container disk for a local copy of the
+                       model files (default /root/lantern-sd/models; "off" loads
+                       straight from the HF cache)
+    LANTERN_SD_STAGE_WORKERS  parallel reads used for that copy (default 8)
+
+Fast start-up:
+    /workspace on the pod is a network volume. It keeps the model across pod
+    restarts, but reading a model straight off it is slow (~13 MB/s: the
+    full-size SDXL-Turbo, ~14 GB, took 17 minutes to load). So the server loads
+    the half-size fp16 files (~7 GB, which is what runs on the GPU anyway), and
+    first copies them onto the container disk with parallel reads, which a
+    network volume serves much faster than one stream. The copy is reused until
+    the container is reset by a pod restart. Any problem with the copy (no room,
+    an error) falls back to loading from the cache as before.
 
 Output safety check (LANTERN's safety floor — on by default):
     Every finished image is scored by a CLIP zero-shot check for "shows a
@@ -37,6 +51,12 @@ from __future__ import annotations
 import asyncio
 import io
 import os
+import shutil
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from fnmatch import fnmatch
+from pathlib import Path
 
 import torch
 from diffusers import AutoPipelineForText2Image
@@ -56,6 +76,19 @@ try:
     MINOR_THRESHOLD = float(os.environ.get("LANTERN_SD_MINOR_THRESHOLD", "0.5"))
 except ValueError:
     MINOR_THRESHOLD = 0.5
+
+LOCAL_DIR = os.environ.get("LANTERN_SD_LOCAL", "/root/lantern-sd/models").strip()
+STAGE = LOCAL_DIR.lower() not in ("", "0", "off", "false", "no")
+try:
+    STAGE_WORKERS = max(1, int(os.environ.get("LANTERN_SD_STAGE_WORKERS", "8")))
+except ValueError:
+    STAGE_WORKERS = 8
+# What a pipeline reads when it loads the fp16 variant, and what the CLIP check reads.
+_PIPE_FILES = ["model_index.json", "*/*.json", "*/*.txt", "*/*fp16*.safetensors"]
+_CLIP_FILES = ["*.json", "*.txt", "model.safetensors"]
+_SLICE = 32 << 20       # bytes per parallel read job
+_READ = 8 << 20         # bytes per read call
+_HEADROOM = 4 << 30     # keep this much of the local disk free
 
 # Zero-shot labels for the output check. The first group is "a minor"; the
 # rest covers what an adult platform legitimately draws. The minor group's
@@ -78,6 +111,116 @@ _checker = None
 _gpu_lock = asyncio.Lock()   # one GPU → serialize generations
 
 
+def _mirror(src: Path, files: dict, dst: Path, workers: int = STAGE_WORKERS) -> int:
+    """Copy src/<rel> to dst/<rel> for each {rel: size} not already there at that
+    size. Files are read as parallel 32 MB slices, and each lands under its real
+    name only after every slice of every file is written, so a copy cut short
+    is never mistaken for a finished one. Returns the bytes copied."""
+    for stale in dst.rglob("*.part"):
+        stale.unlink()
+    todo = [(rel, size) for rel, size in files.items()
+            if not ((dst / rel).is_file() and (dst / rel).stat().st_size == size)]
+    jobs = []
+    for rel, size in todo:
+        part = dst / (rel + ".part")
+        part.parent.mkdir(parents=True, exist_ok=True)
+        with open(part, "wb") as f:
+            f.truncate(size)
+        jobs += [(src / rel, part, off, min(_SLICE, size - off)) for off in range(0, size, _SLICE)]
+    total = sum(size for _, size in todo)
+    copied = [0]
+    count_lock = threading.Lock()
+    finished = threading.Event()
+
+    def copy_slice(job):
+        s, d, off, n = job
+        fi = os.open(s, os.O_RDONLY)
+        try:
+            try:
+                os.posix_fadvise(fi, off, n, os.POSIX_FADV_SEQUENTIAL)
+            except (AttributeError, OSError):
+                pass
+            fo = os.open(d, os.O_WRONLY)
+            try:
+                pos, end = off, off + n
+                while pos < end:
+                    buf = os.pread(fi, min(_READ, end - pos), pos)
+                    if not buf:
+                        raise OSError(f"{s} ended early at byte {pos}")
+                    view = memoryview(buf)
+                    while view:
+                        wrote = os.pwrite(fo, view, pos)
+                        view = view[wrote:]
+                        pos += wrote
+                    with count_lock:
+                        copied[0] += len(buf)
+            finally:
+                os.close(fo)
+        finally:
+            os.close(fi)
+
+    def report():
+        while not finished.wait(15):
+            with count_lock:
+                so_far = copied[0]
+            print(f"[lantern-sd]   …{so_far / 1e9:.1f} of {total / 1e9:.1f} GB", flush=True)
+
+    if jobs:
+        threading.Thread(target=report, daemon=True).start()
+        pool = ThreadPoolExecutor(max(1, workers))
+        try:
+            for fut in as_completed([pool.submit(copy_slice, j) for j in jobs]):
+                fut.result()
+        except BaseException:
+            pool.shutdown(wait=True, cancel_futures=True)
+            raise
+        finally:
+            pool.shutdown(wait=True)
+            finished.set()
+    for rel, _ in todo:
+        os.replace(dst / (rel + ".part"), dst / rel)
+    return total
+
+
+def _stage(repo_id: str, patterns: list) -> "str | None":
+    """A folder on the local disk holding `repo_id`'s files that match
+    `patterns`, fetched into the persistent cache first if they aren't there.
+    None means "load the normal way": the copy is switched off, there isn't
+    room for it, or anything at all went wrong."""
+    if not STAGE:
+        return None
+    try:
+        from huggingface_hub import snapshot_download
+        src = Path(snapshot_download(repo_id, allow_patterns=patterns))
+        files = {}
+        for p in src.rglob("*"):
+            rel = p.relative_to(src).as_posix()
+            if p.is_file() and any(fnmatch(rel, pat) for pat in patterns):
+                files[rel] = p.stat().st_size
+        if not any(rel.endswith(".safetensors") for rel in files):
+            return None
+        dst = Path(LOCAL_DIR) / repo_id.replace("/", "--")
+        dst.mkdir(parents=True, exist_ok=True)
+        need = sum(size for rel, size in files.items()
+                   if not ((dst / rel).is_file() and (dst / rel).stat().st_size == size))
+        if need:
+            free = shutil.disk_usage(dst).free
+            if free - need < _HEADROOM:
+                print(f"[lantern-sd] not enough room on the local disk for a copy of {repo_id} "
+                      f"({free / 1e9:.1f} GB free, {need / 1e9:.1f} GB needed); loading it from {src}")
+                return None
+            print(f"[lantern-sd] copying {repo_id} to the local disk ({need / 1e9:.1f} GB, "
+                  f"{STAGE_WORKERS} parallel reads)…", flush=True)
+            t0 = time.time()
+            _mirror(src, files, dst)
+            took = max(time.time() - t0, 0.001)
+            print(f"[lantern-sd] copied in {took:.0f}s ({need / 1e6 / took:.0f} MB/s)", flush=True)
+        return str(dst)
+    except Exception as e:
+        print(f"[lantern-sd] local copy of {repo_id} skipped ({e}); loading it from the cache")
+        return None
+
+
 class SafetyBlocked(Exception):
     def __init__(self, score: float):
         super().__init__(f"minor score {score:.3f}")
@@ -95,10 +238,21 @@ def _get_checker():
         try:
             from transformers import CLIPModel, CLIPProcessor
             dev = "cuda" if DEVICE == "cuda" else "cpu"
-            model = CLIPModel.from_pretrained(SAFETY_MODEL).to(dev).eval()
+            t0 = time.time()
+            model = proc = None
+            for src in [s for s in (_stage(SAFETY_MODEL, _CLIP_FILES), SAFETY_MODEL) if s]:
+                try:
+                    model = CLIPModel.from_pretrained(src)
+                    proc = CLIPProcessor.from_pretrained(src)
+                    break
+                except Exception as e:
+                    if src == SAFETY_MODEL:
+                        raise
+                    print(f"[lantern-sd] couldn't load the local copy of {SAFETY_MODEL} ({e})")
+            model = model.to(dev).eval()
             if dev == "cuda":
                 model = model.half()
-            proc = CLIPProcessor.from_pretrained(SAFETY_MODEL)
+            print(f"[lantern-sd] safety check model loaded in {time.time() - t0:.0f}s", flush=True)
         except Exception as e:  # pragma: no cover - pod-only path
             raise CheckerUnavailable(f"couldn't load {SAFETY_MODEL}: {e}")
         _checker = (model, proc, dev)
@@ -121,8 +275,21 @@ def minor_score(image) -> float:
 def _get_pipe():
     global _pipe
     if _pipe is None:
+        t0 = time.time()
         dtype = torch.float16 if DEVICE == "cuda" else torch.float32
-        pipe = AutoPipelineForText2Image.from_pretrained(MODEL, torch_dtype=dtype)
+        pipe = None
+        if dtype == torch.float16:
+            # The fp16 files are half the size of the default ones, and fp16 is
+            # what runs on the GPU anyway. Local copy first, then the cache.
+            for src in [s for s in (_stage(MODEL, _PIPE_FILES), MODEL) if s]:
+                try:
+                    pipe = AutoPipelineForText2Image.from_pretrained(
+                        src, torch_dtype=dtype, variant="fp16")
+                    break
+                except Exception as e:
+                    print(f"[lantern-sd] couldn't load the fp16 files from {src} ({e})")
+        if pipe is None:
+            pipe = AutoPipelineForText2Image.from_pretrained(MODEL, torch_dtype=dtype)
         if DEVICE == "cuda" and OFFLOAD:
             # Keep most weights on the CPU between steps so we coexist with the
             # 32B LLM + TTS on the same card; a little slower, far less VRAM.
@@ -136,6 +303,7 @@ def _get_pipe():
             pass
         pipe.set_progress_bar_config(disable=True)
         _pipe = pipe
+        print(f"[lantern-sd] model loaded in {time.time() - t0:.0f}s", flush=True)
     return _pipe
 
 

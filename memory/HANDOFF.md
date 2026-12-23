@@ -3,7 +3,50 @@
 LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod via the
 SSH tunnel, built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
-## Shipped 2026-12-23 — REDESIGN STEP 6: ART + PHONES (NOT deployed yet) — the redesign is complete
+## Shipped 2026-12-23 — POD RELIABILITY (NOT deployed yet)
+The safety floor + redesign steps 1-6 were deployed 2026-12-23 (VPS at 7a1f9e9; the pod's
+SD server was restarted by hand and reports `"safety": true`). Then, for the pod:
+- **`scripts/pod_watchdog.sh` rewritten.** The old one got stuck: the setup scripts end in
+  `exec python server.py`, so `curl … | bash` never returned after the first relaunch. Now
+  launches are backgrounded with `setsid` (own session, killable as a group, `8>&-` keeps the
+  watchdog's flock out of services); per-service state in `/root/lantern-pod/` (pid, since,
+  state up/starting/crashed, fails, crashes); a service still installing/loading is left alone;
+  a once-up service failing `HANG_CHECKS` (3) checks in a row is killed (TERM → 20 s → KILL,
+  plus orphan `ollama runner`s) and restarted; a crash during start-up backs off 1, 2, 4… min
+  (max 15). Ollama is restarted with the `OLLAMA_*` env captured from `/proc/<pid>/environ` of
+  the last running server (saved to `/workspace/lantern-pod/ollama.env`; the watchdog's own env
+  wins; default `OLLAMA_HOST=0.0.0.0:11434`). Commands: `start` (default; detaches, re-running
+  swaps in the latest version), `status`, `restart sd|tts|ollama|all`, `stop`, `run`, `once`
+  (`WATCH=0`). One-liner: `curl -fsS https://playlantern.world/pod/pod_watchdog.sh | bash`.
+  It only ever signals our own launch's process group and `svc_pids` (pgrep pattern AND
+  /proc comm = `ollama` / `python*`), so a tmux server whose command line says "ollama serve"
+  is never killed or mistaken for a running service.
+- **Setup scripts hold a run lock** (`flock` on `/root/lantern-pod/{sd,tts}.lock`, fd 9 survives
+  the `exec` into the server) → never two copies, whoever starts them.
+- **`pod_sd_setup.sh` skips pip** when `$LIBS/.lantern-installed` matches the package list
+  (`LANTERN_SD_REINSTALL=1` forces). Its old comment claimed torch was reused from the base
+  image; `--target` implies `--ignore-installed`, so it always installs its own torch 2.16 +
+  CUDA 13 (~3 GB, downloads in seconds). Left as is: switching to the base torch 2.6 risks
+  incompatibility with current diffusers/transformers.
+- **`pod_sd_server.py` fast start.** The 17-min load was the full-size fp32 SDXL-Turbo (~14 GB)
+  read from /workspace (a network volume, ~13 MB/s). Now it loads `variant="fp16"` (~7 GB) and
+  first copies those files (`_PIPE_FILES` patterns; CLIP: `model.safetensors` + configs) from
+  the HF cache to `/root/lantern-sd/models` with 8 parallel 32 MB-slice readers (`_mirror`,
+  `.part` files renamed only when every slice is done; reused until the container resets;
+  needs 4 GB headroom). Fallbacks: local copy → cache fp16 → the old call. Logs copy MB/s +
+  load time. NOT yet measured on the real volume: the first start after deploy downloads the
+  fp16 files into /workspace once. The old fp32 files (~14 GB) still sit in
+  /workspace/lantern-sd-cache; safe to delete later to save volume space.
+Tests (scratchpad, not committed): end-to-end watchdog run with the REAL setup scripts and fake
+servers/pip/ollama served from a local site (38 checks: no double launch during an 8 s load,
+crash/hang/kill recovery, backoff, env replay, locks, start/stop/once, tmux-like decoys survive); stubbed unit tests of
+`_mirror`/`_stage`/`_get_pipe`/`_get_checker` (27 checks). shellcheck clean.
+DEPLOY: VPS `git pull` + restart (the pod fetches scripts from the site), then on the pod run the
+one-liner. The SD server running now was started by hand with the old setup (no lock): fine,
+the watchdog sees it up. Next on the owner's list: the 18+ safety gap (account says it's under
+18 in chat → non-explicit + admin queue, plus content policy + CSAM reporting procedure docs).
+
+## Shipped 2026-12-23 — REDESIGN STEP 6: ART + PHONES (LIVE 2026-12-23) — the redesign is complete
 CSS: "Redesign step 6" block. No new env vars; the pod is unchanged (uses the existing SD
 server via RP_IMG_URL). Deploy VPS as usual.
 - **House art queue** (`app/houseart.py` prompts + `_paint` / `_art_request` / `_art_worker` in
@@ -37,7 +80,7 @@ server via RP_IMG_URL). Deploy VPS as usual.
   iPad Air portrait now get the desktop layout instead of phone tabs; Home grids drop to 2/3
   columns and Preferences to one column under 940px.
 
-## Shipped 2026-12-23 — REDESIGN STEP 5: PREFERENCES + MEMORY (NOT deployed yet)
+## Shipped 2026-12-23 — REDESIGN STEP 5: PREFERENCES + MEMORY (LIVE 2026-12-23)
 CSS: "Redesign step 5" block. No new env vars; deploy as usual (VPS, then pod — pod unchanged).
 - **Preferences** (`renderPreferences`/`filterPrefs`): one group at a time from a left nav
   (chips on phones) — Appearance · Content & limits · Privacy & lock · Voice · Model ·
@@ -87,7 +130,7 @@ CSS: "Redesign step 5" block. No new env vars; deploy as usual (VPS, then pod �
 - 18+ art blur: community cards marked 18+, and portraits/scene covers of characters with an
   Intimate section; first tap reveals.
 
-## Shipped 2026-12-23 — REDESIGN STEP 4: LIBRARY PAGES (NOT deployed yet)
+## Shipped 2026-12-23 — REDESIGN STEP 4: LIBRARY PAGES (LIVE 2026-12-23)
 Stories, Characters (+ profile) and Worlds are real library pages; everything the old
 sidebar held is two clicks away or one ⌘K search. CSS: "Redesign step 4" block.
 - **Stories** (`renderStories`/`filterStories`): the Home cover cards in a grid; search
@@ -112,7 +155,7 @@ sidebar held is two clicks away or one ⌘K search. CSS: "Redesign step 4" block
 - ⌘K indexes personas, groups, worlds, places, items + "New story…", and ranks exact /
   prefix title matches first. Shared `openFloatMenu()` + `#card-menu` for card ⋯ menus.
 
-## Shipped 2026-12-23 — REDESIGN STEP 3: CHAT (NOT deployed yet)
+## Shipped 2026-12-23 — REDESIGN STEP 3: CHAT (LIVE 2026-12-23)
 Chat rebuilt to the owner's mockup (side-by-side at 1440px matches; the gaps are painted
 scene art and the decorative sidebar castle — step 6). CSS: "Redesign step 3" block.
 - **Header**: avatar with the live status dot (`#chat-dot`, follows the sidebar card) and
@@ -146,7 +189,7 @@ scene art and the decorative sidebar castle — step 6). CSS: "Redesign step 3" 
 - Author's note + mood moved into Story settings (top, with Lines / Veils). Toasts are
   neutral and sit above the composer.
 
-## Shipped 2026-12-23 — REDESIGN STEP 2: HOME (NOT deployed yet)
+## Shipped 2026-12-23 — REDESIGN STEP 2: HOME (LIVE 2026-12-23)
 Home rebuilt to the owner's mockup (side-by-side at 1440px matches; the remaining gap is
 painted cover art, which is step 6). All in app.js `renderHub()` + the "Redesign step 2"
 block at the end of style.css.
@@ -174,7 +217,7 @@ block at the end of style.css.
 - Refreshes repaint only the visible view (`renderLiveViews()`); sprite gained user/chat/
   play/arrow/plus/spark/monitor/back/pin/edit/sound icons and a real cog for ic-gear.
 
-## Shipped 2026-12-23 — REDESIGN STEP 1: APP SHELL (NOT deployed yet)
+## Shipped 2026-12-23 — REDESIGN STEP 1: APP SHELL (LIVE 2026-12-23)
 Spec: the "LANTERN redesign spec" artifact (research + wireframes + 6-step plan). Step 1 =
 the shell; steps 2–6 (Home, Chat, Library pages, Preferences+Memory, Art+phones) to come,
 each ending with side-by-side screenshots vs the owner's mockups before the next starts.
@@ -199,7 +242,7 @@ each ending with side-by-side screenshots vs the owner's mockups before the next
 - ⌘K reaches every page/tab/action + the open story's tools; cards are keyboard-reachable;
   card actions moved to a hover/focus toolbar.
 
-## Shipped 2026-12-23 — SAFETY FLOOR (step 0 of the redesign plan; NOT deployed yet)
+## Shipped 2026-12-23 — SAFETY FLOOR (step 0 of the redesign plan; LIVE 2026-12-23)
 All the platform rules live in **`app/safety.py`** (one place to audit). Suite green (662).
 - **Image guardrails** — every generated image (avatar ✨, profile ✨, Image Studio) goes
   through `_generate_safe_image` in main.py: prompts screened for minor-coded terms (LANTERN
@@ -236,7 +279,7 @@ All the platform rules live in **`app/safety.py`** (one place to audit). Suite g
 CLIP ViT-L/14, ~1.7 GB, into the /workspace cache). Admin → Safety then reads "Image
 output check: on".
 
-## Shipped 2026-12-22 — UI OVERHAUL (research-led, 8 phases; NOT deployed yet)
+## Shipped 2026-12-22 — UI OVERHAUL (research-led, 8 phases; LIVE 2026-12-23)
 Full redesign toward the premium mockups, after web research on Character.AI /
 SillyTavern / Marinara layouts. All committed/pushed to the branch; suite green
 (601); each phase render-verified in dark mode. Also shipped: landing page +
@@ -251,7 +294,7 @@ cinematic lantern video bg, and the Image Studio (free-prompt gen + gallery).
 - **P8 polish** — ⌘K command palette (`#cmdk`), first-run welcome (`#welcome-modal`, localStorage `rp-welcomed`).
 Deploy = the usual `git pull && restart` (all frontend + 2 tiny FastAPI routes).
 
-## Shipped 2026-12-22 — big batch (NOT deployed yet; owner deploys all at once)
+## Shipped 2026-12-22 — big batch (LIVE)
 A full feature + infra pass. All committed/pushed to `claude/roleplay-story-bot-v6twol`,
 suite green (590 checks). Owner wanted everything built before deploying.
 - **Social layer** (`app/social.py`): profiles (photo/bio/display name), follow/
