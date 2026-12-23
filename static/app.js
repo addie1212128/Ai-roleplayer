@@ -595,7 +595,6 @@ function updateHeader() {
     sub.innerHTML = (open ? `<span class="ai-chip" title="LANTERN characters are AI, not people">AI</span> ` : "") + escapeHtml(subText);
   }
   if (!open) { const rem = $("#ai-reminder"); if (rem) rem.classList.add("hidden"); }
-  $("#home-btn").classList.toggle("hidden", !open);
   $("#hub").classList.toggle("hidden", open);
   $("#messages").classList.toggle("hidden", !open);
   $("#edit-active-char").classList.toggle("hidden", !char);
@@ -620,6 +619,7 @@ function updateHeader() {
   renderGroupBar();
   renderContextHud();
   if (open && sceneOn()) setSceneMode(true);   // keep scene view in sync across stories
+  syncStoryRoute();
 }
 
 function renderGroupBar() {
@@ -894,12 +894,17 @@ function applyTheme(t) {
   if (t === "dark" || t === "light") document.documentElement.setAttribute("data-theme", t);
   else document.documentElement.removeAttribute("data-theme");
   const b = $("#theme-btn"); if (b) b.textContent = THEME_LABELS[t] || THEME_LABELS.system;
+  document.querySelectorAll("#prefs-theme [data-theme-opt]").forEach((o) =>
+    o.setAttribute("aria-checked", o.dataset.themeOpt === (t || "system") ? "true" : "false"));
+}
+function setTheme(t) {
+  if (!["system", "dark", "light"].includes(t)) t = "system";
+  try { localStorage.setItem("rp-theme", t); } catch (e) {}
+  applyTheme(t);
 }
 function cycleTheme() {
   const order = ["system", "dark", "light"];
-  const next = order[(order.indexOf(_theme()) + 1) % order.length];
-  try { localStorage.setItem("rp-theme", next); } catch (e) {}
-  applyTheme(next);
+  setTheme(order[(order.indexOf(_theme()) + 1) % order.length]);
 }
 
 // Appearance palette (the "change the background" switcher): retints the whole
@@ -914,21 +919,19 @@ function applyPalette(p) {
   if (!PALETTES.includes(p)) p = "violet";
   if (p === "violet") document.documentElement.removeAttribute("data-palette");
   else document.documentElement.setAttribute("data-palette", p);
-  document.querySelectorAll("#appearance-pop .swatch").forEach((b) => {
+  document.querySelectorAll(".swatch[data-palette]").forEach((b) => {
     b.setAttribute("aria-pressed", b.dataset.palette === p ? "true" : "false");
   });
+  const nm = $("#prefs-palette-name");
+  const cur = document.querySelector(`.swatch[data-palette="${p}"]`);
+  if (nm && cur) nm.textContent = cur.title || p;
 }
 function setPalette(p) {
   try { localStorage.setItem("rp-palette", p); } catch (e) {}
   applyPalette(p);
 }
-function toggleAppearancePop(force) {
-  const pop = $("#appearance-pop"); const btn = $("#appearance-btn");
-  if (!pop) return;
-  const show = force === undefined ? pop.classList.contains("hidden") : force;
-  pop.classList.toggle("hidden", !show);
-  if (btn) btn.setAttribute("aria-expanded", show ? "true" : "false");
-}
+// Appearance lives in Preferences now (the old header popover is gone).
+function toggleAppearancePop() { navigate("#/preferences/appearance"); }
 
 // ---------- keyboard shortcuts ----------
 function _openModals() { return [...document.querySelectorAll(".modal:not(.hidden)")]; }
@@ -995,6 +998,13 @@ function showToast(msg) {
 function updateTtsBtn() {
   const b = $("#tts-btn");
   if (b) b.textContent = state.tts ? "🔊 On" : "🔈 Off";
+  const sw = $("#prefs-tts"); if (sw) sw.setAttribute("aria-checked", state.tts ? "true" : "false");
+}
+function setTts(on) {
+  state.tts = !!on;
+  try { localStorage.setItem("rp_tts", state.tts ? "1" : "0"); } catch {}
+  if (!state.tts) stopSpeaking();
+  updateTtsBtn();
 }
 
 function swipe(i, dir) {
@@ -1115,13 +1125,7 @@ async function openStory(id) {
 }
 
 // ---------- home hub (dashboard landing) ----------
-function goHome() {
-  state.story = null;
-  $("#ctx-meter").classList.add("hidden");
-  renderStories();
-  renderHub();
-  updateHeader();
-}
+function goHome() { navigate("#/home"); }
 
 function hubSection(title, gridEl, actionEl) {
   const sec = document.createElement("div");
@@ -1261,14 +1265,17 @@ function renderHub() {
   hub.appendChild(hero);
 
   if (stories.length) {
-    hub.appendChild(hubSection("Continue your story", hubStoryGrid(stories.slice(0, 8))));
+    const all = document.createElement("button");
+    all.className = "hub-link"; all.textContent = "View all stories →";
+    all.onclick = () => navigate("#/stories");
+    hub.appendChild(hubSection("Continue your story", hubStoryGrid(stories.slice(0, 8)), all));
   }
   if ((state.starters || []).length) {
     hub.appendChild(hubSection("✨ Quick starts — jump right in", hubStarterGrid(state.starters)));
   }
   const manage = document.createElement("button");
   manage.className = "hub-link"; manage.textContent = "Manage characters →";
-  manage.onclick = () => openCharModal(null);
+  manage.onclick = () => navigate("#/characters");
   hub.appendChild(hubSection("Your characters", hubCharGrid(chars), manage));
   maybeWelcome();
 }
@@ -1279,13 +1286,26 @@ function listItem({ emoji, emojiHtml, title, sub, onClick, actions }) {
   el.className = "list-item";
   const mark = emojiHtml != null ? emojiHtml : escapeHtml(emoji);
   el.innerHTML = `<span class="emoji">${mark}</span><div class="meta"><div class="title">${escapeHtml(title)}</div>${sub ? `<div class="sub">${escapeHtml(sub)}</div>` : ""}</div>`;
-  if (onClick) el.onclick = onClick;
-  (actions || []).forEach(({ label, title: t, cls, fn }) => {
-    const b = document.createElement("button");
-    b.className = "act " + (cls || ""); b.textContent = label; b.title = t;
-    b.onclick = (e) => { e.stopPropagation(); fn(); };
-    el.appendChild(b);
-  });
+  if (onClick) {
+    el.onclick = onClick;
+    // Keyboard reachable: Tab to the card, Enter/Space opens it.
+    el.tabIndex = 0; el.setAttribute("role", "button");
+    el.onkeydown = (e) => {
+      if (e.target === el && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); onClick(); }
+    };
+  }
+  if ((actions || []).length) {
+    const acts = document.createElement("span");
+    acts.className = "acts";
+    actions.forEach(({ label, title: t, cls, fn }) => {
+      const b = document.createElement("button");
+      b.className = "act " + (cls || ""); b.textContent = label; b.title = t;
+      b.setAttribute("aria-label", t);
+      b.onclick = (e) => { e.stopPropagation(); fn(); };
+      acts.appendChild(b);
+    });
+    el.appendChild(acts);
+  }
   return el;
 }
 
@@ -1326,52 +1346,18 @@ function renderWorldPicker() {
   if (state.activeWorld && !worlds.includes(state.activeWorld)) state.activeWorld = "";
   const dl = $("#world-options");
   if (dl) dl.innerHTML = worlds.map((w) => `<option value="${escapeHtml(w)}"></option>`).join("");
-  const wrap = $("#world-switch");
-  if (wrap) wrap.classList.toggle("hidden", worlds.length === 0);
-  const sel = $("#world-select");
-  if (!sel) return;
-  sel.innerHTML = `<option value="">🌍 All worlds</option>` +
+  // The world filter sits on every page it narrows (Stories, Characters, Worlds).
+  document.querySelectorAll(".world-switch").forEach((wrap) => wrap.classList.toggle("hidden", worlds.length === 0));
+  const opts = `<option value="">All worlds</option>` +
     worlds.map((w) => `<option value="${escapeHtml(w)}">${escapeHtml(w)}</option>`).join("");
-  sel.value = state.activeWorld || "";
-}
-
-// ---------- collapsible sidebar sections ----------
-function _collapsedMap() { try { return JSON.parse(localStorage.getItem("rp-collapsed") || "{}"); } catch (e) { return {}; } }
-function _saveCollapsedMap(m) { try { localStorage.setItem("rp-collapsed", JSON.stringify(m)); } catch (e) {} }
-// The elements belonging to a section: everything after its header up to the next
-// header (or the sidebar footer).
-function _sectionSiblings(label) {
-  const out = []; let el = label.nextElementSibling;
-  while (el && !el.classList.contains("section-label") && !el.classList.contains("sidebar-footer")) {
-    out.push(el); el = el.nextElementSibling;
-  }
-  return out;
-}
-function _applyCollapsed(label, collapsed) {
-  label.classList.toggle("collapsed", collapsed);
-  _sectionSiblings(label).forEach((el) => el.classList.toggle("sec-hidden", collapsed));
-}
-function setupCollapsibles() {
-  const saved = _collapsedMap();
-  document.querySelectorAll("#sidebar .section-label[data-sec]").forEach((label) => {
-    if (!label.querySelector(".sec-caret")) {
-      const caret = document.createElement("span");
-      caret.className = "sec-caret"; caret.textContent = "▾"; caret.setAttribute("aria-hidden", "true");
-      label.insertBefore(caret, label.firstChild);
-    }
-    const key = label.dataset.sec;
-    _applyCollapsed(label, !!saved[key]);
-    label.addEventListener("click", (e) => {
-      if (e.target.closest("button")) return;   // the +/import buttons keep working
-      const m = _collapsedMap(); m[key] = !m[key]; _saveCollapsedMap(m);
-      _applyCollapsed(label, !!m[key]);
-    });
-  });
+  document.querySelectorAll(".world-select").forEach((sel) => { sel.innerHTML = opts; sel.value = state.activeWorld || ""; });
 }
 
 function renderStories() {
   renderTagBar();
   renderWorldPicker();
+  const cnt = $("#stories-count");
+  if (cnt) { const n = state.stories.length; cnt.textContent = n ? `${n} ${n === 1 ? "story" : "stories"}` : ""; }
   const box = $("#story-list"); box.innerHTML = "";
   if (!state.stories.length) { box.innerHTML = `<div class="hint">No saved stories yet.</div>`; return; }
   const q = (state.storyQuery || "").trim().toLowerCase();
@@ -2226,82 +2212,204 @@ function wireContext() {
   });
 }
 
-// --- Primary icon rail: show one sidebar category at a time (desktop only;
-// on mobile the rail is hidden and every section stays visible). ---
-const NAV_VIEWS = {
-  chats: ["stories"],
-  cast: ["characters", "personas", "groups"],
-  worlds: ["worlds", "items", "locations"],
-};
-function setNavView(view) {
-  if (view !== "all" && !NAV_VIEWS[view]) view = "chats";
-  state.navView = view;
-  const show = view === "all" ? null : NAV_VIEWS[view];   // null = show every section
-  document.querySelectorAll("#sidebar .section-label[data-sec]").forEach((label) => {
-    const off = show ? !show.includes(label.dataset.sec) : false;
-    label.classList.toggle("nav-off", off);
-    if (typeof _sectionSiblings === "function")
-      _sectionSiblings(label).forEach((el) => el.classList.toggle("nav-off", off));
+// ---------- app shell: a labeled sidebar of destinations + real pages ----------
+// Hash routes: #/home  #/stories  #/characters[/personas|/groups]
+// #/worlds[/items|/places]  #/images  #/community  #/preferences[/<group>]
+// #/story/<id>. Links in the nav/tabs just change the hash; code paths that open
+// a story (cards, ⌘K, imports) push #/story/<id> via syncStoryRoute().
+const PAGES = ["home", "stories", "characters", "worlds", "images", "community", "preferences", "story"];
+const PAGE_TITLES = { home: "Home", stories: "Stories", characters: "Characters", worlds: "Worlds",
+  images: "Images", community: "Community", preferences: "Preferences" };
+const PAGE_TABS = { characters: ["characters", "personas", "groups"], worlds: ["worlds", "items", "places"] };
+
+function parseRoute(hash) {
+  const parts = String(hash || "").replace(/^#\/?/, "").split("/").filter(Boolean)
+    .map((p) => { try { return decodeURIComponent(p); } catch { return p; } });
+  const page = parts[0] || "home";
+  if (page === "story") return { page, id: parts[1] || "" };
+  return { page: PAGES.includes(page) ? page : "home", tab: parts[1] || "" };
+}
+function navigate(hash, opts = {}) {
+  if (!hash.startsWith("#")) hash = "#" + hash;
+  if (location.hash !== hash) {
+    if (opts.replace) history.replaceState(null, "", hash); else history.pushState(null, "", hash);
+  }
+  renderRoute();
+}
+function showPage(page) {
+  document.querySelectorAll("#main > .page").forEach((p) => p.classList.toggle("hidden", p.dataset.page !== page));
+  const navKey = page === "story" ? "stories" : page;   // a story lives under Stories
+  document.querySelectorAll("#nav [data-nav]").forEach((a) => {
+    const on = a.dataset.nav === navKey;
+    a.classList.toggle("on", on);
+    if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
   });
-  document.querySelectorAll("#rail .rail-ic[data-view]").forEach((b) =>
-    b.classList.toggle("on", b.dataset.view === view));
-  if (typeof updateMobileTabs === "function") updateMobileTabs();
+  document.body.dataset.page = page;
+  updateMobileTabs();
+  closeMoreSheet();
+  closeAccountMenu();
+  const title = page === "story" ? ((state.story && state.story.title) || "Story") : PAGE_TITLES[page];
+  document.title = (title ? title + " · " : "") + "LANTERN";
+}
+function setPageTab(page, tab) {
+  const sec = $(`#page-${page}`); if (!sec) return;
+  const tabs = PAGE_TABS[page] || [];
+  if (!tabs.includes(tab)) tab = tabs[0];
+  sec.querySelectorAll(".tabs [data-tab]").forEach((t) => {
+    const on = t.dataset.tab === tab;
+    t.classList.toggle("on", on); t.setAttribute("aria-selected", on ? "true" : "false");
+  });
+  sec.querySelectorAll("[data-panel]").forEach((p) => p.classList.toggle("hidden", p.dataset.panel !== tab));
+  sec.querySelectorAll("[data-tab-actions]").forEach((p) => p.classList.toggle("hidden", p.dataset.tabActions !== tab));
+}
+// Close the open story when the user goes anywhere else (stop a reply mid-stream).
+function leaveStory() {
+  if (!state.story) return;
+  if (state.streaming && state.abort) { try { state.abort.abort(); } catch {} }
+  try { stopSpeaking(); } catch {}
+  state.story = null;
+  const cm = $("#ctx-meter"); if (cm) cm.classList.add("hidden");
+  updateHeader();
+  renderStories();
+}
+let _routeSeq = 0;
+async function renderRoute() {
+  const seq = ++_routeSeq;
+  const r = parseRoute(location.hash);
+  state.route = r;
+  if (r.page === "story") {
+    if (!r.id) { navigate("#/stories", { replace: true }); return; }
+    if (!state.story || state.story.id !== r.id) {
+      try { await openStory(r.id); }
+      catch (e) { if (seq === _routeSeq) { showToast("⚠️ That story couldn't be opened."); navigate("#/stories", { replace: true }); } return; }
+      if (seq !== _routeSeq) return;
+    }
+    showPage("story");
+    return;
+  }
+  leaveStory();
+  showPage(r.page);
+  onPageShown(r.page, r.tab);
+}
+function onPageShown(page, tab) {
+  if (page === "home") renderHub();
+  else if (PAGE_TABS[page]) setPageTab(page, tab);
+  else if (page === "images") {
+    renderGallery();
+    const st = $("#studio-status");
+    if (st && !state.imagesEnabled) st.textContent = "Image generation isn't enabled on this server yet.";
+  } else if (page === "community") loadCommunity();
+  else if (page === "preferences") renderPreferences(tab);
+  const pg = $(`#page-${page}`); if (pg && page !== "preferences") pg.scrollTop = 0;
+}
+// Opening a story from anywhere (cards, lists, ⌘K, imports) lands on its page;
+// a story that closes or vanishes while shown goes back to Stories.
+function syncStoryRoute() {
+  if (state.story) {
+    const want = "#/story/" + encodeURIComponent(state.story.id);
+    if (location.hash !== want) history.pushState(null, "", want);
+    state.route = { page: "story", id: state.story.id };
+    if (document.body.dataset.page !== "story") showPage("story");
+  } else if (state.route && state.route.page === "story") {
+    navigate("#/stories", { replace: true });
+  }
 }
 
-// --- Mobile bottom tabs: the rail's phone counterpart. Tabs open the sidebar as
-// a full-screen sheet filtered to a category; Home/More are shortcuts. ---
+// --- the account row (bottom of the sidebar) ---
+function closeAccountMenu() {
+  const m = $("#account-menu"); if (m) m.classList.add("hidden");
+  const b = $("#account-who"); if (b) b.setAttribute("aria-expanded", "false");
+}
+function toggleAccountMenu() {
+  const m = $("#account-menu"); if (!m) return;
+  const show = m.classList.contains("hidden");
+  m.classList.toggle("hidden", !show);
+  const b = $("#account-who"); if (b) b.setAttribute("aria-expanded", show ? "true" : "false");
+}
+
+// --- phones: bottom tabs + the "More" sheet ---
 function _isMobile() { return window.matchMedia("(max-width: 820px)").matches; }
-function closeMobileSidebar() { const a = $("#app"); if (a) a.classList.remove("sidebar-open"); updateMobileTabs(); }
-function openMobileSidebar(view) {
-  const a = $("#app"); if (!a) return;
-  if (view) setNavView(view);
-  a.classList.add("sidebar-open");
-  updateMobileTabs();
+function closeMoreSheet() {
+  const s = $("#more-sheet"); if (s) s.classList.add("hidden");
+  const b = document.querySelector('#mobile-tabs [data-mtab="more"]'); if (b) b.setAttribute("aria-expanded", "false");
 }
 function updateMobileTabs() {
-  const open = $("#app") && $("#app").classList.contains("sidebar-open");
+  const page = (state.route && state.route.page) || "home";
+  const key = page === "story" ? "stories" : page;
+  const sheetOpen = !$("#more-sheet").classList.contains("hidden");
   document.querySelectorAll("#mobile-tabs .mtab").forEach((t) => {
-    let on = false;
-    if (t.dataset.mview) on = open && state.navView === t.dataset.mview;
-    else if (t.dataset.mact === "more") on = open && state.navView === "all";
-    else if (t.dataset.mact === "home") on = !open;
+    const k = t.dataset.mtab;
+    const on = k === "more" ? (sheetOpen || ["images", "community", "preferences"].includes(key)) : k === key;
     t.classList.toggle("on", on);
   });
 }
 function wireMobileTabs() {
-  document.querySelectorAll("#mobile-tabs .mtab").forEach((t) => {
-    t.onclick = () => {
-      const openNow = $("#app").classList.contains("sidebar-open");
-      if (t.dataset.mview) {
-        (openNow && state.navView === t.dataset.mview) ? closeMobileSidebar() : openMobileSidebar(t.dataset.mview);
-      } else if (t.dataset.mact === "more") {
-        (openNow && state.navView === "all") ? closeMobileSidebar() : openMobileSidebar("all");
-      } else if (t.dataset.mact === "home") {
-        closeMobileSidebar();
-        const hb = $("#home-btn"); if (hb && !hb.classList.contains("hidden")) hb.click();
-      }
-    };
-  });
-  // Picking something from a list on mobile closes the sheet so the chat shows.
-  const sb = $("#sidebar");
-  if (sb) sb.addEventListener("click", (e) => {
-    if (_isMobile() && e.target.closest(".list-item, .story-card, .char-card, .starter-card"))
-      setTimeout(closeMobileSidebar, 90);
+  const more = document.querySelector('#mobile-tabs [data-mtab="more"]');
+  if (more) more.onclick = (e) => {
+    e.stopPropagation();
+    const s = $("#more-sheet"); const show = s.classList.contains("hidden");
+    s.classList.toggle("hidden", !show); more.setAttribute("aria-expanded", show ? "true" : "false");
+    updateMobileTabs();
+  };
+  const ms = $("#more-search"); if (ms) ms.onclick = () => { closeMoreSheet(); openCmdK(); };
+  document.addEventListener("click", (e) => {
+    const s = $("#more-sheet");
+    if (s && !s.classList.contains("hidden") && !s.contains(e.target) && !e.target.closest('[data-mtab="more"]')) { closeMoreSheet(); updateMobileTabs(); }
   });
   updateMobileTabs();
 }
-function wireRail() {
-  document.querySelectorAll("#rail .rail-ic").forEach((b) => {
-    b.onclick = () => {
-      if (b.dataset.view) return setNavView(b.dataset.view);
-      const act = b.dataset.act;
-      if (act === "home") { const hb = $("#home-btn"); if (hb && !hb.classList.contains("hidden")) hb.click(); }
-      else if (act === "images") { state.imagesEnabled ? openStudio() : showToast("Image generation isn't enabled yet."); }
-      else if (act === "community") { openCommunity(); }
-      else if (act === "help") { window.open("/help", "_blank", "noopener"); }
-    };
+
+// --- Preferences (step 1: one page of grouped settings; search arrives later) ---
+function renderPreferences(group) {
+  applyTheme(_theme());
+  applyPalette(_palette());
+  updateTtsBtn();
+  const acc = !!(state.accounts && state.me);
+  const admin = acc && state.me.role === "admin";
+  document.querySelectorAll("#page-preferences .accounts-only").forEach((el) => el.classList.toggle("hidden", !acc));
+  document.querySelectorAll("#page-preferences [data-admin-only]").forEach((el) => el.classList.toggle("hidden", !admin));
+  if (acc) {
+    const nm = $("#prefs-account-name"); if (nm) nm.textContent = "@" + state.me.username + (admin ? " · admin" : "");
+    const sub = $("#prefs-account-sub");
+    if (sub) sub.textContent = state.me.content_allowed ? "Intimate content: on (approved)" : "Intimate content: off until an admin approves it";
+  }
+  document.querySelectorAll(".prefs-jump [data-jump]").forEach((a) => a.classList.toggle("on", a.dataset.jump === group));
+  const target = group && $(`#prefs-${group}`);
+  const pg = $("#page-preferences");
+  if (target) target.scrollIntoView({ block: "start" }); else if (pg) pg.scrollTop = 0;
+}
+function wirePreferences() {
+  document.querySelectorAll("#prefs-theme [data-theme-opt]").forEach((b) => { b.onclick = () => setTheme(b.dataset.themeOpt); });
+  document.querySelectorAll("#prefs-palette .swatch").forEach((b) => { b.onclick = () => setPalette(b.dataset.palette); });
+  const on = (sel, fn) => { const el = $(sel); if (el) el.onclick = fn; };
+  on("#prefs-tts", () => setTts(!state.tts));
+  on("#prefs-voices", () => openVoicesModal());
+  on("#prefs-model-retry", () => refreshModels());
+  on("#prefs-profile", () => openProfile());
+  on("#prefs-notifs", () => openNotifications());
+  on("#prefs-people", () => openPeople());
+  on("#prefs-invite", () => createInviteFlow());
+  on("#prefs-admin", () => openAdmin());
+  on("#prefs-logout", async () => { try { await api.logout(); } catch {} location.reload(); });
+  on("#prefs-backup", () => window.open("/api/backup" + tokenQ(), "_blank"));
+  on("#prefs-import-story", () => $("#import-story-file").click());
+  on("#prefs-import-char", () => $("#import-file").click());
+  on("#prefs-shortcuts", () => showShortcuts());
+}
+
+function wireShell() {
+  window.addEventListener("hashchange", renderRoute);
+  const st = $("#ai-status"); if (st) st.onclick = () => navigate("#/preferences/model");
+  const who = $("#account-who"); if (who) who.onclick = (e) => { e.stopPropagation(); toggleAccountMenu(); };
+  const na = $("#nav-admin"); if (na) na.onclick = () => openAdmin();
+  const menu = $("#account-menu");
+  if (menu) menu.addEventListener("click", (e) => { if (e.target.closest("button")) closeAccountMenu(); });
+  document.addEventListener("click", (e) => {
+    const m = $("#account-menu");
+    if (m && !m.classList.contains("hidden") && !m.contains(e.target) && !e.target.closest("#account-who")) closeAccountMenu();
   });
-  setNavView(state.navView || "chats");
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeAccountMenu(); closeMoreSheet(); } });
+  wirePreferences();
 }
 
 // --- Scene mode: a visual-novel view (big portrait + caption) over the chat ---
@@ -2340,23 +2448,66 @@ function wireScene() { const b = $("#scene-btn"); if (b) b.onclick = toggleScene
 
 // --- Command palette (Ctrl/Cmd+K): jump to any story, character, or action ---
 let _cmdkItems = [], _cmdkSel = 0;
+// Everything is reachable from here: every page and tab, every global action,
+// the open story's tools, and (below) every story and character by name.
 function _cmdkActions() {
+  const go = (h) => () => navigate(h);
   const A = [
-    { icon: "🏠", title: "Home", run: () => { const hb = $("#home-btn"); if (hb && !hb.classList.contains("hidden")) hb.click(); } },
-    { icon: "➕", title: "New character", run: () => openCharModal(null) },
-    { icon: "🖼️", title: "Image studio", run: () => (state.imagesEnabled ? openStudio() : showToast("Image generation isn't enabled yet.")) },
-    { icon: "🌐", title: "Community", run: () => openCommunity() },
-    { icon: "🎨", title: "Change appearance", run: () => toggleAppearancePop(true) },
-    { icon: "❓", title: "Help & guide", run: () => window.open("/help", "_blank", "noopener") },
+    { icon: "🏠", title: "Home", sub: "Go to", run: go("#/home") },
+    { icon: "📖", title: "Stories", sub: "Go to", run: go("#/stories") },
+    { icon: "🎭", title: "Characters", sub: "Go to", run: go("#/characters") },
+    { icon: "🙂", title: "Personas", sub: "Go to", run: go("#/characters/personas") },
+    { icon: "👪", title: "Groups", sub: "Go to", run: go("#/characters/groups") },
+    { icon: "🏰", title: "Worlds", sub: "Go to", run: go("#/worlds") },
+    { icon: "📦", title: "Items", sub: "Go to", run: go("#/worlds/items") },
+    { icon: "📍", title: "Places", sub: "Go to", run: go("#/worlds/places") },
+    { icon: "🌐", title: "Community", sub: "Go to", run: go("#/community") },
+    { icon: "⚙️", title: "Preferences", sub: "Go to", run: go("#/preferences") },
+    { icon: "🎨", title: "Appearance — theme & palette", sub: "Preferences", run: go("#/preferences/appearance") },
+    { icon: "🔊", title: "Voice — read aloud & voice library", sub: "Preferences", run: go("#/preferences/voice") },
+    { icon: "🧠", title: "Model & AI status", sub: "Preferences", run: go("#/preferences/model") },
+    { icon: "🌗", title: "Switch theme (system / dark / light)", sub: "Action", run: () => cycleTheme() },
+    { icon: state.tts ? "🔇" : "🔈", title: state.tts ? "Stop reading replies aloud" : "Read replies aloud", sub: "Action", run: () => setTts(!state.tts) },
+    { icon: "➕", title: "New character", sub: "Action", run: () => openCharModal(null) },
+    { icon: "👥", title: "New group scene", sub: "Action", run: () => openGroupModal() },
+    { icon: "🙂", title: "New persona", sub: "Action", run: () => openPersonaModal(null) },
+    { icon: "🏰", title: "New world", sub: "Action", run: () => openLoreModal(null) },
+    { icon: "📦", title: "New item", sub: "Action", run: () => openItemModal(null) },
+    { icon: "📍", title: "New place", sub: "Action", run: () => openLocationModal(null) },
+    { icon: "⬇", title: "Import a character card", sub: "Action", run: () => $("#import-file").click() },
+    { icon: "⬆", title: "Import a story", sub: "Action", run: () => $("#import-story-file").click() },
+    { icon: "💾", title: "Download a backup", sub: "Action", run: () => window.open("/api/backup" + tokenQ(), "_blank") },
+    { icon: "⌨️", title: "Keyboard shortcuts", sub: "Help", run: () => showShortcuts() },
+    { icon: "❓", title: "Help & guide", sub: "Help", run: () => window.open("/help", "_blank", "noopener") },
+    { icon: "🛡️", title: "Safety & support", sub: "Help", run: () => window.open("/safety", "_blank", "noopener") },
+    { icon: "💜", title: "Support LANTERN", sub: "Help", run: () => window.open("/donate", "_blank", "noopener") },
   ];
+  if (state.imagesEnabled) A.splice(8, 0, { icon: "🖼️", title: "Images", sub: "Go to", run: go("#/images") });
+  if (state.accounts && state.me) {
+    A.push({ icon: "👤", title: "Your profile", sub: "Account", run: () => openProfile() });
+    A.push({ icon: "🔔", title: "Notifications", sub: "Account", run: () => openNotifications() });
+    A.push({ icon: "🔍", title: "Find people", sub: "Account", run: () => openPeople() });
+    if (state.me.role === "admin") {
+      A.push({ icon: "🛠️", title: "Admin dashboard", sub: "Account", run: () => openAdmin() });
+      A.push({ icon: "🎟️", title: "Invite a tester", sub: "Account", run: () => createInviteFlow() });
+    }
+    A.push({ icon: "⎋", title: "Log out", sub: "Account", run: async () => { try { await api.logout(); } catch {} location.reload(); } });
+  }
   if (state.story) {
-    A.push({ icon: "🎬", title: "Toggle scene mode", run: () => toggleSceneMode() });
-    A.push({ icon: "📑", title: "Story context", run: () => toggleContext() });
+    A.unshift(
+      { icon: "📑", title: "Story context", sub: "This story", run: () => toggleContext() },
+      { icon: "🎬", title: "Toggle scene mode", sub: "This story", run: () => toggleSceneMode() },
+      { icon: "⚙", title: "Story settings", sub: "This story", run: () => openSettings() },
+      { icon: "🧠", title: "Memories", sub: "This story", run: () => openMemoryModal() },
+      { icon: "🎯", title: "Objectives", sub: "This story", run: () => openObjectivesModal() },
+      { icon: "🌿", title: "Branches", sub: "This story", run: () => openBranchModal() },
+      { icon: "📓", title: "Save chapter", sub: "This story", run: () => { const b = $("#chapter-btn"); if (b) b.click(); } },
+    );
   }
   return A;
 }
 function _cmdkIndex() {
-  const items = _cmdkActions().map((a) => ({ icon: a.icon, title: a.title, sub: "Action", run: a.run }));
+  const items = _cmdkActions().map((a) => ({ icon: a.icon, title: a.title, sub: a.sub || "Action", run: a.run }));
   (state.characters || []).forEach((ch) =>
     items.push({ icon: ch.avatar_image ? "🎭" : (ch.avatar || "🎭"), title: ch.name, sub: "Start a chat", run: () => startStoryWith(ch) }));
   (state.stories || []).forEach((s) =>
@@ -2718,6 +2869,7 @@ function setAiStatus(ok, sub) {
   const el = $("#ai-status");
   if (el) { el.classList.toggle("online", !!ok); el.classList.toggle("offline", !ok); }
   const s = $("#ai-status-sub"); if (s) s.textContent = sub;
+  const ps = $("#prefs-model-status"); if (ps) ps.textContent = (ok ? "● " : "○ ") + sub;
 }
 
 async function refreshModels() {
@@ -2760,10 +2912,7 @@ function handleImportFile(file) {
 // ---------- community sharing center ----------
 let _communityCards = [];
 
-async function openCommunity() {
-  $("#community-modal").classList.remove("hidden");
-  await loadCommunity();
-}
+async function openCommunity() { navigate("#/community"); }
 
 async function loadCommunity() {
   const grid = $("#community-grid");
@@ -3024,19 +3173,20 @@ async function generateImageB64(promptText) {
 }
 function applyImagesEnabled() {
   const d = state.imagesEnabled ? "" : "none";
-  ["#c-avatar-gen", "#pe-photo-gen", "#studio-btn"].forEach((s) => { const el = $(s); if (el) el.style.display = d; });
+  ["#c-avatar-gen", "#pe-photo-gen"].forEach((s) => { const el = $(s); if (el) el.style.display = d; });
+  // The Images destination only shows when the server can generate.
+  document.querySelectorAll('[data-nav="images"], [data-more="images"]').forEach((el) =>
+    el.classList.toggle("hidden", !state.imagesEnabled));
 }
 
-// --- image studio (free-prompt generation + personal gallery) ---
+// --- image studio (free-prompt generation + personal gallery) — now the Images page ---
 const studio = { aspect: { w: 768, h: 768 }, busy: false };
 
 function openStudio() {
   if (!state.imagesEnabled) { showToast("Image generation isn't enabled yet."); return; }
-  $("#studio-modal").classList.remove("hidden");
-  $("#studio-prompt").focus();
-  renderGallery();
+  navigate("#/images");
 }
-function closeStudio() { $("#studio-modal").classList.add("hidden"); }
+function closeStudio() { /* the studio is a page now; nothing to close */ }
 
 async function renderGallery() {
   const grid = $("#studio-gallery");
@@ -3283,18 +3433,12 @@ function bindModal(id, closeIds) {
 function init() {
   $("#model-select").addEventListener("change", (e) => { state.model = e.target.value; prefs.model = e.target.value; });
   $("#retry-ollama").addEventListener("click", (e) => { e.preventDefault(); refreshModels(); });
-  $("#home-btn").addEventListener("click", goHome);
 
-  // text-to-speech toggle
+  // text-to-speech toggle (also in Preferences › Voice)
   try { state.tts = localStorage.getItem("rp_tts") === "1"; } catch { state.tts = false; }
   updateTtsBtn();
   if (!ttsAvailable()) $("#tts-btn").classList.add("hidden");
-  $("#tts-btn").onclick = () => {
-    state.tts = !state.tts;
-    try { localStorage.setItem("rp_tts", state.tts ? "1" : "0"); } catch {}
-    if (!state.tts) stopSpeaking();
-    updateTtsBtn();
-  };
+  $("#tts-btn").onclick = () => setTts(!state.tts);
   setupTtsControls();
   // Discover whether the operator set up server-side cloned voices, then reveal
   // those controls (and the read-aloud toggle) once we know.
@@ -3320,33 +3464,15 @@ function init() {
   $("#backup-btn").onclick = () => window.open("/api/backup" + tokenQ(), "_blank");
   $("#story-search").addEventListener("input", (e) => { state.storyQuery = e.target.value; renderStories(); });
   try { state.activeWorld = localStorage.getItem("rp-world") || ""; } catch {}
-  { const wsel = $("#world-select"); if (wsel) wsel.addEventListener("change", () => {
+  // The world filter appears on each page it narrows; every copy drives the same state.
+  document.querySelectorAll(".world-select").forEach((wsel) => wsel.addEventListener("change", () => {
     state.activeWorld = wsel.value;
     try { localStorage.setItem("rp-world", wsel.value); } catch {}
     renderStories(); renderCharacters(); renderPersonas(); renderItems(); renderGroups(); renderLocations();
-  }); }
-  $("#theme-btn").addEventListener("click", cycleTheme);
-  $("#shortcuts-btn").addEventListener("click", showShortcuts);
+  }));
+  // Theme + palette now live in Preferences › Appearance.
   applyTheme(_theme());
-  setupCollapsibles();   // fold/unfold sidebar sections (remembers state)
-  // Appearance picker (palette / background switcher).
   applyPalette(_palette());
-  const _appBtn = $("#appearance-btn");
-  if (_appBtn) _appBtn.addEventListener("click", (e) => { e.stopPropagation(); toggleAppearancePop(); });
-  document.querySelectorAll("#appearance-pop .swatch").forEach((b) => {
-    b.addEventListener("click", () => setPalette(b.dataset.palette));
-  });
-  document.addEventListener("click", (e) => {
-    const pop = $("#appearance-pop");
-    if (!pop || pop.classList.contains("hidden")) return;
-    if (!pop.contains(e.target) && !(_appBtn && _appBtn.contains(e.target))) toggleAppearancePop(false);
-  });
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") {
-      const pop = $("#appearance-pop");
-      if (pop && !pop.classList.contains("hidden")) toggleAppearancePop(false);
-    }
-  });
   $("#impersonate-btn").addEventListener("click", impersonate);
   $("#c-generate").addEventListener("click", generateCharacter);
 
@@ -3438,11 +3564,10 @@ function init() {
   };
   $("#char-export").onclick = () => { if (state.editingCharId) window.open(`/api/characters/${state.editingCharId}/export${tokenQ()}`, "_blank"); };
   $("#char-share").onclick = openPublishModal;
-  // community sharing center
-  $("#community-btn").addEventListener("click", openCommunity);
+  // the app shell (router, nav, account menu, Preferences) + the community page
+  wireShell();
   wireStudio();
   wireContext();
-  wireRail();
   wireScene();
   wireMobileTabs();
   wireCmdK();
@@ -3451,7 +3576,6 @@ function init() {
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
   }
-  $("#community-close").onclick = () => $("#community-modal").classList.add("hidden");
   $("#community-refresh").onclick = loadCommunity;
   { const cs = $("#community-search"); if (cs) cs.addEventListener("input", renderCommunityCards); }
   ["#community-sort", "#community-genre", "#community-nsfw"].forEach((s) => {
@@ -3595,8 +3719,6 @@ function init() {
   bindModal("#profile-edit-modal", ["#pe-cancel"]);
   bindModal("#follow-list-modal", ["#follow-list-close"]);
   const _pfBtn = $("#profile-btn"); if (_pfBtn) _pfBtn.onclick = () => openProfile();
-  const _accWho = $("#account-who");
-  if (_accWho) { _accWho.style.cursor = "pointer"; _accWho.title = "Your profile"; _accWho.onclick = () => openProfile(); }
   const _peSave = $("#pe-save"); if (_peSave) _peSave.onclick = saveProfile;
   const _pePwSave = $("#pe-pw-save");
   if (_pePwSave) _pePwSave.onclick = async () => {
@@ -3807,7 +3929,7 @@ async function loadInitialData() {
   refreshNotifBadge();     // background: light up the 🔔 badge if anything's waiting
   api.imagesStatus().then((s) => { state.imagesEnabled = !!s.enabled; applyImagesEnabled(); }).catch(() => {});
   await Promise.all([refreshCharacters(), refreshStories(), refreshPersonas(), refreshLorebooks(), refreshItems(), refreshGroups(), refreshLocations(), refreshStarters()]);
-  renderHub();
+  await renderRoute();   // land on whatever page the URL names (default: Home)
 }
 
 // ---------- accounts (dormant unless the server has LANTERN_ACCOUNTS on) ----------
@@ -3873,14 +3995,24 @@ async function submitAuth() {
 
 function updateAccountBar() {
   const bar = $("#account-bar"); if (!bar) return;
+  const na = $("#nav-admin");
   if (state.accounts && state.me) {
     bar.classList.remove("hidden");
     const isAdmin = state.me.role === "admin";
-    $("#account-who").textContent = state.me.username + (isAdmin ? " · admin" : "");
+    const name = state.me.display_name || state.me.username || "";
+    const nm = $("#account-name"); if (nm) nm.textContent = name + (isAdmin ? " · admin" : "");
+    const av = $("#account-avatar");
+    if (av) {
+      const photo = state.me.avatar_image;
+      if (photo) av.innerHTML = `<img src="${escapeHtml(photo)}" alt="" />`;
+      else av.textContent = (name.trim()[0] || "?").toUpperCase();
+    }
     const ib = $("#invite-btn"); if (ib) ib.style.display = isAdmin ? "" : "none";
     const ab = $("#admin-btn"); if (ab) ab.style.display = isAdmin ? "" : "none";
+    if (na) na.classList.toggle("hidden", !isAdmin);
   } else {
     bar.classList.add("hidden");
+    if (na) na.classList.add("hidden");
   }
 }
 

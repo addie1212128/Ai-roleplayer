@@ -3,6 +3,31 @@
 LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod via the
 SSH tunnel, built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## Shipped 2026-12-23 — REDESIGN STEP 1: APP SHELL (NOT deployed yet)
+Spec: the "LANTERN redesign spec" artifact (research + wireframes + 6-step plan). Step 1 =
+the shell; steps 2–6 (Home, Chat, Library pages, Preferences+Memory, Art+phones) to come,
+each ending with side-by-side screenshots vs the owner's mockups before the next starts.
+- **Labeled sidebar** `#nav` (replaces the icon rail + the 7-list sidebar): brand + "AI
+  Roleplay Companion", Home/Stories/Characters/Worlds/Images/Community, Preferences, Admin
+  (admins), live `#ai-status` card (→ Preferences › Model), account row (`#account-who` →
+  `#account-menu`: profile, find people, invite, admin, log out) + 🔔 `#notif-btn`.
+  Collapses to a 76px icon rail at 821–1199px; hidden on phones (bottom tabs + `#more-sheet`).
+- **Pages + hash router** (`renderRoute`/`navigate`/`syncStoryRoute` in app.js): `#/home`,
+  `#/stories`, `#/characters[/personas|/groups]`, `#/worlds[/items|/places]`, `#/images`
+  (the old studio modal), `#/community` (the old modal), `#/preferences[/<group>]`,
+  `#/story/<id>` (the chat, `#chat-pane`). Back/Forward + deep links work; leaving a story
+  closes it (aborts a stream). All list/button IDs kept, so old wiring still works.
+- **Header diet**: Home/Theme/Look/Community/Images/Help/Support/Shortcuts left the chat
+  header (now nav, Preferences, ⌘K). Story tools stay until step 3.
+- **Preferences page**: Appearance (theme seg + palette swatches), Voice (read-aloud switch,
+  voice library), Model (status + `#model-select`), Account, Data, Help.
+- **Tokens** (end of style.css): legacy vars (--bg/--panel/--text/--muted) re-pointed at the
+  new ramp and stay the source of truth (palettes + light theme keep working); new aliases
+  --surface-0..3, --ink/-2/-3, --line, --violet/-ink, spacing, radii, --font-ui (Inter),
+  --font-display (Cormorant Garamond), --font-story (EB Garamond, for step 3).
+- ⌘K reaches every page/tab/action + the open story's tools; cards are keyboard-reachable;
+  card actions moved to a hover/focus toolbar.
+
 ## Shipped 2026-12-23 — SAFETY FLOOR (step 0 of the redesign plan; NOT deployed yet)
 All the platform rules live in **`app/safety.py`** (one place to audit). Suite green (662).
 - **Image guardrails** — every generated image (avatar ✨, profile ✨, Image Studio) goes

@@ -8,7 +8,7 @@
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' fill='none'><path d='M13 4h6M16 4v3M9 25h14' stroke='%239a6cf5' stroke-width='2' stroke-linecap='round'/><path d='M10 10c0-1.5 2.7-3 6-3s6 1.5 6 3v12c0 1.5-2.7 3-6 3s-6-1.5-6-3V10z' stroke='%239a6cf5' stroke-width='2'/><path d='M16 11c2.2 1.6 2.2 5.4 0 7-2.2-1.6-2.2-5.4 0-7z' fill='%23e8b06a'/></svg>" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=EB+Garamond:ital,wght@0,400;0,500;1,400&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/static/style.css" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <meta name="theme-color" content="#0c0a16" />
@@ -26,6 +26,22 @@
   </script>
 </head>
 <body>
+  <!-- Line icons for the app shell (nav, tabs, account) -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+    <symbol id="ic-home" viewBox="0 0 24 24"><path d="M3.5 10.5 12 3.5l8.5 7V20a1 1 0 0 1-1 1H15v-6H9v6H4.5a1 1 0 0 1-1-1z"/></symbol>
+    <symbol id="ic-book" viewBox="0 0 24 24"><path d="M3.5 5.5c2.8-1 5.6-1 8.5.8v13c-2.9-1.8-5.7-1.8-8.5-.8zM20.5 5.5c-2.8-1-5.6-1-8.5.8v13c2.9-1.8 5.7-1.8 8.5-.8z"/></symbol>
+    <symbol id="ic-users" viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3.2"/><path d="M3 20c.4-3.4 3-5.5 6-5.5s5.6 2.1 6 5.5"/><circle cx="17" cy="9.5" r="2.4"/><path d="M16 14.6c2.6.2 4.4 2 4.8 4.9"/></symbol>
+    <symbol id="ic-tower" viewBox="0 0 24 24"><path d="M5 21V9.5L3.5 8V3.5h2.6v2h2.2v-2h2.2v2h2.2v-2h2.2v2h2.2v-2h2.6V8L19 9.5V21z"/><path d="M10 21v-4.2a2 2 0 0 1 4 0V21"/></symbol>
+    <symbol id="ic-image" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="10" r="1.8"/><path d="m20.5 16-4.6-4.6L7 19.5"/></symbol>
+    <symbol id="ic-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.4 3.6 5.2 3.6 8.5S14.4 18.1 12 20.5C9.6 18.1 8.4 15.3 8.4 12S9.6 5.9 12 3.5z"/></symbol>
+    <symbol id="ic-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.3M12 18.2v2.3M3.5 12h2.3M18.2 12h2.3M6 6l1.6 1.6M16.4 16.4 18 18M6 18l1.6-1.6M16.4 7.6 18 6"/></symbol>
+    <symbol id="ic-shield" viewBox="0 0 24 24"><path d="M12 3.5 5 6.5v5c0 4.3 2.9 7.6 7 9 4.1-1.4 7-4.7 7-9v-5z"/></symbol>
+    <symbol id="ic-bell" viewBox="0 0 24 24"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z"/><path d="M10 21h4"/></symbol>
+    <symbol id="ic-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="ic-dots" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/><circle cx="18.5" cy="12" r="1.3" fill="currentColor"/></symbol>
+    <symbol id="ic-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol>
+    <symbol id="ic-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+  </svg>
   <div id="toast" class="toast hidden"></div>
 
   <!-- landing page + login / signup gate (shown when logged out in accounts mode) -->
@@ -79,206 +95,277 @@
   </div>
 
   <div id="app">
-    <!-- Primary icon rail -->
-    <nav id="rail" aria-label="Primary navigation">
-      <div class="rail-logo" title="LANTERN">🏮</div>
-      <button class="rail-ic" data-act="home" title="Home"><span class="ri">🏠</span><em>Home</em></button>
-      <button class="rail-ic" data-view="chats" title="Your stories"><span class="ri">💬</span><em>Chats</em></button>
-      <button class="rail-ic" data-view="cast" title="Characters, personas &amp; groups"><span class="ri">🎭</span><em>Cast</em></button>
-      <button class="rail-ic" data-view="worlds" title="Worlds, items &amp; places"><span class="ri">🌍</span><em>Worlds</em></button>
-      <button class="rail-ic" data-act="images" title="Image studio"><span class="ri">🖼️</span><em>Images</em></button>
-      <button class="rail-ic" data-act="community" title="Community"><span class="ri">🌐</span><em>Hub</em></button>
-      <span class="rail-sp"></span>
-      <button class="rail-ic" data-act="help" title="Help &amp; guide"><span class="ri">❓</span><em>Help</em></button>
-    </nav>
-    <!-- Sidebar -->
-    <aside id="sidebar">
-      <div class="brand">
-        <span class="brand-logo"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M13 4h6M16 4v3M9 25h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M10 10c0-1.5 2.7-3 6-3s6 1.5 6 3v12c0 1.5-2.7 3-6 3s-6-1.5-6-3V10z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M16 11c2.2 1.6 2.2 5.4 0 7-2.2-1.6-2.2-5.4 0-7z" fill="var(--gold)"/></svg></span>
-        <span class="brand-name">LANTERN</span>
+    <!-- Primary navigation: a labeled sidebar of destinations (collapses to icons
+         under 1200px; phones use the bottom tabs instead). -->
+    <nav id="nav" aria-label="Primary">
+      <a class="nav-brand" href="#/home" title="LANTERN — Home"><span class="brand-logo"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M13 4h6M16 4v3M9 25h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M10 10c0-1.5 2.7-3 6-3s6 1.5 6 3v12c0 1.5-2.7 3-6 3s-6-1.5-6-3V10z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M16 11c2.2 1.6 2.2 5.4 0 7-2.2-1.6-2.2-5.4 0-7z" fill="var(--gold)"/></svg></span><span class="nav-brand-text"><b>LANTERN</b><em>AI Roleplay Companion</em></span></a>
+      <div class="nav-items">
+        <a class="nav-item" href="#/home" data-nav="home" title="Home"><svg class="ic" aria-hidden="true"><use href="#ic-home"/></svg><span>Home</span></a>
+        <a class="nav-item" href="#/stories" data-nav="stories" title="Stories"><svg class="ic" aria-hidden="true"><use href="#ic-book"/></svg><span>Stories</span></a>
+        <a class="nav-item" href="#/characters" data-nav="characters" title="Characters"><svg class="ic" aria-hidden="true"><use href="#ic-users"/></svg><span>Characters</span></a>
+        <a class="nav-item" href="#/worlds" data-nav="worlds" title="Worlds"><svg class="ic" aria-hidden="true"><use href="#ic-tower"/></svg><span>Worlds</span></a>
+        <a class="nav-item" href="#/images" data-nav="images" title="Images"><svg class="ic" aria-hidden="true"><use href="#ic-image"/></svg><span>Images</span></a>
+        <a class="nav-item" href="#/community" data-nav="community" title="Community"><svg class="ic" aria-hidden="true"><use href="#ic-globe"/></svg><span>Community</span></a>
+        <div class="nav-sep" role="separator"></div>
+        <a class="nav-item" href="#/preferences" data-nav="preferences" title="Preferences"><svg class="ic" aria-hidden="true"><use href="#ic-gear"/></svg><span>Preferences</span></a>
+        <button type="button" class="nav-item hidden" id="nav-admin" title="Admin dashboard"><svg class="ic" aria-hidden="true"><use href="#ic-shield"/></svg><span>Admin</span></button>
       </div>
-
+      <div class="nav-spacer"></div>
+      <button type="button" id="ai-status" class="ai-status" title="AI status — open Preferences › Model"><span class="dot"></span><span class="ai-status-text"><b>Local AI</b><span id="ai-status-sub">Connecting…</span></span><svg class="ic ai-chev" aria-hidden="true"><use href="#ic-chevron"/></svg></button>
       <div id="account-bar" class="account-bar hidden">
-        <span id="account-who" class="account-who"></span>
-        <span class="account-actions">
-          <button id="notif-btn" class="mini" title="Notifications" style="position:relative">🔔<span id="notif-badge" class="notif-badge hidden"></span></button>
-          <button id="profile-btn" class="mini" title="Your profile">👤</button>
-          <button id="people-btn" class="mini" title="Find people">🔍</button>
-          <button id="admin-btn" class="mini" title="Admin dashboard" style="display:none">🛠️</button>
-          <button id="invite-btn" class="mini" title="Create an invite code for a tester">🎟️</button>
-          <button id="logout-btn" class="mini" title="Log out">⎋</button>
-        </span>
-      </div>
-
-      <div id="world-switch" class="world-switch hidden">
-        <select id="world-select" title="Switch worlds — show one world at a time"></select>
-      </div>
-
-      <div class="section-label" data-sec="stories">
-        Your Stories
-        <span>
-          <button id="import-story-btn" class="mini" title="Import a story (.json)">⬆</button>
-          <button id="backup-btn" class="mini" title="Download a backup of everything">💾</button>
-        </span>
-      </div>
-      <input id="story-search" class="story-search" type="search" placeholder="Search stories…" />
-      <div id="story-tags" class="tag-bar hidden"></div>
-      <div id="story-list" class="list"></div>
-
-      <div class="section-label" data-sec="characters">
-        Characters
-        <span>
-          <button id="new-group-btn" class="mini" title="Start a group scene">👥</button>
-          <button id="import-char-btn" class="mini" title="Import Tavern card (.json/.png)">⬇</button>
-          <button id="new-char-btn" class="mini" title="Create character">+</button>
-        </span>
-      </div>
-      <div id="character-list" class="list"></div>
-
-      <div class="section-label" data-sec="personas">
-        Personas <button id="new-persona-btn" class="mini" title="Create persona">+</button>
-      </div>
-      <div id="persona-list" class="list"></div>
-
-      <div class="section-label" data-sec="worlds">
-        Worlds <button id="new-lore-btn" class="mini" title="Create a world">+</button>
-      </div>
-      <div id="lore-list" class="list"></div>
-
-      <div class="section-label" data-sec="items">
-        Items <button id="new-item-btn" class="mini" title="Create an item">+</button>
-      </div>
-      <div id="item-list" class="list"></div>
-
-      <div class="section-label" data-sec="groups">
-        Groups <button id="new-sgroup-btn" class="mini" title="Create a social group">+</button>
-      </div>
-      <div id="group-list" class="list"></div>
-
-      <div class="section-label" data-sec="locations">
-        Places <button id="new-location-btn" class="mini" title="Create a location/place">+</button>
-      </div>
-      <div id="location-list" class="list"></div>
-
-      <div class="sidebar-footer">
-        <div id="ai-status" class="ai-status">
-          <span class="dot"></span>
-          <div class="ai-status-text"><b>Local AI</b><span id="ai-status-sub">Connecting…</span></div>
+        <button type="button" id="account-who" class="acct-btn" aria-haspopup="menu" aria-expanded="false" title="Account"><span id="account-avatar" class="acct-av" aria-hidden="true"></span><span id="account-name" class="acct-name"></span><svg class="ic" aria-hidden="true"><use href="#ic-dots"/></svg></button>
+        <button type="button" id="notif-btn" class="nav-icon" title="Notifications" aria-label="Notifications"><svg class="ic" aria-hidden="true"><use href="#ic-bell"/></svg><span id="notif-badge" class="notif-badge hidden"></span></button>
+        <div id="account-menu" class="acct-menu hidden" role="menu">
+          <button type="button" id="profile-btn" role="menuitem">Your profile</button>
+          <button type="button" id="people-btn" role="menuitem">Find people</button>
+          <button type="button" id="invite-btn" role="menuitem">Invite a tester</button>
+          <button type="button" id="admin-btn" role="menuitem" style="display:none">Admin dashboard</button>
+          <button type="button" id="logout-btn" role="menuitem">Log out</button>
         </div>
-        <label class="field">
-          <span>Model</span>
-          <select id="model-select"></select>
-        </label>
-        <div class="hint" id="model-hint"></div>
       </div>
-      <input id="import-file" type="file" accept=".json,.png" class="hidden" />
-      <input id="import-story-file" type="file" accept=".json" class="hidden" />
-      <input id="avatar-file" type="file" accept="image/*" class="hidden" />
-      <input id="s-bg-file" type="file" accept="image/*" class="hidden" />
-      <datalist id="world-options"></datalist>
-      <datalist id="folder-options"></datalist>
-    </aside>
+    </nav>
 
-    <!-- Main chat area -->
-    <main id="chat-pane">
-      <header id="chat-header">
-        <div id="chat-title">
-          <span id="active-avatar">🎭</span>
-          <div class="chat-title-text">
-            <span id="active-name">Pick a character to begin</span>
-            <span id="active-sub" class="active-sub"></span>
+    <main id="main">
+      <section class="page" data-page="home" id="page-home" aria-label="Home">
+        <div id="hub" class="hub"></div>
+      </section>
+
+      <section class="page hidden" data-page="stories" id="page-stories" aria-labelledby="h-stories">
+        <div class="page-wrap">
+          <header class="page-head"><h1 id="h-stories">Stories</h1><span id="stories-count" class="page-count"></span><span class="page-head-sp"></span>
+            <button id="import-story-btn" class="ghost" title="Import a story (.json)">Import</button>
+            <button id="backup-btn" class="ghost" title="Download a backup of everything">Backup</button>
+            <a class="btn primary" href="#/characters" title="Pick a character to start a new story">New story</a>
+          </header>
+          <div class="page-tools">
+            <input id="story-search" class="story-search" type="search" placeholder="Search stories…" />
+            <label class="world-switch hidden"><span>World</span><select class="world-select" title="Show one world at a time"></select></label>
+          </div>
+          <div id="story-tags" class="tag-bar hidden"></div>
+          <div id="story-list" class="list page-list"></div>
+        </div>
+      </section>
+
+      <section class="page hidden" data-page="characters" id="page-characters" aria-labelledby="h-characters">
+        <div class="page-wrap">
+          <header class="page-head"><h1 id="h-characters">Characters</h1><span class="page-head-sp"></span>
+            <span class="page-actions" data-tab-actions="characters"><button id="new-group-btn" class="ghost" title="Start a group scene">Group scene</button><button id="import-char-btn" class="ghost" title="Import Tavern card (.json/.png)">Import card</button><button id="new-char-btn" class="primary" title="Create character">Create</button></span>
+            <span class="page-actions hidden" data-tab-actions="personas"><button id="new-persona-btn" class="primary" title="Create persona">New persona</button></span>
+            <span class="page-actions hidden" data-tab-actions="groups"><button id="new-sgroup-btn" class="primary" title="Create a social group">New group</button></span>
+          </header>
+          <div class="tabs" role="tablist"><a role="tab" href="#/characters" data-tab="characters">Characters</a><a role="tab" href="#/characters/personas" data-tab="personas">Personas</a><a role="tab" href="#/characters/groups" data-tab="groups">Groups</a></div>
+          <div class="page-tools">
+            <label class="world-switch hidden"><span>World</span><select class="world-select" title="Show one world at a time"></select></label>
+          </div>
+          <div class="tab-panel" data-panel="characters"><div id="character-list" class="list page-list"></div></div>
+          <div class="tab-panel hidden" data-panel="personas"><div id="persona-list" class="list page-list"></div></div>
+          <div class="tab-panel hidden" data-panel="groups"><div id="group-list" class="list page-list"></div></div>
+        </div>
+      </section>
+
+      <section class="page hidden" data-page="worlds" id="page-worlds" aria-labelledby="h-worlds">
+        <div class="page-wrap">
+          <header class="page-head"><h1 id="h-worlds">Worlds</h1><span class="page-head-sp"></span>
+            <span class="page-actions" data-tab-actions="worlds"><button id="new-lore-btn" class="primary" title="Create a world">New world</button></span>
+            <span class="page-actions hidden" data-tab-actions="items"><button id="new-item-btn" class="primary" title="Create an item">New item</button></span>
+            <span class="page-actions hidden" data-tab-actions="places"><button id="new-location-btn" class="primary" title="Create a location/place">New place</button></span>
+          </header>
+          <div class="tabs" role="tablist"><a role="tab" href="#/worlds" data-tab="worlds">Worlds</a><a role="tab" href="#/worlds/items" data-tab="items">Items</a><a role="tab" href="#/worlds/places" data-tab="places">Places</a></div>
+          <div class="page-tools">
+            <label class="world-switch hidden"><span>World</span><select class="world-select" title="Show one world at a time"></select></label>
+          </div>
+          <div class="tab-panel" data-panel="worlds"><div id="lore-list" class="list page-list"></div></div>
+          <div class="tab-panel hidden" data-panel="items"><div id="item-list" class="list page-list"></div></div>
+          <div class="tab-panel hidden" data-panel="places"><div id="location-list" class="list page-list"></div></div>
+        </div>
+      </section>
+
+      <section class="page hidden" data-page="images" id="page-images" aria-labelledby="h-images">
+        <div class="page-wrap">
+          <header class="page-head"><h1 id="h-images">Images</h1></header>
+          <p class="page-lede">Describe anything — a scene, a character, a story moment, an item — and generate an image. Creations are saved below, private to your account.</p>
+          <div class="studio-compose">
+            <textarea id="studio-prompt" rows="3" placeholder="A moonlit castle courtyard in the rain, two figures sheltering under a glowing lantern, cinematic, highly detailed…" autocomplete="off"></textarea>
+            <div class="studio-presets" id="studio-presets">
+              <button type="button" class="chip" data-add="photorealistic, 85mm photo, natural lighting, sharp focus">📷 Realistic</button>
+              <button type="button" class="chip" data-add="anime style, cel shaded, vibrant colors, detailed">🎌 Anime</button>
+              <button type="button" class="chip" data-add="oil painting, textured brushwork, classical">🖌️ Oil paint</button>
+              <button type="button" class="chip" data-add="epic fantasy concept art, highly detailed, dramatic">🐉 Fantasy</button>
+              <button type="button" class="chip" data-add="cinematic lighting, dramatic, film still, moody">🎬 Cinematic</button>
+              <button type="button" class="chip" data-add="soft watercolor, delicate washes, dreamy">💧 Watercolor</button>
+              <button type="button" class="chip" data-add="character portrait, bust shot, detailed face, soft light">👤 Portrait</button>
+            </div>
+            <div class="studio-controls">
+              <div class="studio-aspect" id="studio-aspect">
+                <button type="button" class="chip active" data-w="768" data-h="768">▢ Square</button>
+                <button type="button" class="chip" data-w="640" data-h="960">▯ Portrait</button>
+                <button type="button" class="chip" data-w="960" data-h="640">▭ Landscape</button>
+              </div>
+              <span class="spacer"></span>
+              <button id="studio-advanced-toggle" class="ghost mini" type="button">Advanced ▾</button>
+              <button id="studio-generate" class="primary">✨ Generate</button>
+            </div>
+            <div id="studio-advanced" class="studio-advanced hidden">
+              <label class="field"><span>Negative prompt <em>(what to avoid)</em></span><input id="studio-negative" type="text" placeholder="blurry, extra fingers, text, watermark, deformed" autocomplete="off" /></label>
+              <label class="field narrow"><span>Steps <em>(detail vs speed)</em></span><input id="studio-steps" type="number" min="1" max="50" placeholder="30" /></label>
+              <label class="field narrow"><span>Seed <em>(same seed + prompt = same image)</em></span><input id="studio-seed" type="number" placeholder="random" /></label>
+            </div>
+            <div id="studio-status" class="studio-status hint"></div>
+          </div>
+          <div id="studio-gallery" class="studio-gallery"></div>
+          <div id="studio-empty" class="hint hidden" style="text-align:center;padding:18px">No images yet — write a prompt above and hit <b>Generate</b>.</div>
+        </div>
+      </section>
+
+      <section class="page hidden" data-page="community" id="page-community" aria-labelledby="h-community">
+        <div class="page-wrap">
+          <header class="page-head"><h1 id="h-community">Community</h1></header>
+          <p class="page-lede">Browse characters &amp; worlds other players have shared. <b>Clone</b> one to copy it into your account, then start a story. Everything here is player-made — please <b>report</b> anything that breaks the rules.</p>
+          <div class="community-bar">
+            <input id="community-search" type="text" placeholder="Search cards…" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" />
+            <select id="community-sort" title="Sort">
+              <option value="trending">🔥 Trending</option>
+              <option value="new">🆕 Newest</option>
+              <option value="cloned">⇩ Most cloned</option>
+            </select>
+            <select id="community-genre" title="Genre"><option value="">All genres</option></select>
+            <label class="inline" style="gap:6px"><input type="checkbox" id="community-nsfw" style="width:auto" /> 18+</label>
+            <span class="spacer"></span>
+            <button id="community-refresh" class="ghost">↻</button>
+          </div>
+          <div id="community-grid" class="hub-grid community-grid"></div>
+          <div id="community-empty" class="hint hidden" style="text-align:center; padding:24px">No cards shared yet — be the first! Open a character and hit “Share to community”.</div>
+        </div>
+      </section>
+
+      <section class="page hidden" data-page="preferences" id="page-preferences" aria-labelledby="h-preferences">
+        <div class="page-wrap prefs-wrap">
+          <header class="page-head"><h1 id="h-preferences">Preferences</h1></header>
+          <nav class="prefs-jump" aria-label="Preference groups"><a href="#/preferences/appearance" data-jump="appearance">Appearance</a><a href="#/preferences/voice" data-jump="voice">Voice</a><a href="#/preferences/model" data-jump="model">Model</a><a href="#/preferences/account" data-jump="account" class="accounts-only">Account</a><a href="#/preferences/data" data-jump="data">Data</a><a href="#/preferences/help" data-jump="help">Help</a></nav>
+          <div class="prefs">
+            <section class="prefs-group" id="prefs-appearance" data-group="appearance"><h2>Appearance</h2>
+              <div class="set-row"><div class="set-lab"><b>Theme</b><span>Follow your device, or choose</span></div><div class="set-ctl"><div class="seg" id="prefs-theme" role="radiogroup" aria-label="Theme"><button type="button" role="radio" data-theme-opt="system">System</button><button type="button" role="radio" data-theme-opt="dark">Dark</button><button type="button" role="radio" data-theme-opt="light">Light</button></div></div></div>
+              <div class="set-row"><div class="set-lab"><b>Palette</b><span><span id="prefs-palette-name">Candlelight</span></span></div><div class="set-ctl"><div class="swatches" id="prefs-palette" role="group" aria-label="Palette"><button type="button" class="swatch" data-palette="violet" title="Candlelight" aria-label="Candlelight" aria-pressed="false"><span class="dot" style="background:#9a6cf5"></span></button><button type="button" class="swatch" data-palette="ocean" title="Abyssal" aria-label="Abyssal" aria-pressed="false"><span class="dot" style="background:#3fb8d4"></span></button><button type="button" class="swatch" data-palette="ember" title="Ember" aria-label="Ember" aria-pressed="false"><span class="dot" style="background:#f5744c"></span></button><button type="button" class="swatch" data-palette="forest" title="Verdant" aria-label="Verdant" aria-pressed="false"><span class="dot" style="background:#4fc98a"></span></button><button type="button" class="swatch" data-palette="wasteland" title="Wasteland" aria-label="Wasteland" aria-pressed="false"><span class="dot" style="background:#b7d13f"></span></button><button type="button" class="swatch" data-palette="rose" title="Rosewood" aria-label="Rosewood" aria-pressed="false"><span class="dot" style="background:#f25c9c"></span></button></div></div></div>
+            </section>
+            <section class="prefs-group" id="prefs-voice" data-group="voice"><h2>Voice</h2>
+              <div class="set-row"><div class="set-lab"><b>Read replies aloud</b><span>Speak each new reply in the character's voice</span></div><div class="set-ctl"><button type="button" id="prefs-tts" class="switch" role="switch" aria-checked="false" aria-label="Read replies aloud"><span></span></button></div></div>
+              <div class="set-row"><div class="set-lab"><b>Voice library</b><span>Cloned voices you can give characters</span></div><div class="set-ctl"><button type="button" id="prefs-voices" class="ghost">Manage voices</button></div></div>
+            </section>
+            <section class="prefs-group" id="prefs-model" data-group="model"><h2>Model</h2>
+              <div class="set-row"><div class="set-lab"><b>Status</b><span><span id="prefs-model-status">Connecting…</span></span></div><div class="set-ctl"><button type="button" id="prefs-model-retry" class="ghost">Check again</button></div></div>
+              <div class="set-row"><div class="set-lab"><b>Roleplay model</b><span><span id="model-hint"></span></span></div><div class="set-ctl"><select id="model-select" aria-label="Roleplay model"></select></div></div>
+            </section>
+            <section class="prefs-group accounts-only" id="prefs-account" data-group="account"><h2>Account</h2>
+              <div class="set-row"><div class="set-lab"><b><span id="prefs-account-name">Your account</span></b><span><span id="prefs-account-sub"></span></span></div><div class="set-ctl"><button type="button" id="prefs-profile" class="ghost">Your profile</button></div></div>
+              <div class="set-row"><div class="set-lab"><b>Notifications</b><span>Follows, favorites and clones</span></div><div class="set-ctl"><button type="button" id="prefs-notifs" class="ghost">Open</button></div></div>
+              <div class="set-row"><div class="set-lab"><b>Find people</b><span>Follow other players</span></div><div class="set-ctl"><button type="button" id="prefs-people" class="ghost">Search</button></div></div>
+              <div class="set-row" data-admin-only><div class="set-lab"><b>Invite a tester</b><span>Copy a single-use invite code</span></div><div class="set-ctl"><button type="button" id="prefs-invite" class="ghost">Create invite</button></div></div>
+              <div class="set-row" data-admin-only><div class="set-lab"><b>Admin dashboard</b><span>Safety queue, testers and messages</span></div><div class="set-ctl"><button type="button" id="prefs-admin" class="ghost">Open</button></div></div>
+              <div class="set-row"><div class="set-lab"><b>Log out</b><span>Sign out on this device</span></div><div class="set-ctl"><button type="button" id="prefs-logout" class="ghost">Log out</button></div></div>
+            </section>
+            <section class="prefs-group" id="prefs-data" data-group="data"><h2>Data</h2>
+              <div class="set-row"><div class="set-lab"><b>Download a backup</b><span>Everything you've made, as one file</span></div><div class="set-ctl"><button type="button" id="prefs-backup" class="ghost">Download</button></div></div>
+              <div class="set-row"><div class="set-lab"><b>Import a story</b><span>A story you exported from LANTERN (.json)</span></div><div class="set-ctl"><button type="button" id="prefs-import-story" class="ghost">Import</button></div></div>
+              <div class="set-row"><div class="set-lab"><b>Import a character card</b><span>Tavern / SillyTavern cards (.json or .png)</span></div><div class="set-ctl"><button type="button" id="prefs-import-char" class="ghost">Import</button></div></div>
+            </section>
+            <section class="prefs-group" id="prefs-help" data-group="help"><h2>Help</h2>
+              <div class="set-row"><div class="set-lab"><b>Guide</b><span>How everything in LANTERN works</span></div><div class="set-ctl"><a class="btn ghost" href="/help" target="_blank" rel="noopener">Open guide</a></div></div>
+              <div class="set-row"><div class="set-lab"><b>Keyboard shortcuts</b><span>Press ? in a story, or Ctrl/⌘ K anywhere</span></div><div class="set-ctl"><button type="button" id="prefs-shortcuts" class="ghost">Show</button></div></div>
+              <div class="set-row"><div class="set-lab"><b>Safety &amp; support</b><span>Crisis lines, our rules, and image removal requests</span></div><div class="set-ctl"><a class="btn ghost" href="/safety" target="_blank" rel="noopener">Open</a></div></div>
+              <div class="set-row"><div class="set-lab"><b>Support LANTERN</b><span>Help keep the servers running</span></div><div class="set-ctl"><a class="btn ghost" href="/donate" target="_blank" rel="noopener">Support</a></div></div>
+              <div class="set-row"><div class="set-lab"><b>Contact</b><span>Bugs, ideas or questions</span></div><div class="set-ctl"><a class="btn ghost" href="/contact" target="_blank" rel="noopener">Write to us</a></div></div>
+              <div class="set-row"><div class="set-lab"><b>Terms</b><span>The LANTERN user agreement</span></div><div class="set-ctl"><a class="btn ghost" href="/terms" target="_blank" rel="noopener">Read</a></div></div>
+            </section>
           </div>
         </div>
-        <div class="header-actions">
-          <button id="home-btn" class="ghost hidden" title="Home — back to the hub">🏠</button>
-          <span id="ctx-meter" class="ctx-meter hidden" title="Prompt tokens used of context window">ctx —</span>
-          <button id="theme-btn" class="ghost" title="Theme: system / dark / light">🌗 Auto</button>
-          <button id="appearance-btn" class="ghost" title="Appearance — change the background &amp; colors" aria-haspopup="true" aria-expanded="false">🎨 Look</button>
-          <button id="community-btn" class="ghost" title="Community — browse &amp; share story cards">🌐 Community</button>
-          <button id="studio-btn" class="ghost" title="Image studio — generate images from a prompt" style="display:none">🖼️ Images</button>
-          <button id="help-btn" class="ghost" title="Help &amp; guide" onclick="window.open('/help','_blank','noopener')">❓ Help</button>
-          <button id="support-btn" class="ghost" title="Support LANTERN" onclick="window.open('/donate','_blank','noopener')">💜 Support</button>
-          <button id="shortcuts-btn" class="ghost" title="Keyboard shortcuts">⌨️</button>
-          <button id="tts-btn" class="ghost" title="Read replies aloud">🔈 Off</button>
-          <button id="memory-btn" class="ghost hidden" title="Memories — what the bot remembers">🧠</button>
-          <button id="objectives-btn" class="ghost hidden" title="Objectives — goals the story drives toward">🎯</button>
-          <button id="chapter-btn" class="ghost hidden" title="Save chapter — export this session as a Markdown note (for Obsidian)">📓</button>
-          <button id="branch-btn" class="ghost hidden" title="Branches — save & restore alternate timelines">🌿</button>
-          <button id="settings-btn" class="ghost hidden" title="Story settings">⚙ Settings</button>
-          <button id="scene-btn" class="ghost hidden" title="Scene mode — visual-novel view" aria-pressed="false">🎬 Scene</button>
-          <button id="context-btn" class="ghost hidden" title="Story context — scene, bond, memory &amp; tools" aria-haspopup="true" aria-expanded="false">📑 Context</button>
-          <button id="edit-active-char" class="ghost hidden">Edit character</button>
+      </section>
+
+      <!-- The story (chat) view -->
+      <section id="chat-pane" class="page page-story hidden" data-page="story" aria-label="Story">
+        <header id="chat-header">
+          <div id="chat-title">
+            <span id="active-avatar">🎭</span>
+            <div class="chat-title-text">
+              <span id="active-name">Pick a character to begin</span>
+              <span id="active-sub" class="active-sub"></span>
+            </div>
+          </div>
+          <div class="header-actions">
+            <span id="ctx-meter" class="ctx-meter hidden" title="Prompt tokens used of context window">ctx —</span>
+            <button id="tts-btn" class="ghost" title="Read replies aloud">🔈 Off</button>
+            <button id="memory-btn" class="ghost hidden" title="Memories — what the bot remembers">🧠</button>
+            <button id="objectives-btn" class="ghost hidden" title="Objectives — goals the story drives toward">🎯</button>
+            <button id="chapter-btn" class="ghost hidden" title="Save chapter — export this session as a Markdown note (for Obsidian)">📓</button>
+            <button id="branch-btn" class="ghost hidden" title="Branches — save & restore alternate timelines">🌿</button>
+            <button id="settings-btn" class="ghost hidden" title="Story settings">⚙ Settings</button>
+            <button id="scene-btn" class="ghost hidden" title="Scene mode — visual-novel view" aria-pressed="false">🎬 Scene</button>
+            <button id="context-btn" class="ghost hidden" title="Story context — scene, bond, memory &amp; tools" aria-haspopup="true" aria-expanded="false">📑 Context</button>
+            <button id="edit-active-char" class="ghost hidden">Edit character</button>
+          </div>
+        </header>
+
+
+
+        <div id="messages" class="messages hidden">
+          <div id="empty-state" class="empty-state">
+            <div class="big">🎭</div>
+            <h2>Start a roleplay</h2>
+            <p>Choose a character on the left — or create/import one — to begin an
+            adventure. Your stories save automatically as you play.</p>
+            <button id="empty-new-char" class="primary">＋ Create a character</button>
+            <p class="hint">Tip: press <kbd>?</kbd> any time for keyboard shortcuts.</p>
+          </div>
         </div>
-      </header>
 
-      <!-- Appearance picker popover (palette / background switcher) -->
-      <div id="appearance-pop" class="appearance-pop hidden" role="dialog" aria-label="Appearance">
-        <h4>Background &amp; colors</h4>
-        <div class="appearance-swatches">
-          <button class="swatch" data-palette="violet" aria-pressed="true"><span class="dot" style="background:#9a6cf5"></span>Candlelight</button>
-          <button class="swatch" data-palette="ocean" aria-pressed="false"><span class="dot" style="background:#3fb8d4"></span>Abyssal</button>
-          <button class="swatch" data-palette="ember" aria-pressed="false"><span class="dot" style="background:#f5744c"></span>Ember</button>
-          <button class="swatch" data-palette="forest" aria-pressed="false"><span class="dot" style="background:#4fc98a"></span>Verdant</button>
-          <button class="swatch" data-palette="wasteland" aria-pressed="false"><span class="dot" style="background:#b7d13f"></span>Wasteland</button>
-          <button class="swatch" data-palette="rose" aria-pressed="false"><span class="dot" style="background:#f25c9c"></span>Rosewood</button>
+        <!-- Scene mode: visual-novel immersion (large portrait + caption) -->
+        <div id="scene-stage" class="scene-stage hidden" aria-hidden="true">
+          <div id="scene-bg" class="scene-bg"></div>
+          <div id="scene-portrait" class="scene-portrait"></div>
+          <div id="scene-caption" class="scene-caption"></div>
         </div>
-        <p class="hint">Pairs with the 🌗 light/dark toggle. Saved on this device.</p>
-      </div>
 
-      <div id="hub" class="hub"></div>
+        <div id="group-bar" class="group-bar hidden"></div>
 
-      <div id="messages" class="messages hidden">
-        <div id="empty-state" class="empty-state">
-          <div class="big">🎭</div>
-          <h2>Start a roleplay</h2>
-          <p>Choose a character on the left — or create/import one — to begin an
-          adventure. Your stories save automatically as you play.</p>
-          <button id="empty-new-char" class="primary">＋ Create a character</button>
-          <p class="hint">Tip: press <kbd>?</kbd> any time for keyboard shortcuts.</p>
+        <div id="an-bar" class="an-bar hidden">
+          <button id="rel-badge" type="button" class="rel-badge hidden" title="Relationship — click to adjust"></button>
+          <select id="mood-select" title="Current mood of the character">
+            <option value="">Mood…</option>
+            <option>Happy</option><option>Sad</option><option>Angry</option><option>Afraid</option>
+            <option>Confident</option><option>Nervous</option><option>Flirty</option><option>Playful</option>
+            <option>Focused</option><option>Tense</option><option>Embarrassed</option><option>Inspired</option>
+            <option>Energized</option><option>Calm</option><option>Suspicious</option><option>Heartbroken</option>
+          </select>
+          <input id="an-input" type="text" placeholder="Author's note — a private nudge sent near the end of the prompt (tone, pacing, what should happen next)…" />
         </div>
-      </div>
 
-      <!-- Scene mode: visual-novel immersion (large portrait + caption) -->
-      <div id="scene-stage" class="scene-stage hidden" aria-hidden="true">
-        <div id="scene-bg" class="scene-bg"></div>
-        <div id="scene-portrait" class="scene-portrait"></div>
-        <div id="scene-caption" class="scene-caption"></div>
-      </div>
-
-      <div id="group-bar" class="group-bar hidden"></div>
-
-      <div id="an-bar" class="an-bar hidden">
-        <button id="rel-badge" type="button" class="rel-badge hidden" title="Relationship — click to adjust"></button>
-        <select id="mood-select" title="Current mood of the character">
-          <option value="">Mood…</option>
-          <option>Happy</option><option>Sad</option><option>Angry</option><option>Afraid</option>
-          <option>Confident</option><option>Nervous</option><option>Flirty</option><option>Playful</option>
-          <option>Focused</option><option>Tense</option><option>Embarrassed</option><option>Inspired</option>
-          <option>Energized</option><option>Calm</option><option>Suspicious</option><option>Heartbroken</option>
-        </select>
-        <input id="an-input" type="text" placeholder="Author's note — a private nudge sent near the end of the prompt (tone, pacing, what should happen next)…" />
-      </div>
-
-      <!-- Safety floor: the crisis card (shown when the user's own words suggest
-           real distress) and the periodic "this is an AI" reminder. -->
-      <div id="safety-card" class="safety-card hidden" role="status" aria-live="polite">
-        <div class="sc-body"><b>Stepping out of the story for a moment.</b> If something real is weighing on you, you can call or text <b>988</b> (US), text <b>HOME</b> to <b>741741</b>, or find a free, confidential line near you at <a href="https://findahelpline.com" target="_blank" rel="noopener">findahelpline.com</a>.</div>
-        <div class="sc-acts">
-          <a class="sc-help" href="https://findahelpline.com" target="_blank" rel="noopener">Find support now</a>
-          <button id="safety-card-ok" type="button" class="ghost">I’m okay — back to the story</button>
+        <!-- Safety floor: the crisis card (shown when the user's own words suggest
+             real distress) and the periodic "this is an AI" reminder. -->
+        <div id="safety-card" class="safety-card hidden" role="status" aria-live="polite">
+          <div class="sc-body"><b>Stepping out of the story for a moment.</b> If something real is weighing on you, you can call or text <b>988</b> (US), text <b>HOME</b> to <b>741741</b>, or find a free, confidential line near you at <a href="https://findahelpline.com" target="_blank" rel="noopener">findahelpline.com</a>.</div>
+          <div class="sc-acts">
+            <a class="sc-help" href="https://findahelpline.com" target="_blank" rel="noopener">Find support now</a>
+            <button id="safety-card-ok" type="button" class="ghost">I’m okay — back to the story</button>
+          </div>
         </div>
-      </div>
-      <div id="ai-reminder" class="ai-reminder hidden" role="status" aria-live="polite">
-        <span id="ai-reminder-text"></span>
-        <button id="ai-reminder-ok" type="button" class="ghost">Got it</button>
-      </div>
-      <form id="composer" class="composer hidden">
-        <textarea id="input" rows="1" placeholder="Write your action or dialogue…  (Enter to send, Shift+Enter for a new line)"></textarea>
-        <button id="impersonate-btn" type="button" class="ghost" title="Suggest my reply (write my next line for me)">🪄</button>
-        <button id="send-btn" type="submit" class="primary">Send</button>
-        <button id="stop-btn" type="button" class="danger hidden">Stop</button>
-      </form>
+        <div id="ai-reminder" class="ai-reminder hidden" role="status" aria-live="polite">
+          <span id="ai-reminder-text"></span>
+          <button id="ai-reminder-ok" type="button" class="ghost">Got it</button>
+        </div>
+        <form id="composer" class="composer hidden">
+          <textarea id="input" rows="1" placeholder="Write your action or dialogue…  (Enter to send, Shift+Enter for a new line)"></textarea>
+          <button id="impersonate-btn" type="button" class="ghost" title="Suggest my reply (write my next line for me)">🪄</button>
+          <button id="send-btn" type="submit" class="primary">Send</button>
+          <button id="stop-btn" type="button" class="danger hidden">Stop</button>
+        </form>
+      </section>
     </main>
+
+    <input id="import-file" type="file" accept=".json,.png" class="hidden" />
+    <input id="import-story-file" type="file" accept=".json" class="hidden" />
+    <input id="avatar-file" type="file" accept="image/*" class="hidden" />
+    <input id="s-bg-file" type="file" accept="image/*" class="hidden" />
+    <datalist id="world-options"></datalist>
+    <datalist id="folder-options"></datalist>
   </div>
 
   <!-- Character editor modal -->
@@ -875,66 +962,7 @@
   </div>
 
   <!-- Community sharing center -->
-  <div id="community-modal" class="modal hidden">
-    <div class="modal-card wide">
-      <div class="modal-head"><h3>🌐 Community story cards</h3></div>
-      <p class="hint">Browse characters &amp; worlds other players have shared. <b>Clone</b> one to copy it into your account, then start a story. Everything here is player-made — please <b>report</b> anything that breaks the rules.</p>
-      <div class="community-bar">
-        <input id="community-search" type="text" placeholder="Search cards…" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" />
-        <select id="community-sort" title="Sort">
-          <option value="trending">🔥 Trending</option>
-          <option value="new">🆕 Newest</option>
-          <option value="cloned">⇩ Most cloned</option>
-        </select>
-        <select id="community-genre" title="Genre"><option value="">All genres</option></select>
-        <label class="inline" style="gap:6px"><input type="checkbox" id="community-nsfw" style="width:auto" /> 18+</label>
-        <span class="spacer"></span>
-        <button id="community-refresh" class="ghost">↻</button>
-      </div>
-      <div id="community-grid" class="hub-grid community-grid"></div>
-      <div id="community-empty" class="hint hidden" style="text-align:center; padding:24px">No cards shared yet — be the first! Open a character and hit “Share to community”.</div>
-      <div class="modal-actions"><span class="spacer"></span><button id="community-close" class="ghost">Close</button></div>
-    </div>
-  </div>
 
-  <!-- Image studio — free-prompt image generation + personal gallery -->
-  <div id="studio-modal" class="modal hidden">
-    <div class="modal-card wide">
-      <div class="modal-head"><h3>🖼️ Image studio</h3></div>
-      <p class="hint">Describe anything — a scene, a character, a story moment, an item — and generate an image. Creations are saved below, private to your account.</p>
-      <div class="studio-compose">
-        <textarea id="studio-prompt" rows="3" placeholder="A moonlit castle courtyard in the rain, two figures sheltering under a glowing lantern, cinematic, highly detailed…" autocomplete="off"></textarea>
-        <div class="studio-presets" id="studio-presets">
-          <button type="button" class="chip" data-add="photorealistic, 85mm photo, natural lighting, sharp focus">📷 Realistic</button>
-          <button type="button" class="chip" data-add="anime style, cel shaded, vibrant colors, detailed">🎌 Anime</button>
-          <button type="button" class="chip" data-add="oil painting, textured brushwork, classical">🖌️ Oil paint</button>
-          <button type="button" class="chip" data-add="epic fantasy concept art, highly detailed, dramatic">🐉 Fantasy</button>
-          <button type="button" class="chip" data-add="cinematic lighting, dramatic, film still, moody">🎬 Cinematic</button>
-          <button type="button" class="chip" data-add="soft watercolor, delicate washes, dreamy">💧 Watercolor</button>
-          <button type="button" class="chip" data-add="character portrait, bust shot, detailed face, soft light">👤 Portrait</button>
-        </div>
-        <div class="studio-controls">
-          <div class="studio-aspect" id="studio-aspect">
-            <button type="button" class="chip active" data-w="768" data-h="768">▢ Square</button>
-            <button type="button" class="chip" data-w="640" data-h="960">▯ Portrait</button>
-            <button type="button" class="chip" data-w="960" data-h="640">▭ Landscape</button>
-          </div>
-          <span class="spacer"></span>
-          <button id="studio-advanced-toggle" class="ghost mini" type="button">Advanced ▾</button>
-          <button id="studio-generate" class="primary">✨ Generate</button>
-        </div>
-        <div id="studio-advanced" class="studio-advanced hidden">
-          <label class="field"><span>Negative prompt <em>(what to avoid)</em></span><input id="studio-negative" type="text" placeholder="blurry, extra fingers, text, watermark, deformed" autocomplete="off" /></label>
-          <label class="field narrow"><span>Steps <em>(detail vs speed)</em></span><input id="studio-steps" type="number" min="1" max="50" placeholder="30" /></label>
-          <label class="field narrow"><span>Seed <em>(same seed + prompt = same image)</em></span><input id="studio-seed" type="number" placeholder="random" /></label>
-        </div>
-        <div id="studio-status" class="studio-status hint"></div>
-      </div>
-      <div id="studio-gallery" class="studio-gallery"></div>
-      <div id="studio-empty" class="hint hidden" style="text-align:center;padding:18px">No images yet — write a prompt above and hit <b>Generate</b>.</div>
-      <div class="modal-actions"><span class="spacer"></span><button id="studio-close" class="ghost">Close</button></div>
-    </div>
-  </div>
 
   <!-- Story-context drawer (slide-in): live scene HUD + per-story tools -->
   <div id="context-scrim" class="context-scrim" hidden></div>
@@ -951,14 +979,20 @@
     </div>
   </aside>
 
-  <!-- Mobile bottom tab bar (phones only) -->
+  <!-- Mobile bottom tab bar (phones only) + the "More" sheet -->
   <nav id="mobile-tabs" aria-label="Mobile navigation">
-    <button class="mtab" data-mact="home"><span class="mi">🏠</span><em>Home</em></button>
-    <button class="mtab" data-mview="chats"><span class="mi">💬</span><em>Chats</em></button>
-    <button class="mtab" data-mview="cast"><span class="mi">🎭</span><em>Cast</em></button>
-    <button class="mtab" data-mview="worlds"><span class="mi">🌍</span><em>Worlds</em></button>
-    <button class="mtab" data-mact="more"><span class="mi">☰</span><em>More</em></button>
+    <a class="mtab" href="#/home" data-mtab="home"><svg class="ic" aria-hidden="true"><use href="#ic-home"/></svg><em>Home</em></a>
+    <a class="mtab" href="#/stories" data-mtab="stories"><svg class="ic" aria-hidden="true"><use href="#ic-book"/></svg><em>Stories</em></a>
+    <a class="mtab" href="#/characters" data-mtab="characters"><svg class="ic" aria-hidden="true"><use href="#ic-users"/></svg><em>Characters</em></a>
+    <a class="mtab" href="#/worlds" data-mtab="worlds"><svg class="ic" aria-hidden="true"><use href="#ic-tower"/></svg><em>Worlds</em></a>
+    <button type="button" class="mtab" data-mtab="more" aria-haspopup="menu" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#ic-menu"/></svg><em>More</em></button>
   </nav>
+  <div id="more-sheet" class="more-sheet hidden" role="menu" aria-label="More">
+    <a href="#/images" role="menuitem" data-more="images"><svg class="ic" aria-hidden="true"><use href="#ic-image"/></svg>Images</a>
+    <a href="#/community" role="menuitem"><svg class="ic" aria-hidden="true"><use href="#ic-globe"/></svg>Community</a>
+    <a href="#/preferences" role="menuitem"><svg class="ic" aria-hidden="true"><use href="#ic-gear"/></svg>Preferences</a>
+    <button type="button" id="more-search" role="menuitem"><svg class="ic" aria-hidden="true"><use href="#ic-search"/></svg>Search everything</button>
+  </div>
 
   <!-- First-run welcome -->
   <div id="welcome-modal" class="modal hidden">
