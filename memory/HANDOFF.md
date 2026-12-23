@@ -3,6 +3,43 @@
 LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod via the
 SSH tunnel, built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## Shipped 2026-12-23 — SAFETY FLOOR (step 0 of the redesign plan; NOT deployed yet)
+All the platform rules live in **`app/safety.py`** (one place to audit). Suite green (662).
+- **Image guardrails** — every generated image (avatar ✨, profile ✨, Image Studio) goes
+  through `_generate_safe_image` in main.py: prompts screened for minor-coded terms (LANTERN
+  draws NO minors, sexual or not) + real-person cues → **422 + logged** (admin sees them);
+  people framed as adults ("adult, 25 years old"); safety negatives prepended. The pod
+  (`scripts/pod_sd_server.py`) now runs a **CLIP output check** on every finished image →
+  HTTP 451 → 422 + logged. Fails closed (503) if the checker can't load.
+  Env on the pod: `LANTERN_SD_SAFETY` (default on), `LANTERN_SD_MINOR_THRESHOLD` (0.5),
+  `LANTERN_SD_SAFETY_MODEL` (openai/clip-vit-large-patch14). Optional operator name
+  blocklist: `data/safety_blocklist.txt` (one term per line).
+- **Adults-only rule** — `safety.PLATFORM_RULE` is appended to EVERY system prompt (in
+  `context.build_system_block`, so card overrides can't drop it). Characters: no numeric
+  age < 18; an Intimate section needs an adult age (number ≥ 18 or adult/ageless/
+  immortal/ancient); minor-sexualising terms refused. Enforced on create/update/import,
+  community publish AND clone. ⚠️ Existing intimate characters with no age can't be
+  re-saved until an age is set (chat still works; the message says exactly what to do).
+- **AI notice + crisis protocol** (NY GBL Art. 47 / CA SB 243) — "AI" chip in the chat
+  header, a notice at the top of every story (+ "may not be suitable for minors"), a
+  reminder every 3h of continuous chatting (sessionStorage). The USER's own words are
+  checked (`safety.detect_crisis`, intent-shaped phrases); on a hit the SSE stream emits
+  `{"safety":"crisis"}` → a gentle card (988 · text HOME to 741741 · findahelpline.com),
+  a one-turn "Safety note" system message, and ONLY an anonymous monthly count
+  (`_shared_safety_stats`). "I'm okay" sends `crisis_quiet` for the session.
+- **Public `/safety` page** — publishes the protocol, the hard lines, and the **TAKE IT
+  DOWN Act** removal form → `POST /api/takedown` (open, rate-limited, honeypot).
+- **Admin → Safety** (top of the Admin modal) — removal requests with a 48-hour clock;
+  🗑 removes a LANTERN image link (/images/, /avatars/, /pfp/) + every byte-identical copy
+  across all accounts (gallery docs + avatar links + profile photos cleaned up);
+  resolve/reject/reopen with a log; refused image requests; crisis-card count; whether
+  the pod's output check is on.
+**Deploy:** VPS first (usual pull + restart), THEN the pod — the pod setup fetches
+`pod_sd_server.py` from the live site: stop the running SD server, then
+`curl -s https://playlantern.world/pod/pod_sd_setup.sh | bash` (first start downloads
+CLIP ViT-L/14, ~1.7 GB, into the /workspace cache). Admin → Safety then reads "Image
+output check: on".
+
 ## Shipped 2026-12-22 — UI OVERHAUL (research-led, 8 phases; NOT deployed yet)
 Full redesign toward the premium mockups, after web research on Character.AI /
 SillyTavern / Marinara layouts. All committed/pushed to the branch; suite green

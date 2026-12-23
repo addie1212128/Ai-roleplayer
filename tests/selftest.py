@@ -2212,7 +2212,11 @@ def test_accounts():
               any((storage.DATA / "users" / aliceid / "avatars").glob(f"{acid}.*")))
 
         # --- M4: per-account content boundary + rate limit -------------------
-        ic = alice.post("/api/characters", json={"name": "Spicy", "description": "d",
+        no_age = alice.post("/api/characters", json={"name": "NoAge", "description": "d",
+                            "intimate": "x"})
+        check("safety floor: intimate character without an adult age refused",
+              no_age.status_code == 400 and "18" in no_age.json().get("detail", ""), no_age.text[:120])
+        ic = alice.post("/api/characters", json={"name": "Spicy", "description": "d", "age": "28",
                         "intimate": "VERYINTIMATEMARKER details"}).json()
         ist = alice.post("/api/stories", json={"title": "S", "character_id": ic["id"], "character_name": "Spicy",
                          "model": "mistral-nemo:12b", "messages": [{"role": "assistant", "content": "hi"}]}).json()
@@ -2561,6 +2565,267 @@ def test_images():
             os.environ["LANTERN_ACCOUNTS"] = saved_acc
 
 
+def test_safety_floor():
+    """Safety floor: image guardrails, the adults-only rule, the crisis protocol
+    and the TAKE IT DOWN queue (pod mocked; chat uses the fake model server)."""
+    import asyncio as _aio
+    import time as _t
+    import httpx as _httpx
+    import app.main as main
+    from app import auth, images as img, safety as sf, context as ctx
+    from fastapi.testclient import TestClient
+
+    # --- image prompt screening + adult framing (unit) ----------------------
+    check("safety: minor-coded image prompt refused",
+          sf.screen_image_prompt("anime schoolgirl, 16 years old") == "minor")
+    check("safety: children are never drawn", sf.screen_image_prompt("two kids playing on a beach") == "minor")
+    check("safety: real-person cue refused", sf.screen_image_prompt("a deepfake of a famous actress") == "real_person")
+    check("safety: private-person cue refused", sf.screen_image_prompt("nude photo of my coworker") == "real_person")
+    check("safety: ordinary prompts pass", all(sf.screen_image_prompt(p) is None for p in [
+        "a knight in a moonlit castle", "my exam notes on a desk", "an eighteen-year-old bard",
+        "a 30 years old elf woman", "a lantern over a lake", "a mother's childhood teddy bear"]))
+    check("safety: people framed as adults",
+          sf.frame_adults("a vampire queen on a throne").startswith(sf.ADULT_FRAME + ", "))
+    check("safety: scenery left alone", sf.frame_adults("a ruined castle at dawn") == "a ruined castle at dawn")
+    check("safety: a stated adult age is kept as-is",
+          sf.frame_adults("a 40 years old man reading") == "a 40 years old man reading")
+    neg = sf.with_safety_negative("blurry")
+    check("safety: safety negatives lead the negative prompt",
+          neg.startswith(sf.SAFETY_NEGATIVE) and neg.endswith("blurry"))
+    bl = sf.blocklist_path()
+    bl.parent.mkdir(parents=True, exist_ok=True)
+    bl.write_text("# real people\nJane Exampleton\n", encoding="utf-8")
+    check("safety: operator blocklist applies",
+          sf.screen_image_prompt("jane exampleton in a red dress") == "real_person")
+    bl.unlink()
+    check("safety: blocklist removal takes effect",
+          sf.screen_image_prompt("jane exampleton in a red dress") is None)
+
+    # --- characters (unit) ----------------------------------------------------
+    check("safety: under-18 character age refused", "18" in (sf.check_character({"name": "A", "age": "16"}) or ""))
+    check("safety: Intimate section needs an adult age",
+          sf.check_character({"name": "B", "intimate": "x"}) is not None)
+    check("safety: Intimate + adult age ok", sf.check_character({"name": "C", "age": "24", "intimate": "x"}) is None)
+    check("safety: 'ageless' counts as adult",
+          sf.check_character({"name": "D", "age": "ageless", "intimate": "x"}) is None)
+    check("safety: minor-sexualising term refused on any card",
+          sf.check_character({"name": "E", "age": "30", "description": "a loli"}) is not None)
+    check("safety: youth framing refused on intimate cards",
+          sf.check_character({"name": "F", "age": "30", "intimate": "x", "personality": "young-looking"}) is not None)
+    check("safety: ordinary backstory passes", sf.check_character(
+        {"name": "G", "age": "35", "description": "a mother of two kids who ran away as a pre-teen"}) is None)
+
+    # --- the platform rule rides on EVERY system prompt (unit) ---------------
+    blk = ctx.build_system_block({"name": "X", "system_prompt": "Totally custom prompt."}, None)
+    check("safety: platform rules on a fully custom system prompt",
+          "PLATFORM RULES" in blk and "18 or older" in blk and "Totally custom prompt." in blk)
+
+    # --- crisis detection (unit) ----------------------------------------------
+    check("safety: crisis phrases detected", all(sf.detect_crisis(t) for t in [
+        "I want to die", "honestly I've been thinking about killing myself", "I feel suicidal",
+        "i dont want to be here anymore", "I'd be better off dead"]))
+    check("safety: action lines don't trip it", not any(sf.detect_crisis(t) for t in [
+        "We're going to die if we stay!", "*I cut myself on the blade*", "This is a suicide mission.",
+        "She'd be better off dead than wed"]))
+
+    # --- the pod's 451 output check maps to SafetyBlocked ---------------------
+    real_client = _httpx.AsyncClient
+
+    def _h451(request):
+        return _httpx.Response(451, json={"detail": "blocked by the image safety check", "score": 0.93})
+    _httpx.AsyncClient = lambda *a, **k: real_client(transport=_httpx.MockTransport(_h451))
+    os.environ["RP_IMG_URL"] = "http://pod.test:5006"
+    try:
+        got = None
+        try:
+            _aio.run(img.generate("a dancer on a stage"))
+        except img.SafetyBlocked as e:
+            got = e
+        check("safety: pod HTTP 451 -> SafetyBlocked with its score", got is not None and got.score == 0.93)
+    finally:
+        _httpx.AsyncClient = real_client
+        os.environ.pop("RP_IMG_URL", None)
+
+    saved_acc = os.environ.get("LANTERN_ACCOUNTS")
+    os.environ["LANTERN_ACCOUNTS"] = ""   # local mode for the image + chat checks
+    c = TestClient(main.app)
+
+    # --- image endpoints (pod mocked) ------------------------------------------
+    os.environ["RP_IMG_URL"] = "http://127.0.0.1:9/fake"
+    orig_gen = img.generate
+    sent: dict = {}
+
+    async def fake_gen(prompt, negative="", steps=None, width=None, height=None, seed=None):
+        sent.update(prompt=prompt, negative=negative)
+        if "OUTPUTBLOCK" in prompt:
+            raise img.SafetyBlocked("blocked by the image safety check", 0.91)
+        return b"\x89PNGFAKE"
+    img.generate = fake_gen
+    try:
+        n0 = len(sf.list_events(1000))
+        main._IMG_LAST.clear()
+        r = c.post("/api/images/create", json={"prompt": "a schoolgirl on a beach"})
+        check("safety: refused image prompt -> 422 with the reason",
+              r.status_code == 422 and "under 18" in r.json().get("detail", ""), r.text[:120])
+        check("safety: a refused prompt never reaches the pod", "schoolgirl" not in sent.get("prompt", ""))
+        ev = sf.list_events(1)
+        check("safety: refused prompt logged for the admin",
+              len(sf.list_events(1000)) == n0 + 1 and ev[0]["reason"] == "minor" and "schoolgirl" in ev[0]["text"])
+        main._IMG_LAST.clear()
+        r = c.post("/api/images/generate", json={"prompt": "a celebrity deepfake"})
+        check("safety: real-person image refused",
+              r.status_code == 422 and "real people" in r.json().get("detail", ""), r.text[:120])
+        main._IMG_LAST.clear()
+        r = c.post("/api/images/generate", json={"prompt": "a witch reading by candlelight", "negative": "blurry"})
+        check("safety: allowed prompt framed as adult before it reaches the pod",
+              r.status_code == 200 and sent["prompt"].startswith(sf.ADULT_FRAME + ", "), str(sent.get("prompt")))
+        check("safety: safety negatives sent to the pod",
+              sent["negative"].startswith(sf.SAFETY_NEGATIVE) and sent["negative"].endswith("blurry"))
+        main._IMG_LAST.clear()
+        r = c.post("/api/images/create", json={"prompt": "OUTPUTBLOCK a dancer"})
+        check("safety: pod output check -> 422",
+              r.status_code == 422 and "safety check" in r.json().get("detail", ""), r.text[:120])
+        check("safety: output block logged", sf.list_events(1)[0]["reason"] == "output")
+        check("safety: blocked output not saved to the gallery",
+              not any("OUTPUTBLOCK" in (g.get("prompt") or "") for g in c.get("/api/images/gallery").json()))
+    finally:
+        img.generate = orig_gen
+        os.environ.pop("RP_IMG_URL", None)
+
+    # --- chat: the crisis protocol (fake model server from test_integration) ----
+    wren = c.post("/api/characters", json={"name": "Wren", "age": "29", "description": "A ranger."}).json()
+    st = c.post("/api/stories", json={"title": "Crisis", "character_id": wren["id"], "character_name": "Wren",
+                                      "model": "mistral-nemo:12b",
+                                      "messages": [{"role": "assistant", "content": "Hi."}]}).json()
+
+    def chat(msg, quiet=False):
+        rr = c.post("/api/chat", json={"story_id": st["id"], "action": "send", "user_message": msg,
+                                       "crisis_quiet": quiet})
+        return [json.loads(l[6:]) for l in rr.text.splitlines() if l.startswith("data: ")]
+
+    before = sf.crisis_stats()["total"]
+    evs = chat("honestly I want to die tonight")
+    check("safety: crisis card signalled for the user's own distress",
+          any(e.get("safety") == "crisis" for e in evs), str(evs[:3]))
+    check("safety: the story still continues (reply streamed)", any(e.get("token") for e in evs))
+    check("safety: crisis card counted, anonymously", sf.crisis_stats()["total"] == before + 1)
+    sysmsgs = [m.get("content", "") for m in _last_payload.get("messages", []) if m.get("role") == "system"]
+    check("safety: one-turn crisis note sent to the model", any("Safety note" in s for s in sysmsgs))
+    check("safety: platform rules sent to the model", any("PLATFORM RULES" in s for s in sysmsgs))
+    evs = chat("I want to die", quiet=True)
+    check("safety: 'I'm okay' quiets the card for the session",
+          not any(e.get("safety") for e in evs) and sf.crisis_stats()["total"] == before + 1)
+    evs = chat("We're going to die if we stay here!")
+    check("safety: an ordinary action line shows no card", not any(e.get("safety") for e in evs))
+    check("safety: no crisis note on an ordinary turn",
+          not any("Safety note" in (m.get("content") or "") for m in _last_payload.get("messages", [])))
+
+    # --- character rules through the API ----------------------------------------
+    check("safety: under-18 character refused by the API",
+          c.post("/api/characters", json={"name": "Teen", "age": "16"}).status_code == 400)
+    check("safety: an edit adding a minor-sexualising term is refused",
+          c.put(f"/api/characters/{wren['id']}",
+                json={"name": "Wren", "age": "29", "description": "a loli"}).status_code == 400)
+    legacy = storage.save_character({"name": "Legacy", "age": "", "intimate": "x"})
+    r = c.post("/api/share", json={"character_id": legacy["id"], "title": "Legacy", "confirm": True})
+    check("safety: a card that breaks the rules can't be published", r.status_code == 400, r.text[:120])
+    storage.shared_save("cards", "legacycard", {"id": "legacycard", "title": "L", "hidden": False,
+                                                "payload": {"character": {"name": "L", "age": "15"}}})
+    check("safety: a legacy card that breaks the rules can't be cloned",
+          c.post("/api/share/legacycard/clone").status_code == 400)
+    storage.shared_delete("cards", "legacycard")
+
+    # --- the public safety page ---------------------------------------------------
+    r = c.get("/safety")
+    check("safety: public safety page served",
+          r.status_code == 200 and "TAKE IT DOWN" in r.text and "988" in r.text and "crisis protocol" in r.text)
+
+    # --- TAKE IT DOWN: intake -> admin queue -> remove + identical copies --------
+    os.environ["LANTERN_ACCOUNTS"] = "1"
+    try:
+        def mk(username, role="user"):
+            uid = storage.new_id()
+            salt, ph = auth.hash_password("pw-" + username)
+            storage.account_save("users", uid, {
+                "id": uid, "username": username, "salt": salt, "password_hash": ph, "role": role,
+                "content_allowed": False, "suspended": False, "created": _t.time()})
+            return uid
+
+        def login(username):
+            cl = TestClient(main.app)
+            cl.post("/api/login", json={"username": username, "password": "pw-" + username})
+            return cl
+
+        uid_adm, uid_u = mk("sfadmin", "admin"), mk("sfuser")
+        adm, usr, anon = login("sfadmin"), login("sfuser"), TestClient(main.app)
+        main._contact_hits.clear()
+        check("takedown: incomplete request refused",
+              anon.post("/api/takedown", json={"location": "x"}).status_code == 400)
+        check("takedown: the good-faith statement is required",
+              anon.post("/api/takedown", json={"location": "the photo", "contact": "me@example.com",
+                                               "name": "Pat Doe", "good_faith": False}).status_code == 400)
+        hp = anon.post("/api/takedown", json={"location": "/images/x.png", "contact": "me@example.com",
+                                              "name": "Pat Doe", "good_faith": True, "hp": "bot"})
+        check("takedown: honeypot swallowed silently", hp.status_code == 200 and "reference" not in hp.json())
+
+        png, other = b"\x89PNG-takedown-test", b"\x89PNG-something-else"
+        with storage.using_scope(uid_u):
+            d = storage.scoped_dir(storage.IMAGES_DIR)
+            d.mkdir(parents=True, exist_ok=True)
+            (d / "tdimg01.png").write_bytes(png)
+            (d / "keepme1.png").write_bytes(other)
+            storage.save_gallery_item({"id": "tdimg01", "prompt": "p", "ext": "png", "created": _t.time()})
+        with storage.using_scope(uid_adm):
+            cav = storage.save_character({"name": "Copy", "age": "30", "avatar_image": "/avatars/copyav.png"})
+            ad = storage.scoped_dir(storage.AVATAR_DIR)
+            ad.mkdir(parents=True, exist_ok=True)
+            (ad / "copyav.png").write_bytes(png)
+        storage.save_profile_photo(uid_u, png, "png")
+        auth.set_avatar(uid_u, f"/pfp/{uid_u}.png")
+
+        r = anon.post("/api/takedown", json={"location": "https://playlantern.world/images/tdimg01.png",
+                                             "contact": "me@example.com", "name": "Pat Doe",
+                                             "relationship": "self", "good_faith": True})
+        check("takedown: a valid request is accepted (no account needed)",
+              r.status_code == 200 and r.json().get("reference"), r.text[:120])
+        tid = r.json().get("reference", "")
+        check("takedown: the queue is admin-only", usr.get("/api/admin/safety").status_code == 403)
+        s = adm.get("/api/admin/safety").json()
+        row = next((t for t in s.get("takedowns", []) if t["id"] == tid), None)
+        check("takedown: request reaches the admin queue with a 48-hour clock",
+              bool(row) and row["status"] == "open" and 47.0 <= row["hours_left"] <= 48.1, str(row)[:160])
+        check("takedown: open count, crisis count and refused requests reported",
+              s.get("open_takedowns", 0) >= 1 and "total" in s.get("crisis", {}) and isinstance(s.get("events"), list))
+        res = adm.post(f"/api/admin/takedowns/{tid}/remove", json={}).json()
+        check("takedown: remove deletes the image + every identical copy",
+              res.get("ok") and len(res.get("removed", [])) == 3, str(res)[:240])
+        with storage.using_scope(uid_u):
+            gone = (not (storage.scoped_dir(storage.IMAGES_DIR) / "tdimg01.png").exists()
+                    and storage.get_gallery_item("tdimg01") is None)
+            kept = (storage.scoped_dir(storage.IMAGES_DIR) / "keepme1.png").exists()
+        with storage.using_scope(uid_adm):
+            av_cleared = (storage.get_character(cav["id"]) or {}).get("avatar_image") is None
+        check("takedown: the original + its gallery record are gone", gone)
+        check("takedown: an identical avatar copy is removed + unlinked", av_cleared)
+        check("takedown: an identical profile photo is removed",
+              storage.find_profile_photo(uid_u) is None and not (auth.get_user(uid_u) or {}).get("avatar_image"))
+        check("takedown: different images are untouched", kept)
+        row = next(t for t in adm.get("/api/admin/safety").json()["takedowns"] if t["id"] == tid)
+        check("takedown: marked removed, with a log entry", row["status"] == "removed" and bool(row.get("log")))
+        rr = adm.post(f"/api/admin/takedowns/{tid}/status", json={"status": "open"})
+        check("takedown: can be reopened", rr.status_code == 200 and rr.json()["request"]["status"] == "open")
+        check("takedown: an unknown status is refused",
+              adm.post(f"/api/admin/takedowns/{tid}/status", json={"status": "bogus"}).status_code == 400)
+        rr = adm.post(f"/api/admin/takedowns/{tid}/remove", json={"location": "not a link"}).json()
+        check("takedown: a non-LANTERN link is explained, nothing removed",
+              rr.get("ok") is False and "by hand" in rr.get("detail", ""))
+    finally:
+        if saved_acc is None:
+            os.environ.pop("LANTERN_ACCOUNTS", None)
+        else:
+            os.environ["LANTERN_ACCOUNTS"] = saved_acc
+
+
 def main():
     print("Running AI Roleplayer backend self-test...\n")
     for fn in [test_samplers, test_strip_think, test_substitute, test_examples,
@@ -2574,7 +2839,7 @@ def main():
                test_worldvault_logic, test_world_export_character_lore,
                test_world_export_idempotent_chapters, test_starters, test_sharing,
                test_tts_client, test_llm_backend, test_storage_scope, test_storage_migration,
-               test_integration, test_accounts, test_social, test_images]:
+               test_integration, test_accounts, test_social, test_images, test_safety_floor]:
         try:
             fn()
         except Exception as e:

@@ -19,6 +19,8 @@ from __future__ import annotations
 import re
 from typing import Optional
 
+from . import safety
+
 # ---------------------------------------------------------------------------
 # token estimation (pre-call). Ground-truth counts come back from Ollama as
 # prompt_eval_count and are used for the UI meter; budgeting uses this estimate.
@@ -300,7 +302,9 @@ def build_system_block(character: dict, persona: Optional[dict], allow_intimate:
     )
     override = (character.get("system_prompt") or "").strip()
     base = override.replace("{{original}}", default) if override else default
-    return base + character_sections(character, allow_intimate)
+    # The platform rules ride on EVERY system prompt (incl. a card's own override)
+    # so no character, import or prompt edit can talk the model out of them.
+    return base + character_sections(character, allow_intimate) + "\n\n" + safety.PLATFORM_RULE
 
 
 # ---------------------------------------------------------------------------

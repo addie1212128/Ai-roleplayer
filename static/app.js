@@ -74,6 +74,9 @@ const api = {
   unblockUser: (u) => jsend(`/api/users/${encodeURIComponent(u)}/block`, "DELETE"),
   reportUser: (u, reason) => jsend(`/api/users/${encodeURIComponent(u)}/report`, "POST", { reason }),
   adminUserReports: () => jget("/api/admin/user-reports"),
+  adminSafety: () => jget("/api/admin/safety"),
+  takedownRemove: (id, location) => jsend(`/api/admin/takedowns/${encodeURIComponent(id)}/remove`, "POST", { location: location || "" }),
+  takedownStatus: (id, status, note) => jsend(`/api/admin/takedowns/${encodeURIComponent(id)}/status`, "POST", { status, note: note || "" }),
   notifications: () => jget("/api/notifications"),
   markNotifsRead: () => jsend("/api/notifications/read", "POST"),
   favorites: () => jget("/api/favorites"),
@@ -405,15 +408,28 @@ function setupTtsControls() {
 }
 
 // ---------- rendering: messages ----------
+// Safety floor: the "you're talking to an AI" notice at the top of every story
+// (New York's companion-AI law wants it at the start of each session; California
+// wants the "may not be suitable for minors" line on the platform).
+function aiNoticeHtml() {
+  if (!state.story) return "";
+  const char = currentCharacter();
+  const who = isGroupStory() ? "Everyone in this scene is an AI character"
+    : `${escapeHtml((char && char.name) || "This character")} is an AI character`;
+  return `<div class="ai-notice" role="note">${who}, not a person · Companion AI may not be suitable for minors · ` +
+    `<a href="/safety" target="_blank" rel="noopener">Safety &amp; support</a></div>`;
+}
+
 function renderMessages() {
   const box = $("#messages");
   box.innerHTML = "";
   const msgs = state.story ? state.story.messages : [];
   if (!msgs || msgs.length === 0) {
-    box.innerHTML = `<div class="empty-state"><div class="big">${avatarHtml(currentCharacter())}</div><h2>The scene is set</h2><p>Say or do something to begin.</p></div>`;
+    box.innerHTML = aiNoticeHtml() + `<div class="empty-state"><div class="big">${avatarHtml(currentCharacter())}</div><h2>The scene is set</h2><p>Say or do something to begin.</p></div>`;
     return;
   }
   const char = currentCharacter();
+  box.insertAdjacentHTML("afterbegin", aiNoticeHtml());
   msgs.forEach((m, i) => box.appendChild(buildBubble(m, i, char, i === msgs.length - 1)));
   scrollToBottom();
   if (sceneOn()) renderScene();   // keep the visual-novel caption in sync
@@ -570,10 +586,15 @@ function updateHeader() {
   $("#active-avatar").innerHTML = group ? "👥" : (char ? avatarHtml(char) : "🎭");
   $("#active-name").textContent = group ? (state.story.title || "Group scene")
     : (char ? char.name : (state.story ? state.story.title : "Pick a character to begin"));
-  const sub = $("#active-sub");
-  if (sub) sub.textContent = group ? "Group scene"
-    : (char ? String(char.traits || char.personality || char.description || "").replace(/\s+/g, " ").trim().slice(0, 90) : "");
   const open = !!state.story;
+  const sub = $("#active-sub");
+  if (sub) {
+    const subText = group ? "Group scene"
+      : (char ? String(char.traits || char.personality || char.description || "").replace(/\s+/g, " ").trim().slice(0, 90) : "");
+    // Safety floor: an always-visible "AI" label whenever a story is open.
+    sub.innerHTML = (open ? `<span class="ai-chip" title="LANTERN characters are AI, not people">AI</span> ` : "") + escapeHtml(subText);
+  }
+  if (!open) { const rem = $("#ai-reminder"); if (rem) rem.classList.add("hidden"); }
   $("#home-btn").classList.toggle("hidden", !open);
   $("#hub").classList.toggle("hidden", open);
   $("#messages").classList.toggle("hidden", !open);
@@ -639,9 +660,53 @@ function startEdit(i, bubble) {
   };
 }
 
+// ---------- safety floor: crisis card + periodic AI reminder ----------
+// sessionStorage only (per tab session); every access is guarded because it can
+// throw in private modes. Losing it just means the card/reminder can reappear.
+function _ss(k, v) {
+  try {
+    if (v === undefined) return sessionStorage.getItem(k);
+    if (v === null) sessionStorage.removeItem(k); else sessionStorage.setItem(k, v);
+  } catch { /* storage unavailable */ }
+  return null;
+}
+const AI_REMIND_MS = 3 * 60 * 60 * 1000;     // remind at least every 3 hours of chatting
+const AI_IDLE_RESET_MS = 30 * 60 * 1000;     // a 30-minute break starts a fresh stretch
+function crisisQuiet() { return _ss("rp-crisis-quiet") === "1"; }
+function showCrisisCard() { const c = $("#safety-card"); if (c) c.classList.remove("hidden"); }
+function hideCrisisCard(quiet) {
+  const c = $("#safety-card"); if (c) c.classList.add("hidden");
+  if (quiet) _ss("rp-crisis-quiet", "1");
+}
+function noteAiActivity() {
+  const now = Date.now();
+  const last = +(_ss("rp-ai-last") || 0);
+  if (!last || now - last > AI_IDLE_RESET_MS) _ss("rp-ai-since", String(now));
+  _ss("rp-ai-last", String(now));
+}
+function checkAiReminder() {
+  if (!state.story) return;
+  const now = Date.now();
+  const since = +(_ss("rp-ai-since") || 0), last = +(_ss("rp-ai-last") || 0);
+  if (!since || !last || now - last > AI_IDLE_RESET_MS) return;
+  if (now - since < AI_REMIND_MS) return;
+  const char = currentCharacter();
+  const who = isGroupStory() ? "everyone in this scene is an AI character"
+    : `${(char && char.name) || "this character"} is an AI character`;
+  $("#ai-reminder-text").textContent = `Reminder: ${who}, not a person. You've been chatting for a while — a break is always a good idea.`;
+  $("#ai-reminder").classList.remove("hidden");
+  _ss("rp-ai-since", String(now));   // the next reminder comes 3 hours from now
+}
+function wireSafetyFloor() {
+  const ok = $("#safety-card-ok"); if (ok) ok.onclick = () => hideCrisisCard(true);
+  const rok = $("#ai-reminder-ok"); if (rok) rok.onclick = () => $("#ai-reminder").classList.add("hidden");
+  setInterval(checkAiReminder, 60 * 1000);
+}
+
 // ---------- chat ----------
 async function chatAction(action, userText, charId, note) {
   if (!state.story || state.streaming) return;
+  noteAiActivity();
   if (!state.story.model) {
     await api.storyMeta(state.story.id, { model: state.model });
     state.story.model = state.model;
@@ -678,7 +743,7 @@ async function chatAction(action, userText, charId, note) {
   try {
     const resp = await fetch("/api/chat", {
       method: "POST", headers: authH({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ story_id: state.story.id, action, user_message: userText || null, char_id: charId || null, note: note || null, settings: {} }),
+      body: JSON.stringify({ story_id: state.story.id, action, user_message: userText || null, char_id: charId || null, note: note || null, settings: {}, crisis_quiet: crisisQuiet() }),
       signal: state.abort.signal,
     });
     if (!resp.ok) {
@@ -701,6 +766,7 @@ async function chatAction(action, userText, charId, note) {
         if (!line) continue;
         let obj; try { obj = JSON.parse(line); } catch { continue; }
         if (obj.token) { full += obj.token; tmpBubble.innerHTML = formatContent(stripThink(full)); scrollToBottom(); }
+        else if (obj.safety === "crisis") showCrisisCard();
         else if (obj.error) { errorMsg = obj.error; tmpBubble.classList.remove("cursor"); tmpBubble.innerHTML = formatContent("⚠️ " + obj.error); }
         else if (obj.done) {
           updateCtxMeter(obj.prompt_tokens, obj.num_ctx);
@@ -725,6 +791,7 @@ async function chatAction(action, userText, charId, note) {
     state.streaming = false; state.abort = null; toggleSendStop(false);
     await reloadStory();          // re-sync from the server (source of truth)
     refreshStories();
+    checkAiReminder();
     if (errorMsg) showToast("⚠️ " + errorMsg);
     // The server persists nothing on a failed OR stopped send, so give the
     // user their typed text back either way.
@@ -1358,7 +1425,12 @@ function renderCharacters() {
       onClick: () => startStoryWith(c),
       actions: [
         { label: c.pinned ? "★" : "☆", title: c.pinned ? "Unpin" : "Pin to top", cls: c.pinned ? "pin on" : "pin",
-          fn: async () => { await api.saveCharacter({ ...c, pinned: !c.pinned }); await refreshCharacters(); } },
+          fn: async () => {
+            // A character saved before the adults-only rule may need an age first — say so.
+            try { await api.saveCharacter({ ...c, pinned: !c.pinned }); }
+            catch (e) { showToast("⚠️ " + (e.message || "Couldn't pin")); }
+            await refreshCharacters();
+          } },
         { label: "✎", title: "Edit", fn: () => openCharModal(c) },
       ],
     }));
@@ -1750,6 +1822,13 @@ function updatePermTokens() {
 async function saveCharFromModal() {
   const name = $("#c-name").value.trim();
   if (!name) { alert("Give your character a name."); return; }
+  // Platform rule (mirrors the server): an Intimate section needs an adult age.
+  const ageVal = $("#c-age").value.trim();
+  if ($("#c-intimate").value.trim() && !/\d/.test(ageVal) && !/adult|ageless|immortal|ancient/i.test(ageVal)) {
+    alert(`Give ${name} an age of 18 or older (a number, like 24) to use the Intimate section.`);
+    const ageEl = $("#c-age"); const box = ageEl.closest("details"); if (box) box.open = true; ageEl.focus();
+    return;
+  }
   const ds = {};
   const dTemp = parseFloat($("#c-def-temp").value);
   if (!Number.isNaN(dTemp)) ds.temperature = dTemp;
@@ -3367,6 +3446,7 @@ function init() {
   wireScene();
   wireMobileTabs();
   wireCmdK();
+  wireSafetyFloor();
   { const wc = $("#welcome-close"); if (wc) wc.onclick = () => $("#welcome-modal").classList.add("hidden"); }
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
@@ -3817,7 +3897,86 @@ async function createInviteFlow() {
 async function openAdmin() {
   $("#admin-peek").classList.add("hidden");
   $("#admin-modal").classList.remove("hidden");
-  await Promise.all([renderAdminUsers(), renderAdminInvites(), renderAdminContacts(), renderAdminShare(), renderAdminUserReports()]);
+  await Promise.all([renderAdminSafety(), renderAdminUsers(), renderAdminInvites(), renderAdminContacts(), renderAdminShare(), renderAdminUserReports()]);
+}
+
+// Safety floor: TAKE IT DOWN requests (48-hour clock), refused image requests,
+// the anonymous crisis-card count, and whether the pod's output check is on.
+const _TD_LABEL = { open: "open", removed: "removed", resolved: "resolved", rejected: "rejected" };
+const _BLOCK_LABEL = { minor: "minor-coded", real_person: "real person", output: "output check" };
+async function renderAdminSafety() {
+  const box = $("#admin-takedowns"); const head = $("#admin-safety-head");
+  const st = $("#admin-safety-status"); const bl = $("#admin-blocked"); const blh = $("#admin-blocked-head");
+  if (!box) return;
+  box.textContent = "Loading…";
+  try {
+    const s = await api.adminSafety();
+    const open = s.open_takedowns || 0;
+    if (head) head.textContent = "Safety" + (open ? ` · ${open} removal request${open > 1 ? "s" : ""} open` : "");
+    const ic = s.image_check || {};
+    const check = !ic.enabled ? "Image generation is off."
+      : !ic.reachable ? "Image pod unreachable — output check unknown."
+      : ic.output_check ? `Image output check: on (threshold ${ic.threshold}).`
+      : "⚠️ Image output check: OFF — update the image server on the pod.";
+    if (st) st.textContent = `${check} Crisis cards shown: ${(s.crisis || {}).total || 0}.` +
+      (s.blocklist ? " Custom blocklist: on." : "");
+    const tds = s.takedowns || [];
+    box.innerHTML = tds.length ? "" : "No removal requests.";
+    tds.forEach((t) => {
+      const row = document.createElement("div");
+      row.className = "admin-row msg" + (t.status === "open" ? " unread" : "");
+      const when = t.created ? new Date(t.created * 1000).toLocaleString() : "";
+      const h = Number(t.hours_left);
+      const clock = t.status !== "open" ? "" : (h > 0 ? ` <span class="tag warn">${Math.floor(h)}h left</span>` : ' <span class="tag warn">OVERDUE</span>');
+      const log = (t.log || []).map((l) => `<div class="admin-row-sub">↳ ${escapeHtml(l.by || "")}: ${escapeHtml(l.what || "")}</div>`).join("");
+      row.innerHTML =
+        `<div class="admin-row-main"><b>${escapeHtml(t.name || "Request")}</b>` +
+        ` <span class="tag">${escapeHtml(_TD_LABEL[t.status] || t.status || "")}</span>${clock}` +
+        `<div class="admin-row-sub">${escapeHtml(t.relationship === "authorized" ? "for someone they represent" : "about themselves")} · ${escapeHtml(t.contact || "")}${when ? " · " + escapeHtml(when) : ""}</div>` +
+        `<div class="admin-msg-body">📍 ${escapeHtml(t.location || "")}${t.details ? "\n" + escapeHtml(t.details) : ""}</div>${log}</div>`;
+      const acts = document.createElement("div"); acts.className = "admin-row-acts";
+      const mk = (txt, title, fn) => { const b = document.createElement("button"); b.className = "mini"; b.textContent = txt; b.title = title; b.onclick = fn; acts.appendChild(b); };
+      if (t.status === "open") {
+        mk("🗑", "Remove the image + identical copies", async () => {
+          const isLink = /\/(images|avatars|pfp)\//i.test(t.location || "");
+          const loc = isLink ? "" : prompt("Paste the LANTERN image link to remove (it contains /images/, /avatars/ or /pfp/):", "");
+          if (!isLink && !loc) return;
+          try { const r = await api.takedownRemove(t.id, loc); showToast((r.ok ? "🗑 " : "⚠️ ") + (r.detail || "")); await renderAdminSafety(); }
+          catch (e) { showToast("⚠️ " + e.message); }
+        });
+        mk("✓", "Mark resolved (handled another way)", async () => {
+          const note = prompt("Optional note — what was done?", "") ?? null; if (note === null) return;
+          try { await api.takedownStatus(t.id, "resolved", note); await renderAdminSafety(); } catch (e) { showToast("⚠️ " + e.message); }
+        });
+        mk("✕", "Reject (not valid)", async () => {
+          const note = prompt("Why is it being rejected? (kept on the request)", ""); if (note === null) return;
+          try { await api.takedownStatus(t.id, "rejected", note); await renderAdminSafety(); } catch (e) { showToast("⚠️ " + e.message); }
+        });
+      } else {
+        mk("↺", "Reopen", async () => { try { await api.takedownStatus(t.id, "open", ""); await renderAdminSafety(); } catch (e) { showToast("⚠️ " + e.message); } });
+      }
+      if (t.contact && /@/.test(t.contact)) {
+        mk("✉", "Email the requester", () => {
+          window.location.href = "mailto:" + encodeURIComponent(t.contact) + "?subject=" + encodeURIComponent("LANTERN — your removal request " + t.id);
+        });
+      }
+      row.appendChild(acts);
+      box.appendChild(row);
+    });
+    const ev = s.events || [];
+    if (blh) blh.textContent = "Refused image requests" + (ev.length ? ` · ${ev.length}` : "");
+    if (bl) {
+      bl.innerHTML = ev.length ? "" : "None so far.";
+      ev.forEach((e) => {
+        const row = document.createElement("div"); row.className = "admin-row";
+        const when = e.created ? new Date(e.created * 1000).toLocaleString() : "";
+        row.innerHTML = `<div class="admin-row-main"><span class="tag warn">${escapeHtml(_BLOCK_LABEL[e.reason] || e.reason || "")}</span> ` +
+          `<b>@${escapeHtml(e.username || "local")}</b><div class="admin-row-sub">${escapeHtml(when)}</div>` +
+          `<div class="admin-msg-body">${escapeHtml(e.text || "")}</div></div>`;
+        bl.appendChild(row);
+      });
+    }
+  } catch (e) { box.textContent = "⚠️ " + e.message; }
 }
 
 async function renderAdminUserReports() {

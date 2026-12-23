@@ -50,6 +50,7 @@
         <li><span class="lp-ico">🌐</span><div><b>Community</b><p>Share and clone characters and worlds with other players.</p></div></li>
       </ul>
       <p class="lp-note">Invite-only · 18+ · runs on a privately hosted, fully fine-tuned model.</p>
+      <p class="lp-note">Every character is an AI, not a person. Companion AI may not be suitable for minors. <a href="/safety" target="_blank" rel="noopener">Safety &amp; support</a></p>
     </section>
     <form id="auth-form" class="auth-card">
       <div class="auth-brand">🏮 LANTERN</div>
@@ -258,6 +259,19 @@
         <input id="an-input" type="text" placeholder="Author's note — a private nudge sent near the end of the prompt (tone, pacing, what should happen next)…" />
       </div>
 
+      <!-- Safety floor: the crisis card (shown when the user's own words suggest
+           real distress) and the periodic "this is an AI" reminder. -->
+      <div id="safety-card" class="safety-card hidden" role="status" aria-live="polite">
+        <div class="sc-body"><b>Stepping out of the story for a moment.</b> If something real is weighing on you, you can call or text <b>988</b> (US), text <b>HOME</b> to <b>741741</b>, or find a free, confidential line near you at <a href="https://findahelpline.com" target="_blank" rel="noopener">findahelpline.com</a>.</div>
+        <div class="sc-acts">
+          <a class="sc-help" href="https://findahelpline.com" target="_blank" rel="noopener">Find support now</a>
+          <button id="safety-card-ok" type="button" class="ghost">I’m okay — back to the story</button>
+        </div>
+      </div>
+      <div id="ai-reminder" class="ai-reminder hidden" role="status" aria-live="polite">
+        <span id="ai-reminder-text"></span>
+        <button id="ai-reminder-ok" type="button" class="ghost">Got it</button>
+      </div>
       <form id="composer" class="composer hidden">
         <textarea id="input" rows="1" placeholder="Write your action or dialogue…  (Enter to send, Shift+Enter for a new line)"></textarea>
         <button id="impersonate-btn" type="button" class="ghost" title="Suggest my reply (write my next line for me)">🪄</button>
@@ -412,7 +426,7 @@
       </details>
       <details>
         <summary>Intimate / NSFW (optional) — 18+</summary>
-        <p class="hint">18+ only, and used only when a scene calls for it. Leave blank if not applicable.</p>
+        <p class="hint">18+ only, and used only when a scene calls for it. Leave blank if not applicable. To use it, give the character an <b>Age</b> of 18 or older (a number, like 24). Every LANTERN character is an adult.</p>
         <label class="field"><span>Intimate profile <em>(orientation, experience, turn-ons / turn-offs, boundaries)</em></span><textarea id="c-intimate" rows="3"></textarea></label>
       </details>
       <details open class="char-hard-limits">
@@ -816,6 +830,19 @@
   <div id="admin-modal" class="modal hidden">
     <div class="modal-card">
       <div class="modal-head"><h3>🛠️ Admin</h3></div>
+      <div class="admin-section">
+        <div class="admin-sec-head">
+          <h4 id="admin-safety-head">Safety</h4>
+          <button class="ghost" title="Open the public Safety &amp; support page" onclick="window.open('/safety','_blank','noopener')">🛡️ Public page ↗</button>
+        </div>
+        <div id="admin-safety-status" class="admin-safety-status"></div>
+        <h5 class="admin-sub-h">Removal requests (TAKE IT DOWN Act · 48-hour clock)</h5>
+        <div id="admin-takedowns" class="admin-list"></div>
+        <details class="admin-blocked">
+          <summary id="admin-blocked-head">Refused image requests</summary>
+          <div id="admin-blocked" class="admin-list"></div>
+        </details>
+      </div>
       <div class="admin-section">
         <div class="admin-sec-head">
           <h4>Testers</h4>

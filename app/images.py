@@ -21,6 +21,15 @@ _MIN_DIM, _MAX_DIM = 256, 1024
 _MAX_STEPS = 50
 
 
+class SafetyBlocked(Exception):
+    """The pod's output check refused the finished image (HTTP 451)."""
+
+    def __init__(self, detail: str = "", score: Optional[float] = None):
+        super().__init__(detail or "blocked by the image safety check")
+        self.detail = detail
+        self.score = score
+
+
 def base_url() -> str:
     return os.environ.get("RP_IMG_URL", "").strip().rstrip("/")
 
@@ -79,6 +88,16 @@ async def generate(prompt: str, negative: str = "", steps: Optional[int] = None,
             pass
     async with httpx.AsyncClient(timeout=_timeout()) as client:
         r = await client.post(f"{url}/generate", json=payload)
+        if r.status_code == 451:   # the pod's output safety check refused the image
+            score = None
+            detail = ""
+            try:
+                body = r.json()
+                detail = str(body.get("detail") or "")
+                score = body.get("score")
+            except Exception:
+                pass
+            raise SafetyBlocked(detail, score)
         r.raise_for_status()
         return r.content
 

@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark light" />
+  <title>LANTERN — Safety &amp; support</title>
+  <meta name="description" content="LANTERN's safety rules, crisis support, our published crisis protocol, and how to request removal of an intimate image." />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' fill='none'><path d='M13 4h6M16 4v3M9 25h14' stroke='%239a6cf5' stroke-width='2' stroke-linecap='round'/><path d='M10 10c0-1.5 2.7-3 6-3s6 1.5 6 3v12c0 1.5-2.7 3-6 3s-6-1.5-6-3V10z' stroke='%239a6cf5' stroke-width='2'/><path d='M16 11c2.2 1.6 2.2 5.4 0 7-2.2-1.6-2.2-5.4 0-7z' fill='%23e8b06a'/></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&display=swap" rel="stylesheet" />
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("rp-theme");
+        if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
+      } catch (e) {}
+    })();
+  </script>
+  <style>
+    :root{
+      --bg:#0e0a17; --panel:#191224; --panel-2:#241a35; --border:#302647;
+      --text:#ece8f6; --muted:#a79fc2; --accent:#b49cff; --accent-2:#7a5cf0;
+      --gold:#e8b06a; --danger:#e5577a; --ok:#5fcf8e; --radius:14px; --brand-font:"Cinzel",Georgia,"Times New Roman",serif;
+    }
+    :root[data-theme="light"]{
+      --bg:#f3f0fa; --panel:#fff; --panel-2:#ece7f6; --border:#d9d1ea;
+      --text:#241c33; --muted:#5f5779; --accent:#6a42d6; --accent-2:#6a4de0; --gold:#8f6420; --danger:#c42f58; --ok:#2f9e63;
+    }
+    @media (prefers-color-scheme: light){
+      :root:not([data-theme="dark"]):not([data-theme="light"]){
+        --bg:#f3f0fa; --panel:#fff; --panel-2:#ece7f6; --border:#d9d1ea;
+        --text:#241c33; --muted:#5f5779; --accent:#6a42d6; --accent-2:#6a4de0; --gold:#8f6420; --danger:#c42f58; --ok:#2f9e63;
+      }
+    }
+    *{box-sizing:border-box}
+    html{scroll-behavior:smooth}
+    @media (prefers-reduced-motion: reduce){html{scroll-behavior:auto}}
+    body{margin:0; background:var(--bg); color:var(--text);
+      font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; line-height:1.6; font-size:16px}
+    a{color:var(--accent); text-underline-offset:3px}
+    a:focus-visible,button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--accent); outline-offset:2px}
+    .site{position:sticky; top:0; z-index:10; display:flex; align-items:center; justify-content:space-between;
+      gap:12px; padding:12px 16px; background:color-mix(in srgb,var(--panel) 92%,transparent);
+      backdrop-filter:blur(8px); border-bottom:1px solid var(--border)}
+    .brand{font-family:var(--brand-font); font-weight:700; letter-spacing:.12em; font-size:19px; color:var(--text); text-decoration:none}
+    .back{font-size:14px; color:var(--muted)}
+    .wrap{max-width:720px; margin:0 auto; padding:28px 16px 64px}
+    h1{font-family:var(--brand-font); letter-spacing:.05em; font-size:30px; margin:.2em 0 .1em}
+    h2{font-family:var(--brand-font); letter-spacing:.03em; font-size:21px; margin:38px 0 8px}
+    .lede{color:var(--muted); font-size:17px; margin:0 0 10px}
+    .toc{display:flex; flex-wrap:wrap; gap:8px; margin:18px 0 0; padding:0; list-style:none}
+    .toc a{display:inline-block; font-size:14px; border:1px solid var(--border); border-radius:999px; padding:6px 12px; text-decoration:none; color:var(--muted)}
+    .toc a:hover{color:var(--text); border-color:var(--accent)}
+    ul.plain{padding-left:20px; margin:6px 0}
+    ul.plain li{margin:6px 0}
+    .help{background:color-mix(in srgb,var(--gold) 9%,var(--panel)); border:1px solid color-mix(in srgb,var(--gold) 45%,var(--border));
+      border-radius:var(--radius); padding:16px 18px; margin-top:10px}
+    .help ul{list-style:none; padding:0; margin:8px 0 0}
+    .help li{margin:8px 0}
+    .help b{font-size:18px}
+    form{background:var(--panel); border:1px solid var(--border); border-radius:var(--radius); padding:18px 18px 20px; margin-top:14px}
+    label{display:block; font-size:14px; color:var(--muted); margin:14px 0 5px}
+    form > label:first-child{margin-top:0}
+    input[type=text],input[type=email],textarea{width:100%; background:var(--panel-2); color:var(--text); border:1px solid var(--border);
+      border-radius:10px; padding:10px 12px; font-size:16px; font-family:inherit}
+    input:focus,textarea:focus{outline:none; border-color:var(--accent)}
+    textarea{min-height:96px; resize:vertical; line-height:1.55}
+    .radio{display:flex; gap:16px; flex-wrap:wrap; margin-top:2px}
+    .radio label,.check{display:flex; align-items:flex-start; gap:8px; color:var(--text); font-size:15px; margin:4px 0}
+    .radio input,.check input{width:18px; height:18px; margin-top:3px; accent-color:var(--accent-2); flex:none}
+    .check{margin-top:16px}
+    .hp{position:absolute; left:-9999px; width:1px; height:1px; overflow:hidden}
+    .btn{margin-top:18px; width:100%; border:none; cursor:pointer; background:linear-gradient(180deg,var(--accent-2),#6247d6);
+      color:#fff; font-weight:700; font-size:16px; border-radius:11px; padding:12px 16px; min-height:44px}
+    .btn:disabled{opacity:.6; cursor:default}
+    .hint{color:var(--muted); font-size:13.5px; margin-top:10px}
+    .status{margin-top:14px; font-size:15px; border-radius:11px; padding:0; max-height:0; overflow:hidden}
+    .status.show{padding:12px 14px; max-height:300px}
+    .status.ok{background:color-mix(in srgb,var(--ok) 14%,var(--panel)); border:1px solid color-mix(in srgb,var(--ok) 50%,var(--border))}
+    .status.err{background:color-mix(in srgb,var(--danger) 10%,var(--panel)); border:1px solid color-mix(in srgb,var(--danger) 45%,var(--border))}
+    footer{color:var(--muted); font-size:14px; text-align:center; padding:26px 16px 8px; border-top:1px solid var(--border); margin-top:38px}
+    .gold{color:var(--gold)}
+  </style>
+</head>
+<body>
+  <header class="site">
+    <a class="brand" href="/">🏮 LANTERN</a>
+    <a class="back" href="/">← Back to the app</a>
+  </header>
+
+  <main class="wrap">
+    <h1>Safety &amp; support</h1>
+    <p class="lede">How LANTERN keeps its 18+ stories safe — and where to find help when a story isn't the thing that's hard.</p>
+    <ul class="toc">
+      <li><a href="#ai">You're talking to an AI</a></li>
+      <li><a href="#help">If you're struggling</a></li>
+      <li><a href="#protocol">Our crisis protocol</a></li>
+      <li><a href="#lines">The lines we never cross</a></li>
+      <li><a href="#takedown">Report an intimate image</a></li>
+    </ul>
+
+    <h2 id="ai">You're talking to an AI</h2>
+    <p>Every LANTERN character is an AI, not a person — however real it feels. The app says so at the start of every story and reminds you every three hours of continued chatting. LANTERN is for adults (18+) only; <b>companion AI may not be suitable for some minors.</b></p>
+
+    <h2 id="help">If you're struggling</h2>
+    <div class="help" role="note">
+      <p style="margin:0">If something real is weighing on you, you don't have to carry it alone. These are free and confidential:</p>
+      <ul>
+        <li><b>988</b> — call or text the Suicide &amp; Crisis Lifeline (US)</li>
+        <li><b>Text HOME to 741741</b> — Crisis Text Line (US)</li>
+        <li><a href="https://findahelpline.com" target="_blank" rel="noopener"><b>findahelpline.com</b></a> — lines near you, anywhere in the world</li>
+      </ul>
+      <p style="margin:10px 0 0">If you're in immediate danger, call your local emergency number.</p>
+    </div>
+
+    <h2 id="protocol">Our crisis protocol</h2>
+    <ul class="plain">
+      <li><b>What we watch for.</b> Signs in <i>your own</i> messages — not your characters' fictional lines — that you may be thinking about suicide or self-harm, using phrases drawn from how people commonly say it.</li>
+      <li><b>What happens.</b> A card steps out of the story with the support lines above. The story isn't stopped; choosing “I'm okay” hides the card for the rest of your session.</li>
+      <li><b>What the AI is told.</b> Every character is instructed never to encourage, describe or give methods for self-harm or suicide, and to gently check on you if you seem to be in real distress.</li>
+      <li><b>What we keep.</b> Only a monthly count of how often the card was shown — never your message, your story or your name.</li>
+    </ul>
+
+    <h2 id="lines">The lines we never cross</h2>
+    <ul class="plain">
+      <li><b>Adults only.</b> Every character is 18 or older in age, body and behaviour. No sexual content involving minors in any form — including “aged-up” characters — in text or in images. LANTERN doesn't generate images of minors at all.</li>
+      <li><b>No real people.</b> No sexual content or images of real, identifiable people — celebrities or anyone you know.</li>
+      <li><b>How it's enforced.</b> These rules are part of every AI instruction. Image prompts that cross them are refused, generated images are checked before you see them, and refused requests are logged for review. Apparent child sexual abuse material is reported to the National Center for Missing &amp; Exploited Children, as US law requires.</li>
+    </ul>
+
+    <h2 id="takedown">Report an intimate image (TAKE IT DOWN Act)</h2>
+    <p>If an intimate image of you — real or AI-generated — was shared on LANTERN without your consent, ask us to remove it here. You don't need an account. <b>We remove valid requests, and any identical copies we can find, within 48 hours.</b> You can also file for someone you're authorized to act for.</p>
+
+    <form id="td-form" autocomplete="off" novalidate>
+      <label for="td-location">Where is the image?</label>
+      <input id="td-location" type="text" maxlength="2000" placeholder="A link, the card or profile name, or a description" />
+
+      <label>Who is in the image?</label>
+      <div class="radio">
+        <label><input type="radio" name="td-rel" value="self" checked /> Me</label>
+        <label><input type="radio" name="td-rel" value="authorized" /> Someone I'm authorized to act for</label>
+      </div>
+
+      <label for="td-details">Anything else that helps us find it <span style="opacity:.75">(optional)</span></label>
+      <textarea id="td-details" maxlength="4000" placeholder="For example, when you saw it, or how it's described"></textarea>
+
+      <label for="td-contact">How can we reach you?</label>
+      <input id="td-contact" type="text" maxlength="300" placeholder="An email address or phone number" />
+
+      <label for="td-name">Your full name, typed as your electronic signature</label>
+      <input id="td-name" type="text" maxlength="200" placeholder="First and last name" />
+
+      <!-- honeypot: real people never see or fill this -->
+      <div class="hp" aria-hidden="true">
+        <label for="td-company">Company</label>
+        <input id="td-company" type="text" tabindex="-1" autocomplete="off" />
+      </div>
+
+      <label class="check"><input id="td-good-faith" type="checkbox" /> <span>I have a good-faith belief that this intimate image was published without the consent of the person shown.</span></label>
+
+      <button id="td-send" class="btn" type="submit">Send removal request</button>
+      <div class="hint">Your request goes only to the LANTERN operator, who uses your contact details only to follow up on it.</div>
+      <div id="td-status" class="status" role="status" aria-live="polite"></div>
+    </form>
+
+    <h2>Other problems</h2>
+    <p>Report a user or a community card from inside the app, or <a href="/contact">write to us</a>.</p>
+  </main>
+
+  <footer>
+    <p><span class="gold">🏮</span> LANTERN · <a href="/">Back to the app</a> · <a href="/help">Guide</a> · <a href="/terms">Terms</a> · <a href="/contact">Contact</a></p>
+  </footer>
+
+  <script>
+    (function () {
+      var form = document.getElementById("td-form");
+      var btn = document.getElementById("td-send");
+      var statusEl = document.getElementById("td-status");
+      function val(id) { return document.getElementById(id).value.trim(); }
+      function setStatus(kind, text) { statusEl.className = "status show " + kind; statusEl.textContent = text; }
+
+      form.addEventListener("submit", async function (e) {
+        e.preventDefault();
+        var rel = (form.querySelector("input[name=td-rel]:checked") || {}).value || "self";
+        var body = {
+          location: val("td-location"), relationship: rel, details: val("td-details"),
+          contact: val("td-contact"), name: val("td-name"),
+          good_faith: document.getElementById("td-good-faith").checked,
+          hp: document.getElementById("td-company").value
+        };
+        if (body.location.length < 3) { setStatus("err", "Tell us where the image is so we can find it."); return; }
+        if (body.contact.length < 3) { setStatus("err", "Add an email or phone number so we can follow up."); return; }
+        if (body.name.length < 2) { setStatus("err", "Type your full name as your signature."); return; }
+        if (!body.good_faith) { setStatus("err", "Please confirm the good-faith statement."); return; }
+        btn.disabled = true; btn.textContent = "Sending…";
+        try {
+          var r = await fetch("/api/takedown", {
+            method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
+          });
+          var j = {}; try { j = await r.json(); } catch (e2) {}
+          if (!r.ok) {
+            setStatus("err", (j && j.detail) || "Something went wrong. Please try again.");
+            btn.disabled = false; btn.textContent = "Send removal request";
+            return;
+          }
+          form.querySelectorAll("label, input, textarea, .radio, .btn, .hint").forEach(function (el) { el.style.display = "none"; });
+          setStatus("ok", "Received. We'll review it and remove a valid request, with any identical copies, within 48 hours" +
+            (j.reference ? " — your reference is " + j.reference + "." : "."));
+        } catch (e3) {
+          setStatus("err", "Couldn't reach the server. Please check your connection and try again.");
+          btn.disabled = false; btn.textContent = "Send removal request";
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

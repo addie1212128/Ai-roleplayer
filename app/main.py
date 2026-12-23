@@ -28,7 +28,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 
-from . import auth, cards, chapters, context, images, llm, memory, objectives, rag, relationship, sharing, social, starters, storage, tts, vault, worldvault
+from . import auth, cards, chapters, context, images, llm, memory, objectives, rag, relationship, safety, sharing, social, starters, storage, tts, vault, worldvault
 from .samplers import DEFAULTS, build_options, pick_sampler_fields, preset_for
 
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
@@ -71,7 +71,7 @@ storage.seed_presets()
 
 # Endpoints reachable without a session (they establish or report one). Everything
 # else under /api/ requires a logged-in user when accounts mode is on.
-_OPEN_API = {"/api/me", "/api/signup", "/api/login", "/api/logout", "/api/contact"}
+_OPEN_API = {"/api/me", "/api/signup", "/api/login", "/api/logout", "/api/contact", "/api/takedown"}
 
 
 @app.middleware("http")
@@ -227,6 +227,26 @@ class ContactReq(BaseModel):
     hp: str = ""            # honeypot: real people leave this blank; bots fill it
 
 
+class TakedownReq(BaseModel):
+    """A TAKE IT DOWN Act removal request (public — no account needed)."""
+    location: str = ""      # where the image is (link / name / description)
+    relationship: str = "self"   # self | authorized
+    details: str = ""       # optional — anything that helps find/confirm it
+    contact: str = ""       # email or phone, so the operator can follow up
+    name: str = ""          # full name, typed as an electronic signature
+    good_faith: bool = False   # the Act's required good-faith statement
+    hp: str = ""            # honeypot
+
+
+class TakedownStatusReq(BaseModel):
+    status: str
+    note: str = ""
+
+
+class TakedownRemoveReq(BaseModel):
+    location: str = ""      # optional override: a LANTERN image link the admin found
+
+
 class LoginReq(BaseModel):
     username: str = ""
     password: str = ""
@@ -248,6 +268,7 @@ class ChatReq(BaseModel):
     char_id: Optional[str] = None  # group_speak: which member should reply
     note: Optional[str] = None     # one-off steering for THIS turn (not persisted)
     settings: dict = {}
+    crisis_quiet: bool = False     # the user chose "I'm okay" this session: don't re-show the card
 
 
 class MessageEdit(BaseModel):
@@ -938,6 +959,31 @@ async def api_contact(req: ContactReq, request: Request):
     return {"ok": True}
 
 
+@app.post("/api/takedown")
+async def api_takedown(req: TakedownReq, request: Request):
+    """TAKE IT DOWN Act notice-and-removal intake. Public (the person in the
+    image usually has no account), rate-limited per IP, with a honeypot. Valid
+    requests land in the admin Safety queue with a 48-hour deadline."""
+    if (req.hp or "").strip():
+        return {"ok": True}
+    location = (req.location or "").strip()
+    contact = (req.contact or "").strip()
+    name = (req.name or "").strip()
+    if len(location) < 3:
+        raise HTTPException(400, "Tell us where the image is so we can find it.")
+    if len(contact) < 3:
+        raise HTTPException(400, "Add an email or phone number so we can follow up.")
+    if len(name) < 2:
+        raise HTTPException(400, "Type your full name as your signature.")
+    if not req.good_faith:
+        raise HTTPException(400, "Please confirm the good-faith statement.")
+    if _contact_rate_limited("td:" + _client_ip(request)):
+        raise HTTPException(429, "You've sent a few requests already — please try again later.")
+    doc = safety.create_takedown(name=name, contact=contact, location=location,
+                                 relationship=req.relationship, details=req.details)
+    return {"ok": True, "reference": doc["id"], "deadline": doc["deadline"]}
+
+
 # Generic in-memory, per-key sliding-window limiter (brute-force / spam guard).
 _RATE: dict = {}
 
@@ -1079,6 +1125,76 @@ async def api_admin_contact_delete(mid: str, request: Request):
     return {"ok": True}
 
 
+# --- safety floor: the admin Safety queue --------------------------------------
+
+@app.get("/api/admin/safety")
+async def api_admin_safety(request: Request):
+    """Takedown requests (48-hour clock), refused image requests, the anonymous
+    crisis-card count, and whether the pod's image output check is running."""
+    _require_admin(request)
+    pod = await images.health() if images.enabled() else {}
+    now = time.time()
+    tds = []
+    for d in safety.list_takedowns():
+        d = dict(d)
+        d["hours_left"] = round(((d.get("deadline") or now) - now) / 3600, 1)
+        tds.append(d)
+    return {
+        "takedowns": tds,
+        "open_takedowns": sum(1 for d in tds if d.get("status") == "open"),
+        "events": safety.list_events(100),
+        "crisis": safety.crisis_stats(),
+        "image_check": {
+            "enabled": images.enabled(),
+            "reachable": bool(pod),
+            "output_check": bool(pod.get("safety")),
+            "model": pod.get("safety_model"),
+            "threshold": pod.get("minor_threshold"),
+        },
+        "blocklist": safety.blocklist_path().exists(),
+    }
+
+
+@app.post("/api/admin/takedowns/{tid}/remove")
+async def api_admin_takedown_remove(tid: str, req: TakedownRemoveReq, request: Request):
+    """Remove the image a request points at (or a LANTERN link the admin pastes)
+    plus every byte-identical copy, and log what happened on the request."""
+    admin = _require_admin(request)
+    doc = safety.get_takedown(tid)
+    if not doc:
+        raise HTTPException(404, "Request not found.")
+    loc = (req.location or "").strip() or doc.get("location", "")
+    res = safety.remove_media(loc)
+    what = res["detail"] + (" — " + "; ".join(res["removed"]) if res["removed"] else "")
+    safety.add_takedown_log(doc, admin.get("username", "admin"), what)
+    if res["ok"]:
+        doc["status"] = "removed"
+        doc["resolved_at"] = time.time()
+    safety.save_takedown(doc)
+    return {**res, "request": doc}
+
+
+@app.post("/api/admin/takedowns/{tid}/status")
+async def api_admin_takedown_status(tid: str, req: TakedownStatusReq, request: Request):
+    """Mark a request removed / resolved / rejected (or reopen it), with a note."""
+    admin = _require_admin(request)
+    if req.status not in safety.TAKEDOWN_STATUSES:
+        raise HTTPException(400, "Unknown status.")
+    doc = safety.get_takedown(tid)
+    if not doc:
+        raise HTTPException(404, "Request not found.")
+    doc["status"] = req.status
+    if req.status == "open":
+        doc.pop("resolved_at", None)
+    else:
+        doc["resolved_at"] = time.time()
+    note = (req.note or "").strip()[:400]
+    safety.add_takedown_log(doc, admin.get("username", "admin"),
+                            f"marked {req.status}" + (f": {note}" if note else ""))
+    safety.save_takedown(doc)
+    return {"ok": True, "request": doc}
+
+
 @app.get("/api/presets")
 async def presets(model: str = ""):
     model = locked_model() or model
@@ -1147,6 +1263,7 @@ async def chat(req: ChatReq):
                 return
 
             action = req.action
+            crisis_turn = False   # the user's own words read like real distress (safety floor)
             # Choose the context to send WITHOUT persisting any destructive
             # mutation first. Nothing is written to disk until a clean reply
             # exists, so a failed, empty, or aborted generation never loses the
@@ -1160,6 +1277,14 @@ async def chat(req: ChatReq):
                     return
                 msgs.append({"role": "user", "content": req.user_message.strip()})
                 ctx_msgs = msgs
+                # Crisis protocol (NY GBL Art. 47 / CA SB 243): surface support
+                # resources when the user's OWN message suggests real distress.
+                # The story isn't stopped; only an anonymous monthly count is kept.
+                if safety.detect_crisis(req.user_message):
+                    crisis_turn = True
+                    if not req.crisis_quiet:
+                        safety.count_crisis_card()
+                        yield _sse({"safety": "crisis"})
             elif action == "regenerate":
                 # Replace a trailing assistant reply, or generate one for a
                 # dangling user turn. The pop happens only on success, below.
@@ -1260,6 +1385,8 @@ async def chat(req: ChatReq):
                 messages.append({"role": "system", "content": (
                     f"[Director's note — apply this to the reply you are about to write; "
                     f"do not mention or quote this note: {note}]")})
+            if crisis_turn:   # last, so it outranks any steering for this one reply
+                messages.append({"role": "system", "content": safety.crisis_note(user_name)})
 
             full = ""
             prompt_tokens = eval_tokens = None
@@ -1400,9 +1527,18 @@ async def get_character(cid: str):
     return char
 
 
+def _enforce_character_rules(char: dict) -> None:
+    """Platform rules for every saved/imported/shared character (adults only)."""
+    why = safety.check_character(char or {})
+    if why:
+        raise HTTPException(400, why)
+
+
 @app.post("/api/characters")
 async def create_character(char: Character):
-    return storage.save_character(char.model_dump())
+    data = char.model_dump()
+    _enforce_character_rules(data)
+    return storage.save_character(data)
 
 
 @app.put("/api/characters/{cid}")
@@ -1427,6 +1563,7 @@ async def update_character(cid: str, char: Character):
     # endpoint, like the avatar — never let a profile save wipe it.
     if data.get("voice_sample") is None and existing.get("voice_sample"):
         data["voice_sample"] = existing["voice_sample"]
+    _enforce_character_rules(data)
     return storage.save_character(data)
 
 
@@ -1448,6 +1585,7 @@ async def import_character(req: ImportReq):
     except ValueError as e:
         raise HTTPException(400, str(e))
     char = parsed["character"]
+    _enforce_character_rules(char)
     book = parsed.get("character_book")
     if book:
         lb = cards.lorebook_from_character_book(book, f"{char['name']} — lorebook")
@@ -1588,26 +1726,51 @@ async def images_status():
     return {"enabled": images.enabled()}
 
 
-@app.post("/api/images/generate")
-async def images_generate(req: ImgGenReq, request: Request):
-    if not images.enabled():
-        raise HTTPException(503, "Image generation isn't enabled on this server.")
-    uid = "_local"
+def _image_user(request: Request) -> tuple[str, Optional[dict]]:
+    """(rate-limit key, user) for an image request."""
     if auth.accounts_enabled():
-        uid = _require_user(request)["id"]
+        u = _require_user(request)
+        return u["id"], u
+    return "_local", None
+
+
+async def _generate_safe_image(req: ImgGenReq, uid: str, user: Optional[dict],
+                               width=None, height=None) -> bytes:
+    """Every generated image goes through here: the prompt is screened against
+    the platform rules (refused + logged), people are framed as adults, the
+    safety negatives are added, and the pod's output check gets the last word."""
     if not (req.prompt or "").strip():
         raise HTTPException(400, "Enter a prompt.")
+    why = safety.screen_image_prompt(req.prompt)
+    if why:
+        safety.log_event("image_prompt_blocked", why, req.prompt, user)
+        raise HTTPException(422, safety.REFUSALS[why])
     if _img_rate_limited(uid):
         raise HTTPException(429, "One image at a time — give it a few seconds.")
     try:
-        png = await images.generate(req.prompt, req.negative, req.steps,
-                                    req.width, req.height, req.seed)
+        png = await images.generate(safety.frame_adults(req.prompt),
+                                    safety.with_safety_negative(req.negative),
+                                    req.steps, width, height, req.seed)
+    except images.SafetyBlocked:
+        safety.log_event("image_output_blocked", "output", req.prompt, user)
+        raise HTTPException(422, safety.REFUSALS["output"])
     except RuntimeError as e:
         raise HTTPException(503, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     except Exception as e:
         raise HTTPException(502, f"The image service didn't respond ({e}).")
     if not png:
         raise HTTPException(502, "The image service returned nothing.")
+    return png
+
+
+@app.post("/api/images/generate")
+async def images_generate(req: ImgGenReq, request: Request):
+    if not images.enabled():
+        raise HTTPException(503, "Image generation isn't enabled on this server.")
+    uid, user = _image_user(request)
+    png = await _generate_safe_image(req, uid, user, req.width, req.height)
     return Response(content=png, media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
@@ -1652,25 +1815,10 @@ async def images_create(req: ImgGenReq, request: Request):
     """Generate an image from a free-text prompt and save it to the gallery."""
     if not images.enabled():
         raise HTTPException(503, "Image generation isn't enabled on this server.")
-    uid = "_local"
-    if auth.accounts_enabled():
-        uid = _require_user(request)["id"]
-    if not (req.prompt or "").strip():
-        raise HTTPException(400, "Enter a prompt.")
-    if _img_rate_limited(uid):
-        raise HTTPException(429, "One image at a time — give it a few seconds.")
+    uid, user = _image_user(request)
     w = images._clamp_dim(req.width, 768)
     h = images._clamp_dim(req.height, 768)
-    try:
-        png = await images.generate(req.prompt, req.negative, req.steps, w, h, req.seed)
-    except RuntimeError as e:
-        raise HTTPException(503, str(e))
-    except ValueError as e:
-        raise HTTPException(400, str(e))
-    except Exception as e:
-        raise HTTPException(502, f"The image service didn't respond ({e}).")
-    if not png:
-        raise HTTPException(502, "The image service returned nothing.")
+    png = await _generate_safe_image(req, uid, user, w, h)
     item = {
         "id": storage.new_id(),
         "prompt": images.clamp_prompt(req.prompt),
@@ -2018,6 +2166,7 @@ async def api_share_publish(req: ShareReq, request: Request):
     payload = sharing.build_payload(req.character_id)
     if not payload:
         raise HTTPException(404, "Character not found.")
+    _enforce_character_rules(payload.get("character") or {})
     # Cap the published blob so nobody can share a giant card that bloats every
     # cloner's storage. A normal character + world + items is a few KB.
     if len(json.dumps(payload)) > 300_000:
@@ -2049,6 +2198,7 @@ async def api_share_clone(cid: str, request: Request):
     card = storage.shared_get("cards", cid)
     if not card or card.get("hidden"):
         raise HTTPException(404, "Card not found.")
+    _enforce_character_rules((card.get("payload") or {}).get("character") or {})
     created = sharing.clone_payload(card.get("payload") or {})
     if not created:
         raise HTTPException(400, "This card has no usable character.")
@@ -3308,6 +3458,13 @@ async def terms_page():
 async def contact_page():
     # Standalone contact form; posts to /api/contact.
     return FileResponse(STATIC / "contact.html")
+
+
+@app.get("/safety")
+async def safety_page():
+    # Public safety page: the AI notice, crisis resources, the published crisis
+    # protocol (CA SB 243), the hard lines, and the TAKE IT DOWN removal form.
+    return FileResponse(STATIC / "safety.html")
 
 
 @app.get("/inbox")
