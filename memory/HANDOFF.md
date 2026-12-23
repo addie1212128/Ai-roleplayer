@@ -3,6 +3,19 @@
 LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod via the
 SSH tunnel, built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## Shipped 2026-12-23 — HOUSE ART STYLE A "CANDLELIT GLOW" (NOT deployed yet — VPS pull + restart)
+The owner picked style A from three Canva-made options (docs/art-style/: options.jpg, the A portrait +
+cover references, README). app/houseart.py `STYLE_PORTRAIT` / `STYLE_COVER` rewritten to A: glowing
+fantasy digital painting, candle-gold light + violet rim, full moon, floating lanterns, violet night
+bokeh, purple and amber; covers "quiet and empty" (Turbo ignores negatives, so no-people is positive).
+New: `est_tokens()` (cautious CLIP-token estimate, calibrated on 553 preset sentences against the real
+tokenizer: low on 2, by 1) + `_fit()` — the looks / setting get only the room the head + style leave
+(minus 8 for the adult framing), trimmed to a whole phrase, so the style is never cut off the end
+(before, a detailed character already reached ~76 tokens). Real worst case now 63/75. Existing art is
+not repainted (⋯ › Paint a new portrait / cover). selftest `test_house_style` (13; 890 total).
+Not done (offered): IP-Adapter style lock on the pod. Known weak spot: covers use the first sentence of
+the scenario, often second-person narration ("You arrived at…") rather than a place.
+
 ## Shipped 2026-12-23 — ONE-SENTENCE CHARACTER CREATOR (LIVE 2026-12-23; CI all 5 jobs green on 938dec0)
 The spec's "Create a character" screen, replacing the long modal for new characters: `#/create`
 (static/index.html `#page-create`; app.js `renderCreator` / `bindCreator` / `creatorDraft` /

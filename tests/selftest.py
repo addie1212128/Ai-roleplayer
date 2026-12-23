@@ -3773,6 +3773,64 @@ def test_creator():
             os.environ[k] = v
 
 
+def test_house_style():
+    """House art style A, "Candlelit glow": the style lines carry its cues, and
+    every portrait and cover prompt fits CLIP's 75 tokens with the style whole
+    (CLIP cuts a long prompt from the END, where the style is)."""
+    from app import houseart as h, safety
+    check("style: portrait carries the A look", all(w in h.STYLE_PORTRAIT for w in (
+        "glowing fantasy digital painting", "candle-gold", "violet rim light", "full moon", "floating lanterns",
+        "purple and amber")))
+    check("style: cover carries the A look", all(w in h.STYLE_COVER for w in (
+        "glowing fantasy digital painting", "full moon", "violet night sky", "candle-gold", "quiet and empty")))
+    check("style: no person words in the cover style (no adult framing on landscapes)",
+          safety.frame_adults(h.STYLE_COVER) == h.STYLE_COVER)
+    # (real CLIP token count, text) — measured with the real tokenizer
+    anchors = [(32, h.STYLE_PORTRAIT), (30, h.STYLE_COVER), (7, "adult, 25 years old, "),
+               (11, "portrait of a 31-year-old man, "),
+               (27, "Silver-haired elven archmage with luminous amethyst eyes, an intricate filigree circlet, "
+                    "and robes embroidered with constellations."),
+               (22, "Harbor-Master Quint of Halcyon \u2014 takes bribes with one hand and names with the other."),
+               (11, "The cryo-glass fogs, then clears."), (4, "letter of marque"),
+               (26, "The three ruling megacorps \u2014 Kessler-Idun, Saovane Dynamics, and the Pallas Group \u2014 openly compete")]
+    check("tokens: the estimate is never more than one low", all(h.est_tokens(t) >= n - 1 for n, t in anchors),
+          str([(n, h.est_tokens(t)) for n, t in anchors]))
+    check("tokens: the style lines and the adult framing are never counted low",
+          all(h.est_tokens(t) >= n for n, t in anchors[:4]))
+    check("fit: trims to a whole phrase", h._fit("a travel-worn midnight-blue cloak with a silver clasp over "
+                                                 "battered leather armour", 12) == "a travel-worn midnight-blue cloak")
+    check("fit: prefers the last comma", h._fit("tall, dark hair tied back, storm-grey eyes, a thin scar through one "
+                                                "brow and a crooked smile", 22) ==
+          "tall, dark hair tied back, storm-grey eyes, a thin scar through one brow")
+    check("fit: short text untouched, no room → empty", h._fit("short text", 30) == "short text" and h._fit("x y", 0) == "")
+    long_look = ("Tall and broad-shouldered with dark hair tied back, storm-grey eyes, a thin scar through one brow, "
+                 "a travel-worn midnight-blue cloak with a silver clasp over battered leather armour and a sword.")
+    worst = [
+        {"name": "Caelan", "age": "31", "gender": "man", "role": "Your devoted knight and sworn shield", "appearance": long_look},
+        {"name": "Caelan", "role": "Your devoted knight and sworn shield", "appearance": long_look},
+        {"name": "Seraphina Nightingale-Vos", "aliases": "Sera", "age": "112", "gender": "woman",
+         "role": "Archmage-Regent of Kessler-Idun", "appearance": "Silver-haired elven archmage with luminous amethyst "
+         "eyes, an intricate filigree circlet, and robes embroidered with constellations."},
+    ]
+    ok = True
+    for ch in worst:
+        p = safety.frame_adults(h.portrait_prompt(ch))
+        look = p.rsplit(", " + h.STYLE_PORTRAIT, 1)[0]
+        ok = ok and p.endswith(h.STYLE_PORTRAIT) and h.est_tokens(p) <= h.PROMPT_TOKENS \
+            and not look.rstrip().endswith((",", " a", " with", " of", " and", " the")) and "Caelan" not in p
+    check("portrait: worst cases fit with the style whole and the looks cut cleanly", ok)
+    check("portrait: short looks kept whole", "A witch, " + h.STYLE_PORTRAIT in h.portrait_prompt(
+        {"name": "Mira", "description": "A witch."}))
+    check("portrait: the looks are still painted", "scar" in h.portrait_prompt(
+        {"name": "Caelan", "age": "31", "appearance": "A thin scar through one brow, dark hair tied back."}))
+    lp = safety.frame_adults(h.cover_prompt({"scene": "The rain-lashed border road where a lantern-lit inn waits "
+        "beneath the mountains of the king's march, its windows glowing gold through the storm and the mist tonight."}))
+    check("cover: a long setting fits with the style whole", lp.endswith(h.STYLE_COVER)
+          and h.est_tokens(lp) <= h.PROMPT_TOKENS and "inn" in lp, lp)
+    check("cover: nothing to go on → the default setting",
+          h.cover_prompt({}).startswith(h.DEFAULT_SETTING))
+
+
 def main():
     print("Running AI Roleplayer backend self-test...\n")
     for fn in [test_samplers, test_strip_think, test_substitute, test_examples,
@@ -3787,7 +3845,7 @@ def main():
                test_world_export_idempotent_chapters, test_starters, test_sharing,
                test_tts_client, test_llm_backend, test_storage_scope, test_storage_migration,
                test_integration, test_step5, test_accounts, test_social, test_images, test_safety_floor,
-               test_step5_accounts, test_step6_art, test_minor_signal, test_creator]:
+               test_step5_accounts, test_step6_art, test_minor_signal, test_creator, test_house_style]:
         try:
             fn()
         except Exception as e:
