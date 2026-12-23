@@ -3,7 +3,7 @@
 LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod via the
 SSH tunnel, built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
-## Shipped 2026-12-23 — BROWSER TESTS PORTED TO THE REDESIGN (CI green again)
+## Shipped 2026-12-23 — BROWSER TESTS PORTED TO THE REDESIGN (LIVE; CI all 5 jobs green on 2fec5ab)
 tests/browser_test.py had failed since redesign step 1 (it drove the old sidebar), so the CI "Headless
 browser test" job was red for steps 1-6. Ported to the new pages: 114 checks (was 111), every old
 intent kept — sidebar lists → Home cast cards + Characters page; home button → `#nav [data-nav]`;
@@ -18,7 +18,7 @@ Escape closes the Story panel, panel summary follows bond + goals, ⌘K. Helpers
 Escape didn't close the Story panel drawer (keyboard users were stuck behind its scrim), and the
 panel's summary went stale after saving the bond or changing goals from inside it.
 
-## Shipped 2026-12-23 — SAFETY GAP: UNDER-18 SIGNAL, CONTENT POLICY, CSAM PROCEDURE (NOT deployed yet)
+## Shipped 2026-12-23 — SAFETY GAP: UNDER-18 SIGNAL, CONTENT POLICY, CSAM PROCEDURE (LIVE 2026-12-23)
 The spec's last hard line: "a minor signal ends intimacy — if someone says they're under 18, the
 account drops to non-sexual mode and lands in your review queue", plus a written content policy and
 the NCMEC reporting steps.
@@ -60,8 +60,9 @@ Tests: selftest `test_minor_signal` (54 checks — detection lists, hold flow, p
 cards/clone, admin actions, note / edit / persona / bio). Full selftest 828 ✅. Scratchpad
 `shot_agehold.js` walkthrough (notice, locked prefs, admin queue, phone, policy page): ERRORS [].
 (The CI browser-suite failure noted here at the time is fixed — see the next section.)
-DEPLOY: VPS pull + restart (app code changed; no pod changes). Owner to-do: register LANTERN with
-NCMEC at esp.ncmec.org before it's ever needed.
+DEPLOYED 2026-12-23 (VPS pull + restart). Owner to-do: register LANTERN with NCMEC at
+esp.ncmec.org before it's ever needed; decide the three open policy calls (bestiality, incest,
+non-consent themes in fiction).
 
 ## Shipped 2026-12-23 — POD RELIABILITY (LIVE 2026-12-23: watchdog running on the pod, all 3 services up)
 The safety floor + redesign steps 1-6 were deployed 2026-12-23 (VPS at 7a1f9e9; the pod's
