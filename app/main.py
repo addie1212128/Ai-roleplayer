@@ -198,6 +198,9 @@ class StoryMeta(BaseModel):
     tags: Optional[List[str]] = None
     pinned: Optional[bool] = None
     world: Optional[str] = None   # "world" label for the light world-switcher
+    # The story's own limits, sent to the AI every turn (one per line):
+    lines: Optional[str] = None   # never happen, never mentioned
+    veils: Optional[str] = None   # may happen, but off-screen (a scene break)
 
 
 class ChapterReq(BaseModel):
@@ -269,6 +272,16 @@ class ChatReq(BaseModel):
     note: Optional[str] = None     # one-off steering for THIS turn (not persisted)
     settings: dict = {}
     crisis_quiet: bool = False     # the user chose "I'm okay" this session: don't re-show the card
+    ooc: bool = False              # send: the user is talking to the narrator, out of character
+
+
+class KeepPartialReq(BaseModel):
+    """What had streamed when the user pressed Stop (Stop keeps the partial reply)."""
+    action: str = "send"           # the action that was stopped
+    text: str = ""
+    user_message: Optional[str] = None
+    char_id: Optional[str] = None
+    ooc: bool = False
 
 
 class MessageEdit(BaseModel):
@@ -1275,7 +1288,10 @@ async def chat(req: ChatReq):
                 if len(req.user_message) > 100_000:
                     yield _sse({"error": "Message is too long (max 100k characters)."})
                     return
-                msgs.append({"role": "user", "content": req.user_message.strip()})
+                umsg = {"role": "user", "content": req.user_message.strip()}
+                if req.ooc:
+                    umsg["ooc"] = True   # talking to the narrator, not to the character
+                msgs.append(umsg)
                 ctx_msgs = msgs
                 # Crisis protocol (NY GBL Art. 47 / CA SB 243): surface support
                 # resources when the user's OWN message suggests real distress.
@@ -1311,6 +1327,11 @@ async def chat(req: ChatReq):
             else:
                 yield _sse({"error": f"Unknown action: {action}"})
                 return
+
+            # Out of character: the turn being answered is the user talking to the
+            # narrator (an OOC send, or a regenerate / swipe / continue of one).
+            ooc_turn = (action in ("send", "regenerate", "swipe", "continue")
+                        and bool(ctx_msgs and ctx_msgs[-1].get("ooc")))
 
             # Group scenes: one member speaks per turn. Pick the active speaker
             # and swap in their card; label past turns so speakers are distinct.
@@ -1385,6 +1406,9 @@ async def chat(req: ChatReq):
                 messages.append({"role": "system", "content": (
                     f"[Director's note — apply this to the reply you are about to write; "
                     f"do not mention or quote this note: {note}]")})
+            if ooc_turn:
+                messages.append({"role": "system", "content": context.ooc_instruction(
+                    character.get("name", "the character"), user_name)})
             if crisis_turn:   # last, so it outranks any steering for this one reply
                 messages.append({"role": "system", "content": safety.crisis_note(user_name)})
 
@@ -1426,6 +1450,8 @@ async def chat(req: ChatReq):
                 if active:
                     msg["char_id"] = active["id"]
                     msg["name"] = active["name"]
+                if ooc_turn:
+                    msg["ooc"] = True        # an out-of-character answer from the narrator
                 return msg
 
             # Commit the result to the right place (first write to disk).
@@ -1463,7 +1489,9 @@ async def chat(req: ChatReq):
             memorized = False
             rel = None
             obj_changed = None
-            if action in ("send", "regenerate", "group_speak"):
+            # OOC talk is about the story, not part of it: it doesn't feed memory,
+            # the relationship, objectives or summaries.
+            if action in ("send", "regenerate", "group_speak") and not ooc_turn:
                 summarized = await _maybe_summarize(story, model)
                 if settings.get("auto_memory", True):
                     try:
@@ -2665,7 +2693,81 @@ async def update_story_meta(sid: str, meta: StoryMeta):
         # exclude_unset so a client can explicitly clear persona_id/lorebook_id
         # (sent as null) while omitted fields stay untouched.
         patch = meta.model_dump(exclude_unset=True)
+        for k in ("lines", "veils"):
+            if k in patch:
+                patch[k] = (patch[k] or "").strip()
+                if len(patch[k]) > context.LIMITS_MAX_CHARS:
+                    raise HTTPException(400, f"Keep the story's {k} under {context.LIMITS_MAX_CHARS} characters.")
         story.update(patch)
+        return _story_response(storage.save_story(story))
+
+
+@app.post("/api/stories/{sid}/keep")
+async def keep_partial(sid: str, req: KeepPartialReq):
+    """Stop keeps the partial reply. A stopped stream saves nothing on the server
+    (a failed generation must never cost the user a reply), so the page hands back
+    what had streamed and it's saved here as if that reply had finished. Safe to
+    call after a reply that did finish: an already-saved reply isn't duplicated."""
+    clean = context.strip_think(req.text or "").strip()
+    if not clean:
+        raise HTTPException(400, "Nothing to keep.")
+    if len(clean) > 100_000 or len(req.user_message or "") > 100_000:
+        raise HTTPException(400, "That's too long to keep.")
+    async with _lock(sid):
+        story = storage.get_story(sid)
+        if not story:
+            raise HTTPException(404, "Story not found")
+        msgs = story.setdefault("messages", [])
+        last = msgs[-1] if msgs else None
+        reply = {"role": "assistant", "content": clean, "swipes": [clean], "swipe_id": 0}
+        if req.char_id and _is_group(story):
+            member = next((c for c in _member_chars(story) if c.get("id") == req.char_id), None)
+            if member:
+                reply["char_id"], reply["name"] = member["id"], member["name"]
+        already = bool(last and last.get("role") == "assistant"
+                       and (last.get("content") or "").startswith(clean[:200]))
+        if req.action in ("send", "group_speak"):
+            um = (req.user_message or "").strip()
+            if req.action == "send" and not um:
+                raise HTTPException(400, "Missing the message that was sent.")
+            prev = msgs[-2] if len(msgs) >= 2 else None
+            if already and (req.action == "group_speak" or (prev and prev.get("role") == "user"
+                                                             and prev.get("content") == um)):
+                return _story_response(story)          # the reply finished after all
+            if req.action == "send":
+                user = {"role": "user", "content": um}
+                if req.ooc:
+                    user["ooc"] = reply["ooc"] = True
+                msgs.append(user)
+            msgs.append(reply)
+        elif req.action == "regenerate":
+            if already:
+                return _story_response(story)
+            if last and last.get("role") == "assistant":
+                msgs.pop()
+            if msgs and msgs[-1].get("ooc"):
+                reply["ooc"] = True
+            msgs.append(reply)
+        elif req.action in ("swipe", "continue"):
+            if not (last and last.get("role") == "assistant"):
+                raise HTTPException(400, "There's no reply to add this to.")
+            if req.action == "swipe":
+                swipes = last.setdefault("swipes", [last.get("content", "")])
+                if swipes and swipes[-1].startswith(clean[:200]):
+                    return _story_response(story)
+                swipes.append(clean)
+                last["swipes"] = swipes[-10:]
+                last["swipe_id"] = len(last["swipes"]) - 1
+                last["content"] = clean
+            else:
+                if (last.get("content") or "").rstrip().endswith(clean[-200:]):
+                    return _story_response(story)
+                sep = "" if last.get("content", "").endswith((" ", "\n")) else " "
+                last["content"] = last.get("content", "") + sep + clean
+                if last.get("swipes"):
+                    last["swipes"][last.get("swipe_id", 0)] = last["content"]
+        else:
+            raise HTTPException(400, "That can't be kept.")
         return _story_response(storage.save_story(story))
 
 

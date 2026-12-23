@@ -136,7 +136,7 @@ async def auto_update(story: dict, character: Optional[dict], model: str,
     """Evolve the story's relationship + mood from the latest exchange. Advances
     story['rel_cursor'] and persists. Returns the new relationship snapshot when
     it changed, else None. Self-throttles via the cursor."""
-    msgs = [m for m in story.get("messages", []) if m.get("role") in ("user", "assistant")]
+    msgs = [m for m in story.get("messages", []) if m.get("role") in ("user", "assistant") and not m.get("ooc")]
     cursor = int(story.get("rel_cursor") or 0)
     if len(msgs) - cursor < REL_EVERY:
         return None

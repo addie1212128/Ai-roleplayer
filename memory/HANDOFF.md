@@ -3,6 +3,40 @@
 LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod via the
 SSH tunnel, built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## Shipped 2026-12-23 — REDESIGN STEP 3: CHAT (NOT deployed yet)
+Chat rebuilt to the owner's mockup (side-by-side at 1440px matches; the gaps are painted
+scene art and the decorative sidebar castle — step 6). CSS: "Redesign step 3" block.
+- **Header**: avatar with the live status dot (`#chat-dot`, follows the sidebar card) and
+  name ✦ → the character's profile; tagline/role · traits + the AI label; four tools:
+  📖 story panel (`#context-btn` → drawer, now holding the bond adjuster, context meter,
+  Memory/Objectives), 🖼 scene art menu (Picture this moment / upload / remove / show art),
+  sliders = story settings, ⋯ menu (scene mode, read aloud, branches, save chapter, export
+  .json / transcript .md, edit character, delete story). Old IDs kept as menu items.
+  Menus: `wireMenu()` — arrow keys, Home/End, Esc returns focus.
+- **Messages**: EB Garamond 18/1.6, lavender italic *actions*, avatar only on the first of
+  a run, violet user bubbles, `[fade to black: …]` / `* * *` render as scene breaks. Older
+  messages: floating toolbar on hover/focus/tap; the latest reply keeps an inline row
+  (‹ n/m ›, regenerate, read aloud, copy, edit, pin to memory, ⋯, **Skip this**).
+  Skip this = guided regenerate with SKIP_NOTE, then offers to add to the story's lines.
+  Edit on your latest line offers **Save & rerun**.
+- **Composer**: ＋ menu (write my turn, continue, dice d20/d6/2d6/d100, use a story item),
+  **OOC** toggle (one line to the narrator), quill = one-shot director's note (chip),
+  🖼 picture this moment, Send ↔ Stop (box goes read-only, focus never drops).
+- **Server**: `ChatReq.ooc` → OOC user line + reply stored with `ooc: true`, an
+  out-of-character instruction, "(OOC)" prefix in later prompts, and OOC turns skip memory /
+  bond / goals / summaries / chapter exports. Story `lines` / `veils` (StoryMeta, ≤2000
+  chars, in Story settings) → `context.story_limits_line()` every turn; veils + the
+  content-off rule cut away with `[fade to black]`. **Stop keeps the partial reply**:
+  `POST /api/stories/{sid}/keep` (dedupes if the reply had finished).
+- **States/a11y**: typing cue, "Waking the story model — about 30 seconds" when the model
+  was asleep, errors stay on screen with Try again (draft restored), Jump to latest + smart
+  autoscroll, `#messages` role=log (aria-live off, aria-busy while streaming) + `#chat-status`
+  announcements, each message an article starting "Name:", 44px targets on touch,
+  reduced motion. Scene art behind chats (`#chat-art`): scene image else the illustrated
+  scene, blurred under a scrim; toggle in the scene-art menu + Preferences › Appearance.
+- Author's note + mood moved into Story settings (top, with Lines / Veils). Toasts are
+  neutral and sit above the composer.
+
 ## Shipped 2026-12-23 — REDESIGN STEP 2: HOME (NOT deployed yet)
 Home rebuilt to the owner's mockup (side-by-side at 1440px matches; the remaining gap is
 painted cover art, which is step 6). All in app.js `renderHub()` + the "Redesign step 2"

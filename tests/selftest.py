@@ -1176,7 +1176,7 @@ def test_storage_migration():
 # ============================================================ integration test
 
 _last_payload = {}
-_fake_ctl = {"empty": False}
+_fake_ctl = {"empty": False, "aux_calls": 0}
 
 
 def _start_fake_ollama(port):
@@ -1209,6 +1209,7 @@ def _start_fake_ollama(port):
     async def chat(request: Request):
         body = await request.json()
         if not body.get("stream"):  # non-streaming paths — don't record them
+            _fake_ctl["aux_calls"] = _fake_ctl.get("aux_calls", 0) + 1   # memory / bond / goals / summaries
             sysmsg = (body.get("messages") or [{}])[0].get("content", "")
             if "design characters" in sysmsg:   # character-generator path -> JSON
                 return JSONResponse({"message": {"content": (
@@ -1397,6 +1398,76 @@ def test_integration():
     _fake_ctl["empty"] = False
     r_big = client.post("/api/chat", json={"story_id": story["id"], "action": "send", "user_message": "x" * 100001})
     check("api: oversized message rejected", "too long" in r_big.text)
+
+    # --- step 3: out-of-character turns ---------------------------------------
+    n_before = len(client.get(f"/api/stories/{story['id']}").json()["messages"])
+    aux0 = _fake_ctl["aux_calls"]
+    client.post("/api/chat", json={"story_id": story["id"], "action": "send",
+                                   "user_message": "Can we slow the pacing down a little?", "ooc": True})
+    sysmsgs = [m["content"] for m in _last_payload.get("messages", []) if m.get("role") == "system"]
+    check("ooc: the reply is asked for out of character", "OUT OF CHARACTER" in (sysmsgs[-1] if sysmsgs else ""),
+          (sysmsgs[-1] if sysmsgs else "")[:120])
+    om = client.get(f"/api/stories/{story['id']}").json()["messages"]
+    check("ooc: user line and reply are both marked ooc",
+          len(om) == n_before + 2 and om[-2].get("ooc") is True and om[-1].get("ooc") is True
+          and om[-1]["role"] == "assistant", str([(m["role"], m.get("ooc")) for m in om[-3:]]))
+    check("ooc: memory / bond / goals / summaries skip OOC turns", _fake_ctl["aux_calls"] == aux0,
+          f"{_fake_ctl['aux_calls'] - aux0} extra calls")
+    client.post("/api/chat", json={"story_id": story["id"], "action": "regenerate"})
+    rm = client.get(f"/api/stories/{story['id']}").json()["messages"]
+    check("ooc: regenerating an OOC reply stays OOC", rm[-1].get("ooc") is True and
+          "OUT OF CHARACTER" in ([m["content"] for m in _last_payload["messages"] if m["role"] == "system"] or [""])[-1])
+    client.post("/api/chat", json={"story_id": story["id"], "action": "send", "user_message": "*I nod and lean back.*"})
+    hist = _last_payload.get("messages", [])
+    check("ooc: later prompts mark the OOC lines", any(m["role"] == "user" and m["content"].startswith("(OOC) Can we slow")
+                                                       for m in hist), str([m["content"][:30] for m in hist[-6:]]))
+    check("ooc: an in-character send is in character again",
+          not any("OUT OF CHARACTER" in m["content"] for m in hist if m["role"] == "system"))
+    from app import chapters as _chap
+    md = _chap.chapter_markdown(client.get(f"/api/stories/{story['id']}").json(), None)
+    check("ooc: chapter exports leave OOC talk out", "slow the pacing" not in md)
+
+    # --- step 3: Stop keeps the partial reply ---------------------------------
+    k0 = client.get(f"/api/stories/{story['id']}").json()["messages"]
+    kr = client.post(f"/api/stories/{story['id']}/keep", json={"action": "send", "user_message": "I open the door.",
+                                                               "text": "*The hinges groan as"})
+    km = kr.json()["messages"] if kr.status_code == 200 else []
+    check("keep: a stopped send keeps the line and the partial reply",
+          len(km) == len(k0) + 2 and km[-2]["content"] == "I open the door." and km[-1]["content"] == "*The hinges groan as",
+          str(kr.status_code))
+    again = client.post(f"/api/stories/{story['id']}/keep", json={"action": "send", "user_message": "I open the door.",
+                                                                  "text": "*The hinges groan as"}).json()["messages"]
+    check("keep: a reply that already finished isn't duplicated", len(again) == len(km))
+    client.post(f"/api/stories/{story['id']}/keep", json={"action": "continue", "text": "the door swings wide.*"})
+    cm = client.get(f"/api/stories/{story['id']}").json()["messages"]
+    check("keep: a stopped continue appends", cm[-1]["content"] == "*The hinges groan as the door swings wide.*", cm[-1]["content"])
+    client.post(f"/api/stories/{story['id']}/keep", json={"action": "swipe", "text": "*Dust drifts down."})
+    sm = client.get(f"/api/stories/{story['id']}").json()["messages"]
+    check("keep: a stopped swipe adds a version", sm[-1]["content"] == "*Dust drifts down." and len(sm[-1].get("swipes", [])) == 2
+          and sm[-1].get("swipe_id") == 1, str(sm[-1].get("swipes")))
+    client.post(f"/api/stories/{story['id']}/keep", json={"action": "regenerate", "text": "*Silence answers."})
+    rgm = client.get(f"/api/stories/{story['id']}").json()["messages"]
+    check("keep: a stopped regenerate replaces the reply", rgm[-1]["content"] == "*Silence answers." and len(rgm) == len(sm))
+    check("keep: nothing to keep is refused",
+          client.post(f"/api/stories/{story['id']}/keep", json={"action": "send", "user_message": "x", "text": "  "}).status_code == 400)
+
+    # --- step 3: the story's own lines and veils ------------------------------
+    client.put(f"/api/stories/{story['id']}/meta", json={"lines": "Spiders\n- gore", "veils": "graphic violence"})
+    client.post("/api/chat", json={"story_id": story["id"], "action": "send", "user_message": "We walk on."})
+    lim = [m["content"] for m in _last_payload.get("messages", []) if "STORY LIMITS" in m.get("content", "")]
+    check("limits: lines and veils reach the model every turn",
+          bool(lim) and "Spiders; gore" in lim[0] and "graphic violence" in lim[0] and "[fade to black]" in lim[0],
+          lim[0][:200] if lim else "missing")
+    too_long = client.put(f"/api/stories/{story['id']}/meta", json={"lines": "x" * 2100})
+    check("limits: oversized limits are refused", too_long.status_code == 400, str(too_long.status_code))
+    client.put(f"/api/stories/{story['id']}/meta", json={"lines": "", "veils": ""})
+    client.post("/api/chat", json={"story_id": story["id"], "action": "send", "user_message": "And on."})
+    check("limits: cleared limits stop being sent",
+          not any("STORY LIMITS" in m.get("content", "") for m in _last_payload.get("messages", [])))
+    from app import context as _ctx
+    check("limits: items are cleaned and de-duplicated",
+          _ctx.limit_items("- Spiders\n; spiders;  • gore \n\n") == ["Spiders", "gore"],
+          str(_ctx.limit_items("- Spiders\n; spiders;  • gore \n\n")))
 
     # export with a non-ASCII name must not 500 (Latin-1 header fix)
     jp = client.post("/api/characters", json={"name": "ゼロ丸", "description": "d", "greeting": "hi"}).json()

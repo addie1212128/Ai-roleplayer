@@ -138,6 +138,7 @@ const api = {
   editMessage: (id, idx, content) => jsend(`/api/stories/${id}/message/${idx}`, "PUT", { content }),
   selectSwipe: (id, idx, swipe_id) => jsend(`/api/stories/${id}/message/${idx}/swipe`, "PUT", { swipe_id }),
   deleteFrom: (id, idx) => fetch(`/api/stories/${id}/message/${idx}`, { method: "DELETE", headers: authH() }),
+  keepPartial: (id, body) => jsend(`/api/stories/${id}/keep`, "POST", body),
   personas: () => jget("/api/personas"),
   savePersona: (p) => jsend(p.id ? `/api/personas/${p.id}` : "/api/personas", p.id ? "PUT" : "POST", p),
   deletePersona: (id) => fetch(`/api/personas/${id}`, { method: "DELETE", headers: authH() }),
@@ -162,6 +163,11 @@ const api = {
 function escapeHtml(s) { return (s || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
 function formatContent(s) {
   return escapeHtml(s)
+    // A veil / fade-to-black is a scene break, not words in a bubble.
+    .replace(/(^|\n)[ \t]*\[fade to black(?:\s*[:\-—–]\s*([^\]\n]{1,80}))?\][ \t]*(?:\n|$)/gi, (m0, pre, label) =>
+      `${pre}<span class="scene-break"><span>fade to black</span>${label ? `<span class="sb-label">${label.trim()}</span>` : ""}</span>`)
+    .replace(/(^|\n)[ \t]*(?:\*[ \t]*){3,}(?:\n|$)/g, (m0, pre) =>
+      `${pre}<span class="scene-break"><span class="sr-only">Scene break</span></span>`)
     .replace(/\(\(\s*([\s\S]+?)\s*\)\)/g, '<span class="thought">($1)</span>')  // ((inner thoughts))
     .replace(/\*([^*]+)\*/g, "<em>$1</em>");                                       // *actions*
 }
@@ -420,76 +426,209 @@ function aiNoticeHtml() {
     `<a href="/safety" target="_blank" rel="noopener">Safety &amp; support</a></div>`;
 }
 
+// Consecutive turns by the same speaker group together (one avatar per run).
+function _sameSpeaker(a, b) {
+  if (!a || !b || a.role !== b.role || !!a.ooc !== !!b.ooc) return false;
+  if (a.role === "assistant" && isGroupStory()) return (a.char_id || a.name) === (b.char_id || b.name);
+  return true;
+}
 function renderMessages() {
   const box = $("#messages");
+  const sid = state.story ? state.story.id : "";
+  // Keep the reader's place: follow the bottom only if they were there already
+  // (or a different story just opened).
+  const follow = box.dataset.story !== sid || _nearBottom(box);
+  const prevTop = box.scrollTop;
   box.innerHTML = "";
+  box.dataset.story = sid;
   const msgs = state.story ? state.story.messages : [];
   if (!msgs || msgs.length === 0) {
     box.innerHTML = aiNoticeHtml() + `<div class="empty-state"><div class="big">${avatarHtml(currentCharacter())}</div><h2>The scene is set</h2><p>Say or do something to begin.</p></div>`;
+    updateJumpLatest();
     return;
   }
   const char = currentCharacter();
   box.insertAdjacentHTML("afterbegin", aiNoticeHtml());
-  msgs.forEach((m, i) => box.appendChild(buildBubble(m, i, char, i === msgs.length - 1)));
-  scrollToBottom();
+  msgs.forEach((m, i) => box.appendChild(buildBubble(m, i, char, i === msgs.length - 1, !_sameSpeaker(msgs[i - 1], m))));
+  box.scrollTop = follow ? box.scrollHeight : prevTop;
+  updateJumpLatest();
   if (sceneOn()) renderScene();   // keep the visual-novel caption in sync
 }
 
-function buildBubble(m, i, char, isLast) {
-  const wrap = document.createElement("div");
-  wrap.className = `msg ${m.role === "user" ? "user" : "ai"}`;
-  const who = document.createElement("div");
-  who.className = "who";
-  const speakerChar = (m.role === "assistant" && isGroupStory()) ? msgCharacter(m) : null;
-  who.innerHTML = m.role === "user" ? "🧑" : avatarHtml(speakerChar || char);
+function buildBubble(m, i, char, isLast, first = true) {
+  const isUser = m.role === "user";
+  const wrap = document.createElement("article");
+  wrap.className = `msg ${isUser ? "user" : "ai"}${first ? " first" : " cont"}${m.ooc ? " ooc" : ""}${isLast ? " last" : ""}`;
+  wrap.tabIndex = -1;   // a tap focuses the message, which shows its actions on touch screens
+  const speaker = isUser ? null : ((isGroupStory() ? msgCharacter(m) : null) || char);
+  const name = isUser ? "You" : (m.ooc ? "The narrator" : (m.name || (speaker && speaker.name) || "Character"));
+  if (!isUser) {
+    const who = document.createElement("div");
+    who.className = "who";
+    who.setAttribute("aria-hidden", "true");
+    if (first) who.innerHTML = m.ooc ? `<span class="ooc-av">${_icon("spark")}</span>` : avatarHtml(speaker);
+    wrap.appendChild(who);
+  }
   const col = document.createElement("div");
   col.className = "col";
-  if (m.role === "assistant" && isGroupStory() && m.name) {
+  if (!isUser && first && !m.ooc && isGroupStory() && m.name) {
     const sp = document.createElement("div"); sp.className = "speaker"; sp.textContent = m.name;
+    sp.setAttribute("aria-hidden", "true");
     col.appendChild(sp);
   }
   const bubble = document.createElement("div");
   bubble.className = "bubble";
-  bubble.innerHTML = formatContent(m.content);
+  bubble.innerHTML = `<span class="sr-only">${escapeHtml(name)}${m.ooc ? ", out of character" : ""}: </span>` +
+    (m.ooc ? `<span class="ooc-tag" aria-hidden="true">OOC</span>` : "") + formatContent(m.content);
   col.appendChild(bubble);
   col.appendChild(buildControls(m, i, isLast, bubble));
-  wrap.appendChild(who);
   wrap.appendChild(col);
   return wrap;
 }
 
+function _iconBtn(icon, label, fn, cls) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "mc" + (cls ? " " + cls : "");
+  b.innerHTML = _icon(icon);
+  b.setAttribute("aria-label", label);
+  b.title = label;
+  b.onclick = fn;
+  return b;
+}
+// The action row under a message: versions + regenerate on the latest reply,
+// read aloud, copy, edit, pin to memory, ⋯, and "Skip this" (the X-card).
 function buildControls(m, i, isLast, bubble) {
   const ctl = document.createElement("div");
   ctl.className = "msg-controls";
-  const btn = (label, title, fn) => { const b = document.createElement("button"); b.textContent = label; b.title = title; b.onclick = fn; return b; };
-
-  const isAssistant = m.role === "assistant";
-  if (isAssistant && isLast) {
+  const isAi = m.role === "assistant";
+  if (isAi && isLast) {
     const swipes = m.swipes || [m.content];
+    const sid = m.swipe_id || 0;
     const nav = document.createElement("span");
     nav.className = "swipe-nav";
-    const left = btn("‹", "Previous version", () => swipe(i, -1));
-    left.disabled = (m.swipe_id || 0) <= 0;
+    nav.setAttribute("role", "group");
+    nav.setAttribute("aria-label", "Versions of this reply");
+    const left = _iconBtn("back", "Previous version", () => swipe(i, -1));
+    left.disabled = sid <= 0;
     const count = document.createElement("span");
     count.className = "count";
-    count.textContent = `${(m.swipe_id || 0) + 1}/${swipes.length}`;
-    const right = btn("›", "Next version / generate new", () => swipe(i, 1));
+    count.textContent = `${sid + 1} / ${swipes.length}`;
+    count.setAttribute("aria-label", `Version ${sid + 1} of ${swipes.length}`);
+    const right = _iconBtn("chevron", sid >= swipes.length - 1 ? "Write another version" : "Next version", () => swipe(i, 1));
     nav.append(left, count, right);
     ctl.appendChild(nav);
-    ctl.appendChild(btn("↻", "Regenerate", () => chatAction("regenerate")));
-    ctl.appendChild(btn("🎬", "Guided regenerate — redo this reply with a note", () => startGuide(i, bubble)));
-    ctl.appendChild(btn("↳", "Continue", () => chatAction("continue")));
+    ctl.appendChild(_iconBtn("refresh", "Regenerate this reply", () => chatAction("regenerate")));
   }
-  if (isAssistant && ttsAvailable()) {
+  if (isAi && ttsAvailable()) {
     const vc = isGroupStory() ? (msgCharacter(m) || currentCharacter()) : currentCharacter();
     const cid = vc ? vc.id : null;
-    const sbtn = btn("🔊", "Read aloud", () => speak(m.content, sbtn, cid));   // click again to stop
-    ctl.appendChild(sbtn);
+    const sb = _iconBtn("sound", "Read aloud", () => speak(m.content, sb, cid));   // click again to stop
+    ctl.appendChild(sb);
   }
-  ctl.appendChild(btn("📋", "Copy text", () => copyMessage(m)));
-  ctl.appendChild(btn("✎", "Edit", () => startEdit(i, bubble)));
-  ctl.appendChild(btn("🗑", "Delete from here", () => deleteFrom(i)));
+  ctl.appendChild(_iconBtn("copy", "Copy", () => copyMessage(m)));
+  ctl.appendChild(_iconBtn("edit", "Edit", () => startEdit(i, bubble)));
+  if (!m.ooc) ctl.appendChild(_iconBtn("pin", "Pin to memory", () => pinToMemory(m)));
+  const more = _iconBtn("dots", "More actions", (e) => openMsgMenu(e.currentTarget, m, i, isLast, bubble));
+  more.setAttribute("aria-haspopup", "menu");
+  more.setAttribute("aria-expanded", "false");
+  ctl.appendChild(more);
+  if (isAi && isLast && !m.ooc) {
+    const skip = document.createElement("button");
+    skip.type = "button";
+    skip.className = "skip-btn";
+    skip.innerHTML = `${_icon("skip")}<span>Skip this</span>`;
+    skip.title = "Skip this — rewrite the reply without what just happened. No reason needed.";
+    skip.onclick = () => skipThis();
+    ctl.appendChild(skip);
+  }
   return ctl;
+}
+
+// The ⋯ on a message: one shared floating menu, filled for that message.
+function openMsgMenu(trigger, m, i, isLast, bubble) {
+  const menu = $("#msg-menu");
+  if (!menu) return;
+  if (_openMenu && _openMenu.menu === menu && _openMenu.trigger === trigger) { closeMenu(); return; }
+  menu.innerHTML = "";
+  const add = (label, icon, fn, cls) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.setAttribute("role", "menuitem");
+    if (cls) b.className = cls;
+    b.innerHTML = `${_icon(icon)}${escapeHtml(label)}`;
+    b.onclick = fn;
+    menu.appendChild(b);
+  };
+  if (m.role === "assistant" && isLast) {
+    add("Continue this reply", "arrow", () => chatAction("continue"));
+    add("Rewrite with a note…", "quill", () => startGuide(i, bubble));
+  }
+  add("Delete from here…", "trash", () => deleteFrom(i), "danger-item");
+  menu.classList.remove("hidden");
+  const r = trigger.getBoundingClientRect();
+  const mw = menu.offsetWidth, mh = menu.offsetHeight;
+  let top = r.bottom + 6;
+  if (top + mh > window.innerHeight - 8) top = Math.max(8, r.top - mh - 6);
+  menu.style.left = Math.max(8, Math.min(r.left, window.innerWidth - mw - 8)) + "px";
+  menu.style.top = top + "px";
+  menu.classList.add("hidden");
+  openMenu(trigger, menu, true);
+}
+
+async function pinToMemory(m) {
+  if (!state.story) return;
+  const text = cleanForTTS(m.content).replace(/\s+/g, " ").trim().slice(0, 500);
+  if (!text) return;
+  try {
+    await api.addStoryMemory(state.story.id, text);
+    showToast("📌 Pinned to this story's memory");
+    announce("Pinned to memory.");
+  } catch (e) { showToast("⚠️ " + e.message); }
+}
+
+// "Skip this" — the X-card. Rewrites the latest reply without whatever it just
+// introduced, no reason asked; then offers (only offers) to add it to the
+// story's lines so it doesn't come back.
+const SKIP_NOTE = "The user tapped “Skip this” on your last reply. Rewrite it from the same moment without " +
+  "the element it introduced that may be unwelcome, and take the scene in a different direction. " +
+  "Don't mention this note, the change, or what was left out.";
+async function skipThis() {
+  if (!state.story || state.streaming || !_lastIsAssistant()) return;
+  const r = await chatAction("regenerate", null, null, SKIP_NOTE, { skip: true });
+  if (r && r.ok) offerSkipLine();
+}
+function offerSkipLine() {
+  const lastMsg = [...document.querySelectorAll("#messages .msg")].pop();
+  const col = lastMsg && lastMsg.querySelector(".col");
+  if (!col || !state.story) return;
+  const row = document.createElement("div");
+  row.className = "skip-offer";
+  row.setAttribute("role", "group");
+  row.setAttribute("aria-label", "Keep it out of this story");
+  row.innerHTML = `<span>Skipped. Keep it out of this story?</span>` +
+    `<input type="text" maxlength="120" placeholder="What to leave out (optional)" aria-label="Add to this story's lines" />` +
+    `<button type="button" class="ghost" data-a="add">Add to lines</button><button type="button" class="ghost" data-a="no">No thanks</button>`;
+  col.appendChild(row);
+  const input = row.querySelector("input");
+  const done = () => { row.remove(); $("#input").focus(); };
+  const add = async () => {
+    const t = input.value.trim();
+    if (!t) { input.focus(); return; }
+    try {
+      const cur = (state.story.lines || "").trim();
+      state.story = await api.storyMeta(state.story.id, { lines: cur ? cur + "\n" + t : t });
+      showToast("🚫 Added to this story's lines — it won't come up again");
+      announce("Added to this story's lines.");
+    } catch (e) { showToast("⚠️ " + e.message); }
+    done();
+  };
+  row.querySelector('[data-a="add"]').onclick = add;
+  row.querySelector('[data-a="no"]').onclick = done;
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); add(); }
+    else if (e.key === "Escape") { e.preventDefault(); done(); }
+  });
+  scrollToBottom();
 }
 
 // Copy a message's current text to the clipboard (with an execCommand fallback
@@ -520,7 +659,7 @@ async function copyMessage(m) {
 // only this one regeneration (server-side, never persisted).
 function startGuide(i, bubble) {
   if (state.streaming) return;
-  const col = bubble.closest(".col");
+  const col = bubble.closest(".col") || ([...document.querySelectorAll("#messages .msg.ai:not(.err) .col")].pop());
   if (!col || col.querySelector(".guide-row")) return;   // already open
   const row = document.createElement("div");
   row.className = "guide-row";
@@ -528,6 +667,7 @@ function startGuide(i, bubble) {
   input.type = "text";
   input.className = "guide-input";
   input.placeholder = "How should this reply change? (e.g. shorter, angrier, add a twist)…";
+  input.setAttribute("aria-label", "How should this reply change?");
   const go = document.createElement("button");
   go.className = "primary"; go.textContent = "Regenerate";
   const cancel = document.createElement("button");
@@ -544,8 +684,33 @@ function startGuide(i, bubble) {
   });
 }
 
-function scrollToBottom() { const m = $("#messages"); m.scrollTop = m.scrollHeight; }
+function _nearBottom(el) { return !el || el.scrollHeight - el.scrollTop - el.clientHeight < 160; }
+function scrollToBottom(force) {
+  const m = $("#messages");
+  if (!m) return;
+  if (force === true || _nearBottom(m)) m.scrollTop = m.scrollHeight;
+  updateJumpLatest();
+}
+function updateJumpLatest() {
+  const m = $("#messages"), j = $("#jump-latest");
+  if (!m || !j) return;
+  const show = !!state.story && !m.classList.contains("hidden") && !_nearBottom(m);
+  j.classList.toggle("hidden", !show);
+  const t = j.querySelector("span");
+  if (t) t.textContent = state.streaming ? "New reply below" : "Jump to latest";
+}
+// One polite status line for screen readers: the streaming log itself stays
+// quiet (aria-live off), and finished replies are announced once, here.
+function announce(text) {
+  const st = $("#chat-status");
+  if (!st) return;
+  st.textContent = "";
+  setTimeout(() => { st.textContent = text; }, 40);
+}
 
+// Paint the current story's scene background behind the chat, with a themed
+// scrim layered on top so message text stays readable. Cleared when there's
+// no image (or no open story).
 // A versioned image URL (?v=updated) so a re-upload to the same story id busts
 // the browser cache instead of showing the stale picture.
 function bgUrl(story) {
@@ -555,19 +720,75 @@ function bgUrl(story) {
   return encodeURI(url) + bust;
 }
 
-// Paint the current story's scene background behind the chat, with a themed
-// scrim layered on top so message text stays readable. Cleared when there's
-// no image (or no open story).
+function sceneArtOn() { try { return localStorage.getItem("rp-scene-art") !== "0"; } catch (e) { return true; } }
+function syncSceneArtControls() {
+  const on = sceneArtOn() ? "true" : "false";
+  ["#art-toggle", "#prefs-scene-art"].forEach((sel) => { const el = $(sel); if (el) el.setAttribute("aria-checked", on); });
+}
+function setSceneArt(on) {
+  try { localStorage.setItem("rp-scene-art", on ? "1" : "0"); } catch (e) {}
+  syncSceneArtControls();
+  applyBackground();
+}
+// Paint the story's scene behind the chat (under a scrim that keeps text
+// readable): its own scene image, else the same illustrated scene as its cover.
 function applyBackground() {
-  const box = $("#messages");
-  if (!box) return;
+  const pane = $("#chat-pane"), art = $("#chat-art");
+  if (!pane || !art) return;
+  if (!state.story || !sceneArtOn()) { art.style.backgroundImage = ""; pane.classList.remove("has-art"); return; }
   const url = bgUrl(state.story);
-  if (url) {
-    box.style.backgroundImage = `linear-gradient(var(--bg-scrim), var(--bg-scrim)), url("${url}")`;
-    box.classList.add("has-bg");
-  } else {
-    box.style.backgroundImage = "";
-    box.classList.remove("has-bg");
+  art.style.backgroundImage = url ? `url("${url}")` : storyCoverStyle(state.story).backgroundImage;
+  pane.classList.add("has-art");
+}
+async function clearSceneImage() {
+  if (!state.story) return;
+  if (!state.story.background_image) { showToast("This story has no scene image — it shows its illustrated scene."); return; }
+  try {
+    const r = await api.clearBackground(state.story.id);
+    if (!r.ok) throw new Error("server " + r.status);
+    state.story = await r.json();
+    renderBgPreview(); applyBackground(); refreshStories();
+    showToast("🖼 Scene image removed");
+  } catch (e) { showToast("⚠️ " + e.message); }
+}
+// "Picture this moment": the latest reply, drawn by the image server (behind the
+// image guardrails), becomes the story's scene art and lands in Images too.
+async function pictureThisMoment() {
+  if (!state.story) return;
+  if (!state.imagesEnabled) { showToast("Image generation isn't set up on this server."); return; }
+  if (pictureThisMoment.busy) return;
+  const msgs = state.story.messages || [];
+  const last = [...msgs].reverse().find((m) => m.role === "assistant" && !m.ooc && (m.content || "").trim());
+  if (!last) { showToast("Nothing to picture yet — say or do something first."); return; }
+  const who = (isGroupStory() ? msgCharacter(last) : null) || currentCharacter();
+  const acts = (last.content.match(/\*([^*]+)\*/g) || []).map((x) => x.slice(1, -1)).join(" ");
+  const basis = (acts || cleanForTTS(last.content)).replace(/\s+/g, " ").trim().slice(0, 320);
+  const look = who ? [who.name, String(who.appearance || who.description || "").split(/(?<=[.!?])\s/)[0]].filter(Boolean).join(", ") : "";
+  const prompt = [look, basis, "story scene illustration, painterly, cinematic lighting, violet night, candle-gold light, no text"]
+    .filter(Boolean).join(". ");
+  pictureThisMoment.busy = true;
+  const mb = $("#moment-btn");
+  if (mb) { mb.classList.add("busy"); mb.setAttribute("aria-busy", "true"); }
+  showToast("🖼 Picturing this moment…");
+  announce("Picturing this moment.");
+  try {
+    const img = await api.imagesCreate({ prompt, width: 1024, height: 576 });
+    const blob = await (await fetch(img.url, { headers: authH() })).blob();
+    const b64 = await new Promise((res, rej) => {
+      const fr = new FileReader();
+      fr.onload = () => res(String(fr.result).split(",").pop());
+      fr.onerror = rej;
+      fr.readAsDataURL(blob);
+    });
+    state.story = await api.setBackground(state.story.id, b64, "png");
+    renderBgPreview(); applyBackground(); refreshStories();
+    showToast("🖼 Scene art updated — it's in your Images too");
+    announce("Scene art updated.");
+  } catch (e) {
+    showToast("⚠️ Couldn't picture this — " + (e.message || "try again"));
+  } finally {
+    pictureThisMoment.busy = false;
+    if (mb) { mb.classList.remove("busy"); mb.removeAttribute("aria-busy"); }
   }
 }
 
@@ -580,39 +801,58 @@ function renderBgPreview() {
   else { p.textContent = "No image"; p.classList.remove("has-img"); }
 }
 
+// Their one-line hook for the chat header: tagline or role · traits.
+function characterHook(char) {
+  const hook = [char.tagline || char.role, char.traits]
+    .map((x) => String(x || "").replace(/\s+/g, " ").trim()).filter(Boolean).join(" · ");
+  return hook || characterTagline(char);
+}
+function composerPlaceholder() {
+  if (_ooc) return "Talk to the narrator, out of character…";
+  const c = isGroupStory() ? null : currentCharacter();
+  return c ? `Message ${c.name}…` : "Message…";
+}
+let _chatStoryId = null;
 function updateHeader() {
   const char = currentCharacter();
   const group = isGroupStory();
-  $("#active-avatar").innerHTML = group ? "👥" : (char ? avatarHtml(char) : "🎭");
-  $("#active-name").textContent = group ? (state.story.title || "Group scene")
-    : (char ? char.name : (state.story ? state.story.title : "Pick a character to begin"));
   const open = !!state.story;
+  $("#active-avatar").innerHTML = group ? "👥" : (char ? avatarHtml(char) : "🎭");
+  const nameEl = $("#active-name");
+  nameEl.textContent = group ? (state.story.title || "Group scene")
+    : (char ? char.name : (state.story ? state.story.title : "Pick a character to begin"));
+  const canProfile = open && !!char && !group;
+  const who = $("#chat-who");
+  const lbl = canProfile ? `Open ${char.name}'s profile` : "";
+  if (who) { who.disabled = !canProfile; who.setAttribute("aria-label", lbl || "Who's in this scene"); who.title = lbl; }
+  nameEl.disabled = !canProfile;
+  nameEl.title = lbl;
   const sub = $("#active-sub");
   if (sub) {
-    const subText = group ? "Group scene"
-      : (char ? String(char.traits || char.personality || char.description || "").replace(/\s+/g, " ").trim().slice(0, 90) : "");
+    const hook = group ? "Group scene" : (char ? characterHook(char) : "");
     // Safety floor: an always-visible "AI" label whenever a story is open.
-    sub.innerHTML = (open ? `<span class="ai-chip" title="LANTERN characters are AI, not people">AI</span> ` : "") + escapeHtml(subText);
+    sub.innerHTML = (open ? `<span class="ai-chip" title="LANTERN characters are AI, not people">AI</span> ` : "") + escapeHtml(hook);
   }
   if (!open) { const rem = $("#ai-reminder"); if (rem) rem.classList.add("hidden"); }
   $("#messages").classList.toggle("hidden", !open);
   $("#edit-active-char").classList.toggle("hidden", !char);
-  $("#memory-btn").classList.toggle("hidden", !open);
-  $("#objectives-btn").classList.toggle("hidden", !open);
-  $("#chapter-btn").classList.toggle("hidden", !open);
-  $("#branch-btn").classList.toggle("hidden", !open);
-  $("#settings-btn").classList.toggle("hidden", !open);
-  const ctxBtn = $("#context-btn"); if (ctxBtn) ctxBtn.classList.toggle("hidden", !open);
-  const scnBtn = $("#scene-btn"); if (scnBtn) scnBtn.classList.toggle("hidden", !open);
+  ["#memory-btn", "#objectives-btn", "#chapter-btn", "#branch-btn", "#settings-btn", "#context-btn",
+   "#scene-btn", "#scene-art-btn", "#story-more-btn"].forEach((sel) => { const el = $(sel); if (el) el.classList.toggle("hidden", !open); });
   $("#composer").classList.toggle("hidden", !open);
-  $("#an-bar").classList.toggle("hidden", !open);
+  const mb = $("#moment-btn"); if (mb) mb.classList.toggle("hidden", !(open && state.imagesEnabled));
   if (open) {
     $("#an-input").value = (state.story.authors_note || {}).text || "";
     $("#mood-select").value = state.story.mood || "";
+    if (_chatStoryId !== state.story.id) {      // a different story: a clean composer
+      _chatStoryId = state.story.id;
+      setOoc(false); setNextNote(""); closeQuill();
+    }
   } else {
     closeContext();
     setSceneMode(false);
+    _chatStoryId = null;
   }
+  $("#input").placeholder = composerPlaceholder();
   applyBackground();
   renderRelBadge();
   renderGroupBar();
@@ -635,28 +875,232 @@ function renderGroupBar() {
   bar.classList.remove("hidden");
 }
 
+// ---------- small accessible menus (header ⋯, scene art, ＋, a message's ⋯) ----------
+let _openMenu = null;   // { menu, trigger }
+function _menuItems(menu) {
+  return [...menu.querySelectorAll('[role^="menuitem"]')].filter((b) => !b.disabled && !b.classList.contains("hidden"));
+}
+function openMenu(trigger, menu, focusFirst) {
+  closeMenu();
+  menu.classList.remove("hidden");
+  trigger.setAttribute("aria-expanded", "true");
+  _openMenu = { menu, trigger };
+  const first = _menuItems(menu)[0];
+  if (focusFirst && first) first.focus();
+}
+function closeMenu(returnFocus) {
+  if (!_openMenu) return;
+  const { menu, trigger } = _openMenu;
+  _openMenu = null;
+  menu.classList.add("hidden");
+  trigger.setAttribute("aria-expanded", "false");
+  if (returnFocus && trigger.isConnected) trigger.focus();
+}
+function wireMenuKeys(menu) {
+  menu.addEventListener("keydown", (e) => {
+    const items = _menuItems(menu);
+    const i = items.indexOf(document.activeElement);
+    if (e.key === "ArrowDown") { e.preventDefault(); (items[i + 1] || items[0]).focus(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); (items[i - 1] || items[items.length - 1]).focus(); }
+    else if (e.key === "Home") { e.preventDefault(); if (items[0]) items[0].focus(); }
+    else if (e.key === "End") { e.preventDefault(); if (items.length) items[items.length - 1].focus(); }
+    else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeMenu(true); }
+    else if (e.key === "Tab") closeMenu();
+  });
+  // An item runs its own handler first, then the menu closes.
+  menu.addEventListener("click", (e) => { if (e.target.closest('[role^="menuitem"]')) closeMenu(); });
+}
+function wireMenu(trigger, menu, onOpen) {
+  if (!trigger || !menu) return;
+  const open = (focusFirst) => { if (onOpen) onOpen(); openMenu(trigger, menu, focusFirst); };
+  trigger.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (_openMenu && _openMenu.menu === menu) closeMenu();
+    else open(e.detail === 0);              // opened from the keyboard: focus the first item
+  });
+  trigger.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); open(true); }
+  });
+  wireMenuKeys(menu);
+}
+
+// ---------- the composer: OOC, the director's note (quill), the ＋ menu ----------
+let _ooc = false;
+function setOoc(on) {
+  _ooc = !!on;
+  const b = $("#ooc-btn"); if (b) b.setAttribute("aria-pressed", _ooc ? "true" : "false");
+  const f = document.querySelector("#composer .comp-field"); if (f) f.classList.toggle("ooc", _ooc);
+  const inp = $("#input"); if (inp) inp.placeholder = composerPlaceholder();
+}
+function setNextNote(text) {
+  state.nextNote = String(text || "").trim().slice(0, 400);
+  const chip = $("#note-chip");
+  if (chip) chip.classList.toggle("hidden", !state.nextNote);
+  const t = $("#note-text"); if (t) t.textContent = state.nextNote;
+  const q = $("#quill-btn"); if (q) q.classList.toggle("on", !!state.nextNote);
+}
+function openQuill() {
+  const p = $("#quill-pop"); if (!p) return;
+  p.classList.remove("hidden");
+  $("#quill-btn").setAttribute("aria-expanded", "true");
+  const i = $("#quill-input"); i.value = state.nextNote || ""; i.focus();
+}
+function closeQuill(returnFocus) {
+  const p = $("#quill-pop");
+  if (!p || p.classList.contains("hidden")) return;
+  p.classList.add("hidden");
+  const q = $("#quill-btn"); if (q) q.setAttribute("aria-expanded", "false");
+  if (returnFocus) { const i = $("#input"); if (i) i.focus(); }
+}
+function insertIntoComposer(text) {
+  const inp = $("#input");
+  inp.value = inp.value.trim() ? inp.value.replace(/\s+$/, "") + " " + text : text;
+  inp.dispatchEvent(new Event("input"));
+  inp.focus();
+  inp.setSelectionRange(inp.value.length, inp.value.length);
+}
+function rollDice(n, sides) {
+  const rolls = Array.from({ length: n }, () => 1 + Math.floor(Math.random() * sides));
+  const total = rolls.reduce((a, b) => a + b, 0);
+  const text = n > 1 ? `*rolls ${n}d${sides}: ${rolls.join(" + ")} = ${total}*` : `*rolls a d${sides}: ${total}*`;
+  insertIntoComposer(text);
+  announce(`Rolled ${n > 1 ? n + "d" + sides : "a d" + sides}: ${total}.`);
+}
+function renderPlusMenu() {
+  const m = $("#plus-menu"); if (!m) return;
+  m.innerHTML = "";
+  const label = (t) => { const l = document.createElement("span"); l.className = "menu-label"; l.textContent = t; m.appendChild(l); };
+  const sep = () => { const x = document.createElement("span"); x.className = "menu-sep"; x.setAttribute("role", "separator"); m.appendChild(x); };
+  const add = (text, icon, fn, disabled) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.setAttribute("role", "menuitem");
+    b.innerHTML = `${_icon(icon)}${escapeHtml(text)}`;
+    b.onclick = fn;
+    if (disabled) b.disabled = true;
+    m.appendChild(b);
+  };
+  add("Write my turn", "wand", () => impersonate());
+  if (_lastIsAssistant()) add("Continue their reply", "arrow", () => chatAction("continue"));
+  sep(); label("Roll dice");
+  add("Roll a d20", "dice", () => rollDice(1, 20));
+  add("Roll a d6", "dice", () => rollDice(1, 6));
+  add("Roll 2d6", "dice", () => rollDice(2, 6));
+  add("Roll a d100", "dice", () => rollDice(1, 100));
+  sep(); label("Use an item");
+  const ids = new Set((state.story && state.story.item_ids) || []);
+  const items = (state.items || []).filter((it) => ids.has(it.id)).slice(0, 8);
+  if (!items.length) add("No items in this story yet", "bag", () => {}, true);
+  items.forEach((it) => add(it.name, "bag", () => insertIntoComposer(`*uses the ${it.name}*`)));
+}
+
+async function deleteCurrentStory() {
+  const st = state.story; if (!st) return;
+  if (!confirm(`Delete “${st.title || "this story"}”? This can't be undone.`)) return;
+  try {
+    const r = await api.deleteStory(st.id);
+    if (!r.ok) throw new Error("server " + r.status);
+  } catch (e) { showToast("⚠️ Couldn't delete — " + e.message); return; }
+  state.story = null;
+  renderMessages(); updateHeader();
+  await refreshStories();
+  showToast("🗑 Story deleted");
+}
+
+function wireChatChrome() {
+  const toProfile = () => { const c = currentCharacter(); if (c && !isGroupStory()) navigate("#/character/" + encodeURIComponent(c.id)); };
+  const who = $("#chat-who"); if (who) who.onclick = toProfile;
+  const nm = $("#active-name"); if (nm) nm.onclick = toProfile;
+
+  wireMenu($("#scene-art-btn"), $("#scene-art-menu"), () => {
+    const clr = $("#art-clear"); if (clr) clr.disabled = !(state.story && state.story.background_image);
+    syncSceneArtControls();
+  });
+  wireMenu($("#story-more-btn"), $("#story-more-menu"));
+  wireMenu($("#plus-btn"), $("#plus-menu"), renderPlusMenu);
+  wireMenuKeys($("#msg-menu"));
+  document.addEventListener("click", (e) => {
+    if (_openMenu && !_openMenu.menu.contains(e.target) && !_openMenu.trigger.contains(e.target)) closeMenu();
+    const qp = $("#quill-pop");
+    if (qp && !qp.classList.contains("hidden") && !qp.contains(e.target) && !e.target.closest("#quill-btn")) closeQuill();
+  });
+
+  const on = (sel, fn) => { const el = $(sel); if (el) el.addEventListener("click", fn); };
+  on("#art-moment", () => pictureThisMoment());
+  on("#moment-btn", () => pictureThisMoment());
+  on("#art-upload", () => { if (state.story) $("#s-bg-file").click(); });
+  on("#art-clear", () => clearSceneImage());
+  on("#art-toggle", () => setSceneArt(!sceneArtOn()));
+  on("#prefs-scene-art", () => setSceneArt(!sceneArtOn()));
+  on("#story-export-btn", () => { if (state.story) window.open(`/api/stories/${state.story.id}/export${tokenQ()}`, "_blank"); });
+  on("#story-transcript-btn", () => { if (state.story) window.open(`/api/stories/${state.story.id}/transcript${tokenQ()}`, "_blank"); });
+  on("#story-delete-btn", () => deleteCurrentStory());
+  syncSceneArtControls();
+
+  on("#ooc-btn", () => { setOoc(!_ooc); $("#input").focus(); });
+  on("#quill-btn", (e) => { e.stopPropagation(); const p = $("#quill-pop"); if (p.classList.contains("hidden")) openQuill(); else closeQuill(true); });
+  on("#quill-cancel", () => closeQuill(true));
+  on("#quill-save", () => {
+    setNextNote($("#quill-input").value);
+    closeQuill(true);
+    if (state.nextNote) announce("Director's note set for the next reply.");
+  });
+  const qi = $("#quill-input");
+  if (qi) qi.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); $("#quill-save").click(); }
+    else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeQuill(true); }
+  });
+  on("#note-clear", () => { setNextNote(""); announce("Director's note removed."); $("#input").focus(); });
+
+  on("#jump-latest-btn", () => { scrollToBottom(true); $("#input").focus(); });
+  const log = $("#messages");
+  if (log) {
+    let ticking = false;
+    log.addEventListener("scroll", () => {
+      if (ticking) return;
+      ticking = true;
+      requestAnimationFrame(() => { ticking = false; updateJumpLatest(); });
+    }, { passive: true });
+  }
+}
+
 // ---------- inline edit ----------
 function startEdit(i, bubble) {
   if (state.streaming) return;
-  const m = state.story.messages[i];
+  const msgs = state.story.messages;
+  const m = msgs[i];
   const ta = document.createElement("textarea");
+  ta.className = "edit-area";
   ta.value = m.content;
   ta.rows = Math.min(12, Math.max(2, m.content.split("\n").length));
-  const save = document.createElement("button");
-  save.className = "primary"; save.textContent = "Save";
-  const cancel = document.createElement("button");
-  cancel.className = "ghost"; cancel.textContent = "Cancel";
+  ta.setAttribute("aria-label", "Edit this message — Ctrl+Enter saves, Escape cancels");
+  // Your latest line can be saved and re-answered in one go.
+  const canRerun = m.role === "user" && !msgs.slice(i + 1).some((x) => x.role === "user");
+  const mk = (label, cls) => { const b = document.createElement("button"); b.type = "button"; b.className = cls; b.textContent = label; return b; };
+  const rerun = canRerun ? mk("Save & rerun", "primary") : null;
+  const save = mk("Save", canRerun ? "ghost" : "primary");
+  const cancel = mk("Cancel", "ghost");
   const bar = document.createElement("div");
-  bar.className = "msg-controls"; bar.style.opacity = 1;
-  bar.append(save, cancel);
+  bar.className = "edit-bar";
+  bar.append(...[rerun, save, cancel].filter(Boolean));
   bubble.replaceWith(ta);
   ta.after(bar);
+  const ctl = bar.nextElementSibling; if (ctl && ctl.classList.contains("msg-controls")) ctl.classList.add("hidden");
   ta.focus();
   cancel.onclick = () => renderMessages();
   save.onclick = async () => {
     await api.editMessage(state.story.id, i, ta.value);
     await reloadStory();
   };
+  if (rerun) rerun.onclick = async () => {
+    await api.editMessage(state.story.id, i, ta.value);
+    if (state.story.messages.length - 1 > i) await api.deleteFrom(state.story.id, i + 1);
+    await reloadStory();
+    chatAction("regenerate");
+  };
+  ta.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); renderMessages(); }
+    else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); (rerun || save).click(); }
+  });
 }
 
 // ---------- safety floor: crisis card + periodic AI reminder ----------
@@ -703,47 +1147,86 @@ function wireSafetyFloor() {
 }
 
 // ---------- chat ----------
-async function chatAction(action, userText, charId, note) {
-  if (!state.story || state.streaming) return;
+function friendlyError(msg) {
+  const m = String(msg || "");
+  if (/too fast|429/i.test(m)) return "You're sending messages too fast — give it a moment, then try again.";
+  if (/reach|connect|refused|unavailable|timed? ?out|50[234]|backend|offline/i.test(m))
+    return "The story model can't be reached right now — it may be starting up. Try again in a minute.";
+  if (/empty reply/i.test(m)) return "The model returned an empty reply.";
+  return m;
+}
+function showChatError(msg, retry) {
+  const box = $("#messages");
+  if (!box) return;
+  const row = document.createElement("article");
+  row.className = "msg ai err first";
+  row.innerHTML = `<div class="who" aria-hidden="true">${_icon("skip")}</div>` +
+    `<div class="col"><div class="bubble" role="alert"><b>That reply didn't come through.</b> ${escapeHtml(friendlyError(msg))}</div></div>`;
+  if (retry) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "ghost retry"; b.textContent = "Try again";
+    b.onclick = () => { row.remove(); retry(); };
+    row.querySelector(".bubble").appendChild(b);
+  }
+  box.appendChild(row);
+  scrollToBottom(true);
+}
+
+async function chatAction(action, userText, charId, note, opts = {}) {
+  if (!state.story || state.streaming) return { ok: false };
   noteAiActivity();
   if (!state.story.model) {
     await api.storyMeta(state.story.id, { model: state.model });
     state.story.model = state.model;
   }
-  if (!state.story.model) { alert("Model not available. Build my-roleplayer (ollama create my-roleplayer -f roleplay.Modelfile) or set RP_MODEL to a model you have."); return; }
+  if (!state.story.model) { alert("Model not available. Build my-roleplayer (ollama create my-roleplayer -f roleplay.Modelfile) or set RP_MODEL to a model you have."); return { ok: false }; }
+
+  // A director's note (the quill) steers whichever reply comes next — once.
+  let usedNextNote = false;
+  if (!note && state.nextNote && ["send", "regenerate", "swipe", "continue"].includes(action)) {
+    note = state.nextNote; usedNextNote = true;
+  }
+  const ooc = action === "send" && !!opts.ooc;
+  const before = state.story.messages;
+  const tail = before[before.length - 1];
+  const oocReply = ooc || (action === "continue" && !!(tail && tail.ooc)) ||
+    ((action === "regenerate" || action === "swipe") && !!((tail && tail.role === "assistant" ? before[before.length - 2] : tail) || {}).ooc);
 
   // Optimistic UI for a freshly sent user line.
-  if (action === "send") {
-    state.story.messages.push({ role: "user", content: userText });
-  }
+  if (action === "send") state.story.messages.push(ooc ? { role: "user", content: userText, ooc: true } : { role: "user", content: userText });
   renderMessages();
 
-  // Temp assistant bubble to stream into.
-  const tmp = document.createElement("div");
-  tmp.className = "msg ai";
+  // The reply streams into a pending bubble: a typing cue until the first word.
   const char = currentCharacter();
-  let tmpAvatar = char ? avatarHtml(char) : "🎭";
-  if (isGroupStory()) {
-    const sp = charId ? state.characters.find((c) => c.id === charId) : null;
-    tmpAvatar = sp ? avatarHtml(sp) : "👥";
-  }
-  tmp.innerHTML = `<div class="who">${tmpAvatar}</div><div class="col"><div class="bubble cursor"></div></div>`;
-  if ($(".empty-state")) renderMessages();  // clear any empty-state placeholder first
+  let speaker = char;
+  if (isGroupStory()) speaker = charId ? state.characters.find((c) => c.id === charId) : null;
+  const who = oocReply ? "The narrator" : ((speaker && speaker.name) || (char && char.name) || "They");
+  const waking = _aiState === "asleep" || _aiState === "waking";
+  const tmp = document.createElement("article");
+  tmp.className = "msg ai first pending" + (oocReply ? " ooc" : "");
+  const av = oocReply ? `<span class="ooc-av">${_icon("spark")}</span>` : (speaker ? avatarHtml(speaker) : (isGroupStory() ? "👥" : "🎭"));
+  tmp.innerHTML = `<div class="who" aria-hidden="true">${av}</div><div class="col"><div class="bubble pending" aria-hidden="true">` +
+    `<span class="typing"><i></i><i></i><i></i></span><span class="pending-note">` +
+    (waking ? "Waking the story model — the first reply takes about 30 seconds…" : `${escapeHtml(who)} is writing…`) +
+    `</span></div></div>`;
   $("#messages").appendChild(tmp);
   const tmpBubble = tmp.querySelector(".bubble");
-  scrollToBottom();
+  scrollToBottom(true);
+  announce(waking ? "Waking the story model. The first reply takes about 30 seconds." : `${who} is writing.`);
 
   state.streaming = true; toggleSendStop(true);
   state.abort = new AbortController();
   let full = "";
   let errorMsg = null;
   let aborted = false;
+  let finished = false;
 
   try {
     noteModelBusy();
     const resp = await fetch("/api/chat", {
       method: "POST", headers: authH({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ story_id: state.story.id, action, user_message: userText || null, char_id: charId || null, note: note || null, settings: {}, crisis_quiet: crisisQuiet() }),
+      body: JSON.stringify({ story_id: state.story.id, action, user_message: userText || null, char_id: charId || null,
+                             note: note || null, settings: {}, crisis_quiet: crisisQuiet(), ooc }),
       signal: state.abort.signal,
     });
     if (!resp.ok) {
@@ -765,10 +1248,17 @@ async function chatAction(action, userText, charId, note) {
         const line = part.replace(/^data: /, "").trim();
         if (!line) continue;
         let obj; try { obj = JSON.parse(line); } catch { continue; }
-        if (obj.token) { noteModelReplied(); full += obj.token; tmpBubble.innerHTML = formatContent(stripThink(full)); scrollToBottom(); }
+        if (obj.token) {
+          noteModelReplied();
+          if (!full) { tmpBubble.classList.remove("pending"); tmpBubble.removeAttribute("aria-hidden"); }
+          full += obj.token;
+          tmpBubble.innerHTML = formatContent(stripThink(full));
+          scrollToBottom();
+        }
         else if (obj.safety === "crisis") showCrisisCard();
-        else if (obj.error) { errorMsg = obj.error; tmpBubble.classList.remove("cursor"); tmpBubble.innerHTML = formatContent("⚠️ " + obj.error); }
+        else if (obj.error) { errorMsg = obj.error; }
         else if (obj.done) {
+          finished = true;
           updateCtxMeter(obj.prompt_tokens, obj.num_ctx);
           if (obj.memorized) showToast("🧠 Remembered something new");
           if (obj.relationship) {
@@ -786,28 +1276,49 @@ async function chatAction(action, userText, charId, note) {
     }
   } catch (e) {
     if (e.name === "AbortError") aborted = true;
-    else { errorMsg = e.message; tmpBubble.innerHTML = formatContent("⚠️ " + e.message); }
+    else errorMsg = e.message;
   } finally {
     state.streaming = false; state.abort = null; toggleSendStop(false);
     noteModelDone();
+    // Stop keeps the partial reply: hand back what had streamed so it's saved.
+    let kept = false;
+    if (aborted && !finished && !errorMsg && stripThink(full).trim()) {
+      try {
+        await api.keepPartial(state.story.id, { action, text: full, user_message: userText || null,
+                                                char_id: charId || null, ooc });
+        kept = true;
+      } catch (e) { kept = false; }
+    }
     await reloadStory();          // re-sync from the server (source of truth)
     refreshStories();
     checkAiReminder();
-    if (errorMsg) showToast("⚠️ " + errorMsg);
-    // The server persists nothing on a failed OR stopped send, so give the
-    // user their typed text back either way.
-    if ((errorMsg || aborted) && action === "send" && userText) {
+    // Nothing was saved for a failed (or stopped, empty) send: give the line back.
+    if ((errorMsg || (aborted && !kept)) && action === "send" && userText) {
       const inp = $("#input"); inp.value = userText; inp.dispatchEvent(new Event("input"));
+      if (ooc) setOoc(true);
+    }
+    if (errorMsg) {
+      const retry = action === "send" ? () => $("#composer").requestSubmit()
+        : opts.skip ? () => skipThis()
+        : () => chatAction(action, null, charId, usedNextNote ? null : note, opts);
+      showChatError(errorMsg, retry);
+    } else if (aborted) {
+      announce(kept ? "Stopped. The reply so far is kept." : "Stopped.");
+    } else if (state.story) {
+      if (usedNextNote) setNextNote("");
+      const last = state.story.messages[state.story.messages.length - 1];
+      if (last && last.role === "assistant") announce(`${who} replied: ` + cleanForTTS(last.content).slice(0, 700));
     }
     // Read the finished reply aloud if TTS is on.
     if (state.tts && !errorMsg && !aborted && state.story) {
       const last = state.story.messages[state.story.messages.length - 1];
-      if (last && last.role === "assistant") {
+      if (last && last.role === "assistant" && !last.ooc) {
         const vc = isGroupStory() ? (msgCharacter(last) || currentCharacter()) : currentCharacter();
         speak(last.content, null, vc ? vc.id : null);
       }
     }
   }
+  return { ok: !errorMsg && !aborted };
 }
 
 // Draft the user's next line into the composer, persisting nothing.
@@ -858,7 +1369,7 @@ async function impersonate() {
   finally {
     state.streaming = false; state.abort = null; toggleSendStop(false); if (btn) btn.disabled = false;
     noteModelDone();
-    input.placeholder = "Write your action or dialogue…  (Enter to send, Shift+Enter for a new line)";
+    input.placeholder = composerPlaceholder();
     // On any error, give the user their original text back (don't strand a
     // partial, untrusted draft). A user-pressed Stop keeps whatever streamed.
     if (errorMsg) { showToast("⚠️ " + errorMsg); input.value = saved; input.dispatchEvent(new Event("input")); }
@@ -964,6 +1475,8 @@ function bindShortcuts() {
   document.addEventListener("keydown", (e) => {
     // Escape always works: cancel an open guide box, else close the top modal.
     if (e.key === "Escape") {
+      if (_openMenu) { closeMenu(true); return; }
+      const qp = $("#quill-pop"); if (qp && !qp.classList.contains("hidden")) { closeQuill(true); return; }
       const guide = document.querySelector(".guide-row");
       if (guide) { guide.remove(); return; }
       const modals = _openModals();
@@ -984,7 +1497,7 @@ function bindShortcuts() {
     if (e.key === "b") { e.preventDefault(); openBranchModal(); return; }
     if (e.key === ",") { e.preventDefault(); openSettings(); return; }
     if (e.key === "r") { if (_lastIsAssistant()) { e.preventDefault(); chatAction("regenerate"); } return; }
-    if (e.key === "g") { if (_lastIsAssistant()) { e.preventDefault(); const b = $("#messages .msg.ai:last-child .bubble"); if (b) startGuide(i, b); } return; }
+    if (e.key === "g") { if (_lastIsAssistant()) { e.preventDefault(); const b = [...document.querySelectorAll("#messages .msg.ai:not(.err) .bubble")].pop(); if (b) startGuide(i, b); } return; }
     if (e.key === "ArrowLeft") { if (_lastIsAssistant()) { e.preventDefault(); swipe(i, -1); } return; }
     if (e.key === "ArrowRight") { if (_lastIsAssistant()) { e.preventDefault(); swipe(i, 1); } return; }
   });
@@ -1000,7 +1513,7 @@ function showToast(msg) {
 
 function updateTtsBtn() {
   const b = $("#tts-btn");
-  if (b) b.textContent = state.tts ? "🔊 On" : "🔈 Off";
+  if (b) b.setAttribute("aria-checked", state.tts ? "true" : "false");
   const sw = $("#prefs-tts"); if (sw) sw.setAttribute("aria-checked", state.tts ? "true" : "false");
 }
 function setTts(on) {
@@ -1038,9 +1551,15 @@ async function reloadStory() {
 }
 
 function toggleSendStop(streaming) {
-  $("#send-btn").classList.toggle("hidden", streaming);
-  $("#stop-btn").classList.toggle("hidden", !streaming);
-  $("#input").disabled = streaming;
+  const send = $("#send-btn"), stop = $("#stop-btn"), inp = $("#input");
+  const had = document.activeElement;
+  send.classList.toggle("hidden", streaming);
+  stop.classList.toggle("hidden", !streaming);
+  inp.readOnly = streaming;
+  const log = $("#messages"); if (log) log.setAttribute("aria-busy", streaming ? "true" : "false");
+  if (streaming && had === send) stop.focus();
+  else if (!streaming && had === stop) inp.focus();
+  updateJumpLatest();
 }
 
 function updateCtxMeter(prompt_tokens, num_ctx) {
@@ -2541,11 +3060,9 @@ function renderRelBadge() {
   if (!show) return;
   const rel = state.story.relationship || { affinity: 0, status: "" };
   const aff = +rel.affinity || 0;
-  const label = (rel.status && rel.status.trim()) || affinityBand(aff);
-  const pct = Math.round((aff + 100) / 2);                    // -100..100 -> 0..100
-  const tone = aff <= -20 ? "cold" : (aff >= 20 ? "warm" : "neutral");
-  badge.innerHTML = `<span class="rel-emoji">💗</span><span class="rel-label">${escapeHtml(label)}</span>` +
-    `<span class="rel-bar ${tone}"><span class="rel-fill" style="width:${pct}%"></span></span>`;
+  // It lives in the story panel, under a scene summary that already shows the
+  // bond, so it's simply the way in to adjusting it.
+  badge.innerHTML = `<span class="rel-emoji">💗</span><span class="rel-label">Adjust the bond…</span>`;
   badge.title = `${(currentCharacter() || {}).name || "They"}: ${affinityBand(aff)} (affinity ${aff}). Click to adjust.`;
 }
 
@@ -2817,7 +3334,7 @@ function setSceneMode(on) {
   pane.classList.toggle("scene-on", on);
   const st = $("#scene-stage"); if (st) { st.classList.toggle("hidden", !on); st.setAttribute("aria-hidden", on ? "false" : "true"); }
   const msgs = $("#messages"); if (msgs && state.story) msgs.classList.toggle("hidden", on);
-  const b = $("#scene-btn"); if (b) { b.classList.toggle("on", on); b.setAttribute("aria-pressed", on ? "true" : "false"); }
+  const b = $("#scene-btn"); if (b) b.setAttribute("aria-checked", on ? "true" : "false");
   if (on) renderScene();
 }
 function toggleSceneMode() { setSceneMode(!sceneOn()); }
@@ -3194,6 +3711,8 @@ async function openSettings() {
   $("#s-length").value = s.length || "";
   $("#s-varyopenings").checked = s.vary_openings !== false; // default on
   $("#s-scene").value = state.story.scene || "";
+  $("#s-lines").value = state.story.lines || "";
+  $("#s-veils").value = state.story.veils || "";
   $("#s-tags").value = (state.story.tags || []).join(", ");
   $("#s-world").value = state.story.world || "";
   renderStoryItemsPicker();
@@ -3276,6 +3795,7 @@ function setAiStatus(st, sub) {
   }
   const s = $("#ai-status-sub"); if (s) s.textContent = sub;
   const ps = $("#prefs-model-status"); if (ps) { ps.textContent = sub; ps.dataset.state = st; }
+  const cd = $("#chat-dot"); if (cd) { cd.className = "chat-dot " + st; cd.title = sub; }
 }
 const _modelName = (m) => String(m || "").replace(/:latest$/, "");
 function applyAiStatus(res) {
@@ -3615,6 +4135,8 @@ function applyImagesEnabled() {
   // The Images destination only shows when the server can generate.
   document.querySelectorAll('[data-nav="images"], [data-more="images"]').forEach((el) =>
     el.classList.toggle("hidden", !state.imagesEnabled));
+  document.querySelectorAll("[data-needs-images]").forEach((el) => el.classList.toggle("hidden", !state.imagesEnabled));
+  const mb = $("#moment-btn"); if (mb) mb.classList.toggle("hidden", !(state.imagesEnabled && state.story));
   const ps = $("#prefs-img-status");
   if (ps) ps.textContent = state.imagesEnabled ? "Set up — character portraits and the Images page work" : "Not set up on this server";
 }
@@ -3915,7 +4437,6 @@ function init() {
   // Theme + palette now live in Preferences › Appearance.
   applyTheme(_theme());
   applyPalette(_palette());
-  $("#impersonate-btn").addEventListener("click", impersonate);
   $("#c-generate").addEventListener("click", generateCharacter);
 
   // greeting chooser
@@ -4011,6 +4532,7 @@ function init() {
   wireStudio();
   wireContext();
   wireScene();
+  wireChatChrome();
   wireMobileTabs();
   wireCmdK();
   wireSafetyFloor();
@@ -4253,17 +4775,7 @@ function init() {
     };
     reader.readAsDataURL(f);
   });
-  $("#s-bg-clear").onclick = async () => {
-    if (!state.story) return;
-    if (!state.story.background_image) { renderBgPreview(); return; }
-    try {
-      const r = await api.clearBackground(state.story.id);
-      if (!r.ok) throw new Error("server " + r.status);
-      state.story = await r.json();
-      renderBgPreview(); applyBackground(); refreshStories();
-      showToast("🖼 Background removed");
-    } catch (e) { showToast("⚠️ " + e.message); }
-  };
+  $("#s-bg-clear").onclick = () => clearSceneImage();
   $("#s-temp").addEventListener("input", (e) => $("#s-temp-val").textContent = (+e.target.value).toFixed(2));
   $("#s-ctx").addEventListener("input", (e) => $("#s-ctx-val").textContent = e.target.value);
   $("#s-pred").addEventListener("input", (e) => $("#s-pred-val").textContent = e.target.value);
@@ -4307,6 +4819,16 @@ function init() {
     state.story = await api.storyMeta(state.story.id, { mood: $("#mood-select").value });
   });
 
+  // the story's lines + veils (save on change; sent to the AI every turn)
+  ["lines", "veils"].forEach((k) => {
+    const el = $("#s-" + k);
+    if (el) el.addEventListener("change", async () => {
+      if (!state.story) return;
+      try { state.story = await api.storyMeta(state.story.id, { [k]: el.value }); showToast(k === "lines" ? "🚫 Lines saved" : "🌒 Veils saved"); }
+      catch (e) { showToast("⚠️ " + e.message); }
+    });
+  });
+
   // author's note (save on blur)
   $("#an-input").addEventListener("change", async () => {
     if (!state.story) return;
@@ -4321,10 +4843,13 @@ function init() {
   input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#composer").requestSubmit(); } });
   $("#composer").addEventListener("submit", (e) => {
     e.preventDefault();
+    if (state.streaming) return;           // the box is read-only while a reply streams
     const text = input.value.trim();
     if (!text) return;
+    const ooc = _ooc;
     input.value = ""; input.style.height = "auto";
-    chatAction("send", text);
+    if (ooc) setOoc(false);                // OOC covers one line, then the story resumes
+    chatAction("send", text, null, null, { ooc });
   });
   $("#stop-btn").onclick = () => { if (state.abort) state.abort.abort(); };
 

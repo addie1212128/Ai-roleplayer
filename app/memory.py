@@ -181,7 +181,7 @@ async def auto_extract(story: dict, character: Optional[dict], model: str,
     into the story and (if there's a real character) that character's lasting
     bank. Advances story['memory_cursor'] and persists. Returns True iff new
     memories were stored. Safe to call every turn — it self-throttles."""
-    msgs = [m for m in story.get("messages", []) if m.get("role") in ("user", "assistant")]
+    msgs = [m for m in story.get("messages", []) if m.get("role") in ("user", "assistant") and not m.get("ooc")]
     cursor = int(story.get("memory_cursor") or 0)
     if len(msgs) - cursor < MEMORY_EVERY:
         return False

@@ -51,6 +51,18 @@
     <symbol id="ic-back" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
     <symbol id="ic-pin" viewBox="0 0 24 24"><path d="M9 3.5h6l-1 5 3 3.5H7l3-3.5zM12 12v8.5"/></symbol>
     <symbol id="ic-edit" viewBox="0 0 24 24"><path d="M4 20h4L18.5 9.5l-4-4L4 16z"/><path d="m13 7 4 4"/></symbol>
+    <symbol id="ic-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6A1.5 1.5 0 0 0 14 4.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5"/></symbol>
+    <symbol id="ic-refresh" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.6 4.6v4.2h-4.2"/></symbol>
+    <symbol id="ic-quill" viewBox="0 0 24 24"><path d="M19.5 4.5C12 4.5 7 9.5 6.2 16.8"/><path d="M19.5 4.5c-.2 6.6-4.6 11-11.4 11.6"/><path d="M4.5 19.5l1.7-2.7M10 12.5l3.5-3.5"/></symbol>
+    <symbol id="ic-send" viewBox="0 0 24 24"><path d="M20.5 3.5 10.2 13.8"/><path d="M20.5 3.5 14 20.5l-3.8-6.7L3.5 10z"/></symbol>
+    <symbol id="ic-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="ic-skip" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m9.2 9.2 5.6 5.6M14.8 9.2l-5.6 5.6"/></symbol>
+    <symbol id="ic-sliders" viewBox="0 0 24 24"><path d="M4 7h9.5M18.5 7H20M4 17h3.5M12.5 17H20"/><circle cx="16" cy="7" r="2.3"/><circle cx="10" cy="17" r="2.3"/></symbol>
+    <symbol id="ic-down" viewBox="0 0 24 24"><path d="M12 5v14M6.5 13.5 12 19l5.5-5.5"/></symbol>
+    <symbol id="ic-dice" viewBox="0 0 24 24"><rect x="4.5" y="4.5" width="15" height="15" rx="3.5"/><circle cx="9" cy="9" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="15" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="ic-wand" viewBox="0 0 24 24"><path d="m4.5 19.5 10.2-10.2"/><path d="M16 3.5v2.5M16 10.5V13M12.5 8H10M22 8h-2.5M18.6 5.4l-1 1M18.6 10.6l-1-1"/></symbol>
+    <symbol id="ic-bag" viewBox="0 0 24 24"><path d="M5.5 8.5h13l-1.2 11H6.7z"/><path d="M9 8.5V7a3 3 0 0 1 6 0v1.5"/></symbol>
+    <symbol id="ic-trash" viewBox="0 0 24 24"><path d="M4.5 7h15M10 7V4.8h4V7M6.8 7l.9 12.5h8.6l.9-12.5"/></symbol>
     <symbol id="ic-sound" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></symbol>
   </svg>
   <div id="toast" class="toast hidden"></div>
@@ -265,6 +277,7 @@
             <section class="prefs-group" id="prefs-appearance" data-group="appearance"><h2>Appearance</h2>
               <div class="set-row"><div class="set-lab"><b>Theme</b><span>Follow your device, or choose</span></div><div class="set-ctl"><div class="seg" id="prefs-theme" role="radiogroup" aria-label="Theme"><button type="button" role="radio" data-theme-opt="system">System</button><button type="button" role="radio" data-theme-opt="dark">Dark</button><button type="button" role="radio" data-theme-opt="light">Light</button></div></div></div>
               <div class="set-row"><div class="set-lab"><b>Palette</b><span><span id="prefs-palette-name">Candlelight</span></span></div><div class="set-ctl"><div class="swatches" id="prefs-palette" role="group" aria-label="Palette"><button type="button" class="swatch" data-palette="violet" title="Candlelight" aria-label="Candlelight" aria-pressed="false"><span class="dot" style="background:#9a6cf5"></span></button><button type="button" class="swatch" data-palette="ocean" title="Abyssal" aria-label="Abyssal" aria-pressed="false"><span class="dot" style="background:#3fb8d4"></span></button><button type="button" class="swatch" data-palette="ember" title="Ember" aria-label="Ember" aria-pressed="false"><span class="dot" style="background:#f5744c"></span></button><button type="button" class="swatch" data-palette="forest" title="Verdant" aria-label="Verdant" aria-pressed="false"><span class="dot" style="background:#4fc98a"></span></button><button type="button" class="swatch" data-palette="wasteland" title="Wasteland" aria-label="Wasteland" aria-pressed="false"><span class="dot" style="background:#b7d13f"></span></button><button type="button" class="swatch" data-palette="rose" title="Rosewood" aria-label="Rosewood" aria-pressed="false"><span class="dot" style="background:#f25c9c"></span></button></div></div></div>
+              <div class="set-row"><div class="set-lab"><b>Scene art behind chats</b><span>Each story's scene image, else its illustrated night</span></div><div class="set-ctl"><button type="button" id="prefs-scene-art" class="switch" role="switch" aria-checked="true" aria-label="Scene art behind chats"><span></span></button></div></div>
             </section>
             <section class="prefs-group" id="prefs-voice" data-group="voice"><h2>Voice</h2>
               <div class="set-row"><div class="set-lab"><b>Read replies aloud</b><span>Speak each new reply in the character's voice</span></div><div class="set-ctl"><button type="button" id="prefs-tts" class="switch" role="switch" aria-checked="false" aria-label="Read replies aloud"><span></span></button></div></div>
@@ -303,31 +316,48 @@
 
       <!-- The story (chat) view -->
       <section id="chat-pane" class="page page-story hidden" data-page="story" aria-label="Story">
+        <div id="chat-art" class="chat-art" aria-hidden="true"></div>
         <header id="chat-header">
           <div id="chat-title">
-            <span id="active-avatar">🎭</span>
+            <button type="button" id="chat-who" class="chat-who" title="Open their profile"><span id="active-avatar" class="chat-av">🎭</span><span id="chat-dot" class="chat-dot" aria-hidden="true"></span></button>
             <div class="chat-title-text">
-              <span id="active-name">Pick a character to begin</span>
+              <span class="chat-name-row"><button type="button" id="active-name" class="chat-name" tabindex="-1">Pick a character to begin</button><svg class="ic chat-spark" aria-hidden="true"><use href="#ic-spark"/></svg></span>
               <span id="active-sub" class="active-sub"></span>
             </div>
           </div>
-          <div class="header-actions">
-            <span id="ctx-meter" class="ctx-meter hidden" title="Prompt tokens used of context window">ctx —</span>
-            <button id="tts-btn" class="ghost" title="Read replies aloud">🔈 Off</button>
-            <button id="memory-btn" class="ghost hidden" title="Memories — what the bot remembers">🧠</button>
-            <button id="objectives-btn" class="ghost hidden" title="Objectives — goals the story drives toward">🎯</button>
-            <button id="chapter-btn" class="ghost hidden" title="Save chapter — export this session as a Markdown note (for Obsidian)">📓</button>
-            <button id="branch-btn" class="ghost hidden" title="Branches — save & restore alternate timelines">🌿</button>
-            <button id="settings-btn" class="ghost hidden" title="Story settings">⚙ Settings</button>
-            <button id="scene-btn" class="ghost hidden" title="Scene mode — visual-novel view" aria-pressed="false">🎬 Scene</button>
-            <button id="context-btn" class="ghost hidden" title="Story context — scene, bond, memory &amp; tools" aria-haspopup="true" aria-expanded="false">📑 Context</button>
-            <button id="edit-active-char" class="ghost hidden">Edit character</button>
+          <div class="chat-tools" role="toolbar" aria-label="Story tools">
+            <button type="button" id="context-btn" class="chat-tool hidden" aria-label="Story panel" title="Story panel — scene, bond, memory, goals" aria-haspopup="dialog" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#ic-book"/></svg></button>
+            <span class="menu-wrap">
+              <button type="button" id="scene-art-btn" class="chat-tool hidden" aria-label="Scene art" title="Scene art" aria-haspopup="menu" aria-expanded="false" aria-controls="scene-art-menu"><svg class="ic" aria-hidden="true"><use href="#ic-image"/></svg></button>
+              <span id="scene-art-menu" class="pop-menu hidden" role="menu" aria-label="Scene art">
+                <button type="button" role="menuitem" id="art-moment" data-needs-images><svg class="ic" aria-hidden="true"><use href="#ic-image"/></svg>Picture this moment</button>
+                <button type="button" role="menuitem" id="art-upload"><svg class="ic" aria-hidden="true"><use href="#ic-plus"/></svg>Upload a scene image…</button>
+                <button type="button" role="menuitem" id="art-clear"><svg class="ic" aria-hidden="true"><use href="#ic-trash"/></svg>Remove the scene image</button>
+                <span class="menu-sep" role="separator"></span>
+                <button type="button" role="menuitemcheckbox" id="art-toggle" aria-checked="true">Show scene art behind chats</button>
+              </span>
+            </span>
+            <button type="button" id="settings-btn" class="chat-tool hidden" aria-label="Story settings" title="Story settings — length, style, author's note, mood, limits"><svg class="ic" aria-hidden="true"><use href="#ic-sliders"/></svg></button>
+            <span class="menu-wrap">
+              <button type="button" id="story-more-btn" class="chat-tool hidden" aria-label="More story actions" title="More" aria-haspopup="menu" aria-expanded="false" aria-controls="story-more-menu"><svg class="ic" aria-hidden="true"><use href="#ic-dots"/></svg></button>
+              <span id="story-more-menu" class="pop-menu hidden" role="menu" aria-label="More story actions">
+                <button type="button" role="menuitemcheckbox" id="scene-btn" aria-checked="false">Scene mode</button>
+                <button type="button" role="menuitemcheckbox" id="tts-btn" aria-checked="false">Read replies aloud</button>
+                <button type="button" role="menuitem" id="branch-btn">Branches…</button>
+                <button type="button" role="menuitem" id="chapter-btn">Save chapter</button>
+                <button type="button" role="menuitem" id="story-export-btn">Export story (.json)</button>
+                <button type="button" role="menuitem" id="story-transcript-btn">Download transcript (.md)</button>
+                <button type="button" role="menuitem" id="edit-active-char">Edit character</button>
+                <span class="menu-sep" role="separator"></span>
+                <button type="button" role="menuitem" id="story-delete-btn" class="danger-item">Delete story…</button>
+              </span>
+            </span>
           </div>
         </header>
 
 
 
-        <div id="messages" class="messages hidden">
+        <div id="messages" class="messages hidden" role="log" aria-live="off" aria-label="Story so far" tabindex="-1">
           <div id="empty-state" class="empty-state">
             <div class="big">🎭</div>
             <h2>Start a roleplay</h2>
@@ -347,17 +377,8 @@
 
         <div id="group-bar" class="group-bar hidden"></div>
 
-        <div id="an-bar" class="an-bar hidden">
-          <button id="rel-badge" type="button" class="rel-badge hidden" title="Relationship — click to adjust"></button>
-          <select id="mood-select" title="Current mood of the character">
-            <option value="">Mood…</option>
-            <option>Happy</option><option>Sad</option><option>Angry</option><option>Afraid</option>
-            <option>Confident</option><option>Nervous</option><option>Flirty</option><option>Playful</option>
-            <option>Focused</option><option>Tense</option><option>Embarrassed</option><option>Inspired</option>
-            <option>Energized</option><option>Calm</option><option>Suspicious</option><option>Heartbroken</option>
-          </select>
-          <input id="an-input" type="text" placeholder="Author's note — a private nudge sent near the end of the prompt (tone, pacing, what should happen next)…" />
-        </div>
+        <div id="jump-latest" class="jump-latest hidden"><button type="button" id="jump-latest-btn"><svg class="ic" aria-hidden="true"><use href="#ic-down"/></svg><span>Jump to latest</span></button></div>
+        <div id="chat-status" class="sr-only" role="status" aria-live="polite"></div>
 
         <!-- Safety floor: the crisis card (shown when the user's own words suggest
              real distress) and the periodic "this is an AI" reminder. -->
@@ -372,12 +393,29 @@
           <span id="ai-reminder-text"></span>
           <button id="ai-reminder-ok" type="button" class="ghost">Got it</button>
         </div>
-        <form id="composer" class="composer hidden">
-          <textarea id="input" rows="1" placeholder="Write your action or dialogue…  (Enter to send, Shift+Enter for a new line)"></textarea>
-          <button id="impersonate-btn" type="button" class="ghost" title="Suggest my reply (write my next line for me)">🪄</button>
-          <button id="send-btn" type="submit" class="primary">Send</button>
-          <button id="stop-btn" type="button" class="danger hidden">Stop</button>
+        <form id="composer" class="composer hidden" aria-label="Your next line">
+          <div id="note-chip" class="note-chip hidden"><svg class="ic" aria-hidden="true"><use href="#ic-quill"/></svg><span><b>Director's note</b> for the next reply: <span id="note-text"></span></span><button type="button" id="note-clear" class="note-x" aria-label="Remove the director's note">✕</button></div>
+          <div id="quill-pop" class="quill-pop hidden" role="group" aria-label="Director's note">
+            <label for="quill-input">Guide the next reply <span>— used once, never shown in the story</span></label>
+            <input id="quill-input" type="text" maxlength="400" placeholder="e.g. he finally admits why he left" />
+            <div class="quill-acts"><button type="button" id="quill-cancel" class="ghost">Cancel</button><button type="button" id="quill-save" class="primary">Use for the next reply</button></div>
+          </div>
+          <div class="composer-row">
+            <span class="menu-wrap">
+              <button type="button" id="plus-btn" class="comp-round" aria-label="More ways to play" title="More ways to play" aria-haspopup="menu" aria-expanded="false" aria-controls="plus-menu"><svg class="ic" aria-hidden="true"><use href="#ic-plus"/></svg></button>
+              <span id="plus-menu" class="pop-menu up hidden" role="menu" aria-label="More ways to play"></span>
+            </span>
+            <div class="comp-field">
+              <button type="button" id="ooc-btn" class="ooc-toggle" aria-pressed="false" title="Out of character — talk to the narrator about where the story goes">OOC</button>
+              <textarea id="input" rows="1" placeholder="Message…" aria-label="Your next line — Enter sends, Shift+Enter adds a line"></textarea>
+              <button type="button" id="quill-btn" class="comp-icon" aria-label="Guide the next reply" title="Director's note — guide the next reply" aria-expanded="false" aria-controls="quill-pop"><svg class="ic" aria-hidden="true"><use href="#ic-quill"/></svg></button>
+              <button type="button" id="moment-btn" class="comp-icon hidden" aria-label="Picture this moment" title="Picture this moment — becomes the scene art"><svg class="ic" aria-hidden="true"><use href="#ic-image"/></svg></button>
+            </div>
+            <button id="send-btn" type="submit" class="comp-send" aria-label="Send" title="Send (Enter)"><svg class="ic" aria-hidden="true"><use href="#ic-send"/></svg></button>
+            <button id="stop-btn" type="button" class="comp-send stop hidden" aria-label="Stop the reply" title="Stop — keeps what's written"><svg class="ic" aria-hidden="true"><use href="#ic-stop"/></svg></button>
+          </div>
         </form>
+        <span id="msg-menu" class="pop-menu floating hidden" role="menu" aria-label="Message actions"></span>
       </section>
     </main>
 
@@ -577,6 +615,24 @@
   <div id="settings-modal" class="modal hidden">
     <div class="modal-card">
       <h3>Story settings</h3>
+      <div class="s-direction">
+        <label class="field"><span>Author's note <em>(a standing nudge, sent near the end of every prompt — tone, pacing, where the story should go)</em></span>
+          <input id="an-input" type="text" placeholder="e.g. keep it slow-burn; the storm lasts all night" /></label>
+        <label class="field"><span>Mood <em>(how they feel right now — drifts on its own as you play)</em></span>
+          <select id="mood-select">
+            <option value="">Not set</option>
+            <option>Happy</option><option>Sad</option><option>Angry</option><option>Afraid</option>
+            <option>Confident</option><option>Nervous</option><option>Flirty</option><option>Playful</option>
+            <option>Focused</option><option>Tense</option><option>Embarrassed</option><option>Inspired</option>
+            <option>Energized</option><option>Calm</option><option>Suspicious</option><option>Heartbroken</option>
+          </select></label>
+        <div class="row">
+          <label class="field" style="flex:1"><span>Lines <em>(never happen, never mentioned — one per line)</em></span>
+            <textarea id="s-lines" rows="2" maxlength="2000" placeholder="e.g. spiders&#10;gore"></textarea></label>
+          <label class="field" style="flex:1"><span>Veils <em>(can happen, but off-screen — the story fades to black)</em></span>
+            <textarea id="s-veils" rows="2" maxlength="2000" placeholder="e.g. graphic violence"></textarea></label>
+        </div>
+      </div>
       <div class="row">
         <label class="field" style="flex:1">
           <span>Model</span>
@@ -989,11 +1045,13 @@
   <div id="context-scrim" class="context-scrim" hidden></div>
   <aside id="context-panel" class="context-panel" aria-hidden="true" aria-label="Story context">
     <div class="cp-head"><h3>📑 Story context</h3><button id="context-close" class="mini" title="Close">✕</button></div>
-    <div class="cp-card"><div class="cp-h">Scene</div><div id="cp-hud" class="cp-hud"></div></div>
+    <div class="cp-card"><div class="cp-h">Scene</div><div id="cp-hud" class="cp-hud"></div>
+      <button id="rel-badge" type="button" class="rel-badge hidden" title="Relationship — click to adjust"></button>
+      <span id="ctx-meter" class="ctx-meter hidden" title="Prompt tokens used of the context window">ctx —</span></div>
     <div class="cp-h">Tools</div>
     <div class="cp-tools">
-      <button data-open="memory-btn">🧠 <span>Memory</span></button>
-      <button data-open="objectives-btn">🎯 <span>Objectives</span></button>
+      <button id="memory-btn" type="button" class="hidden">🧠 <span>Memory</span></button>
+      <button id="objectives-btn" type="button" class="hidden">🎯 <span>Objectives</span></button>
       <button data-open="chapter-btn">📓 <span>Save chapter</span></button>
       <button data-open="branch-btn">🌿 <span>Branches</span></button>
       <button data-open="settings-btn">⚙ <span>Settings</span></button>

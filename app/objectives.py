@@ -126,7 +126,7 @@ async def auto_update(story: dict, character: Optional[dict], model: str,
     act = active(objs)
     if not act:
         return None
-    msgs = [m for m in story.get("messages", []) if m.get("role") in ("user", "assistant")]
+    msgs = [m for m in story.get("messages", []) if m.get("role") in ("user", "assistant") and not m.get("ooc")]
     cursor = int(story.get("obj_cursor") or 0)
     if len(msgs) - cursor < OBJ_EVERY:
         return None

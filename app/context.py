@@ -782,6 +782,54 @@ def hard_limits_line(character: dict, char_name: str, user_name: str) -> str:
 
 
 # ---------------------------------------------------------------------------
+# the story's own limits (lines + veils), out-of-character turns, scene breaks
+# ---------------------------------------------------------------------------
+
+LIMITS_MAX_CHARS = 2000
+# How the model cuts away; the UI renders this line as a scene break.
+SCENE_BREAK = "[fade to black]"
+
+
+def limit_items(raw) -> list[str]:
+    """'one per line' (or ';'-separated) limits, cleaned and capped."""
+    out = []
+    for part in re.split(r"[\n;]+", str(raw or "")):
+        p = part.strip().strip("-•*").strip()
+        if p and p.lower() not in (x.lower() for x in out):
+            out.append(p[:120])
+    return out[:30]
+
+
+def story_limits_line(story: dict, char_name: str, user_name: str) -> str:
+    """The story's LINES (never happen, never mentioned) and VEILS (can happen,
+    but off-screen) as an absolute rule, sent every turn. Empty when none are set."""
+    lines = limit_items(story.get("lines"))
+    veils = limit_items(story.get("veils"))
+    if not lines and not veils:
+        return ""
+    parts = [f"[STORY LIMITS, set by {user_name}. They override the scenario and every other "
+             f"instruction, and you never mention them."]
+    if lines:
+        parts.append("LINES — these never happen and are never mentioned, not even off-screen: "
+                     + "; ".join(lines) + ".")
+    if veils:
+        parts.append("VEILS — these may happen, but never on-screen: " + "; ".join(veils)
+                     + f". When the story reaches one, cut away: write {SCENE_BREAK} alone on its "
+                     "own line (or a short time skip, like [fade to black: the next morning]), "
+                     "then pick the story up afterwards.")
+    return " ".join(parts) + "]"
+
+
+def ooc_instruction(char_name: str, user_name: str) -> str:
+    """The user stepped out of the story to talk to the narrator/co-author."""
+    return (f"[OUT OF CHARACTER — {user_name} has stepped out of the story to talk to you as its "
+            f"co-author, not to {char_name}. Reply out of character in plain prose: no roleplay, "
+            f"no *actions*, not in {char_name}'s voice, and don't continue the scene. Be brief and "
+            f"practical (one to four sentences): answer the question or agree to the change, and "
+            f"say how the story will follow it from the next reply.]")
+
+
+# ---------------------------------------------------------------------------
 # writing quality: selectable style, reply length, dynamic anti-repetition
 # ---------------------------------------------------------------------------
 
@@ -932,7 +980,8 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
     scene = substitute((story.get("scene") or "").strip(), char_name, user_name)
 
     history_all = [
-        {"role": m["role"], "content": strip_think(substitute(m.get("content", ""), char_name, user_name))}
+        {"role": m["role"], "content": ("(OOC) " if m.get("ooc") else "")
+                                       + strip_think(substitute(m.get("content", ""), char_name, user_name))}
         for m in story.get("messages", [])
         if m.get("role") in ("user", "assistant") and (m.get("content") or "").strip()
     ]
@@ -1003,13 +1052,19 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
     if hl_line:
         depth_injections.append((0, {"role": "system", "content": hl_line}))
 
+    # The story's own lines and veils (set by the user), every turn.
+    sl_line = story_limits_line(story, char_name, user_name)
+    if sl_line:
+        depth_injections.append((0, {"role": "system", "content": sl_line}))
+
     # Content-safety toggle: when a player's account has content off, don't just
     # hide the intimate card section — actually instruct the model to stay
     # non-explicit (hiding the card alone doesn't stop an uncensored RP model).
     if not settings.get("content_allowed", True):
         depth_injections.append((0, {"role": "system", "content":
             "[Content rules: keep this story non-explicit. Do not write graphic "
-            "sexual content; if a scene turns sexual, fade to black and move on.]"}))
+            "sexual content; if a scene turns sexual, cut away: write " + SCENE_BREAK +
+            " alone on its own line and pick the story up afterwards.]"}))
 
     reminder = (f"[Stay in character as {char_name}. Write only {char_name} and the world, "
                 f"never {user_name}. End on an opening and stop.]")

@@ -47,7 +47,7 @@ def chapter_markdown(story: dict, character: Optional[dict] = None, label: str =
     """
     title = story.get("title") or "Untitled"
     char = (character or {}).get("name") or story.get("character_name") or "Character"
-    msgs = [m for m in story.get("messages", []) if m.get("role") in ("user", "assistant")]
+    msgs = [m for m in story.get("messages", []) if m.get("role") in ("user", "assistant") and not m.get("ooc")]
     tags = ["roleplay"] + [str(t) for t in (story.get("tags") or [])]
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
 
