@@ -3,6 +3,40 @@
 LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod via the
 SSH tunnel, built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## Shipped 2026-12-23 — REDESIGN STEP 6: ART + PHONES (NOT deployed yet) — the redesign is complete
+CSS: "Redesign step 6" block. No new env vars; the pod is unchanged (uses the existing SD
+server via RP_IMG_URL). Deploy VPS as usual.
+- **House art queue** (`app/houseart.py` prompts + `_paint` / `_art_request` / `_art_worker` in
+  main.py): a portrait when a character is made (`POST /api/characters`, skip with `?paint=0`),
+  a cover when a story starts (`POST /api/stories`, quick-starts) — plus the portrait of a
+  portrait-less character when a story starts with them. One in-process queue (one GPU), jobs in
+  order. Every image goes through `_guarded_png` (screen → log, adult framing, safety negatives,
+  pod output check) — shared with the studio path. Prompts: subject first (SD reads ~77 tokens),
+  no names, house style "painterly dark fantasy, violet night, candle-gold light"; covers are
+  the opening setting with people in the negative. Docs carry `art_pending` (timestamp, stale
+  after 15 min) and `art_error`; a job never paints over an image set meanwhile (unless a
+  repaint). `avatar_v` / `cover_v` version new images (same path) and /avatars + /backgrounds
+  are served `no-cache`. Repaint: `POST /api/characters/{cid}/portrait`, `POST /api/stories/
+  {sid}/cover`; `POST /api/art/missing` (≤24 portraits + ≤12 covers). Pref `auto_art`
+  (Preferences › Appearance › "Paint portraits and covers", default on). Tests run jobs inline
+  with `LANTERN_ART_INLINE=1`.
+- **No emoji placeholders**: `portraitHtml()` / `portraitArtUrl()` — characters without an
+  image get a procedural portrait in the house style (night gradient, candle glow, silhouette
+  with a gold rim, plus crown / hood / helm / witch hat / tricorn / ears / horns from their role).
+  Used on cards, profile, Memory page, chat header + messages, scene mode, the new-story picker.
+  Compact lists keep the emoji. "Painting…" shimmer while pending; `artWatch()` polls quietly
+  until it lands (and swaps the open story's background). Characters page offers "Paint them"
+  for missing portraits; card ⋯ "Paint a new portrait" / story ⋯ "Paint a new cover".
+- **Phones** (`PHONE_MQ` = under 700px, or a sideways phone ≤950×500): every ⋯ / chat menu opens
+  as a bottom sheet (`openSheet`; static menus are cloned by `sheetEntriesFrom`, rows press the
+  real items); hold a message → its action sheet (`wireLongPress`, `openMsgSheet`); the composer
+  rides above the keyboard (`wireKeyboard`: visualViewport → `--vvh`/`--vvtop` + `body.kb-open`,
+  tabs hide while `body.typing`); 16px fields (no iOS zoom); `viewport-fit=cover` safe areas;
+  `interactive-widget=resizes-content` for Chrome Android.
+- **Tablets**: the sidebar collapses to icons from 700px to 1199px (was 821px) — iPad mini /
+  iPad Air portrait now get the desktop layout instead of phone tabs; Home grids drop to 2/3
+  columns and Preferences to one column under 940px.
+
 ## Shipped 2026-12-23 — REDESIGN STEP 5: PREFERENCES + MEMORY (NOT deployed yet)
 CSS: "Redesign step 5" block. No new env vars; deploy as usual (VPS, then pod — pod unchanged).
 - **Preferences** (`renderPreferences`/`filterPrefs`): one group at a time from a left nav

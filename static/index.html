@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
   <meta name="color-scheme" content="dark light" />
   <title>LANTERN — AI Roleplay Companion</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' fill='none'><path d='M13 4h6M16 4v3M9 25h14' stroke='%239a6cf5' stroke-width='2' stroke-linecap='round'/><path d='M10 10c0-1.5 2.7-3 6-3s6 1.5 6 3v12c0 1.5-2.7 3-6 3s-6-1.5-6-3V10z' stroke='%239a6cf5' stroke-width='2'/><path d='M16 11c2.2 1.6 2.2 5.4 0 7-2.2-1.6-2.2-5.4 0-7z' fill='%23e8b06a'/></svg>" />
@@ -296,6 +296,8 @@
               <div class="set-row" data-keys="colour color accent palette"><div class="set-lab"><b>Palette</b><span><span id="prefs-palette-name">Candlelight</span></span></div><div class="set-ctl"><div class="swatches" id="prefs-palette" role="group" aria-label="Palette"><button type="button" class="swatch" data-palette="violet" title="Candlelight" aria-label="Candlelight" aria-pressed="false"><span class="dot" style="background:#9a6cf5"></span></button><button type="button" class="swatch" data-palette="ocean" title="Abyssal" aria-label="Abyssal" aria-pressed="false"><span class="dot" style="background:#3fb8d4"></span></button><button type="button" class="swatch" data-palette="ember" title="Ember" aria-label="Ember" aria-pressed="false"><span class="dot" style="background:#f5744c"></span></button><button type="button" class="swatch" data-palette="forest" title="Verdant" aria-label="Verdant" aria-pressed="false"><span class="dot" style="background:#4fc98a"></span></button><button type="button" class="swatch" data-palette="wasteland" title="Wasteland" aria-label="Wasteland" aria-pressed="false"><span class="dot" style="background:#b7d13f"></span></button><button type="button" class="swatch" data-palette="rose" title="Rosewood" aria-label="Rosewood" aria-pressed="false"><span class="dot" style="background:#f25c9c"></span></button></div></div></div>
               <div class="set-row" data-keys="font size reading text bigger smaller"><div class="set-lab"><b>Story text</b><span>EB Garamond · <span id="prefs-story-size-label">18px</span></span></div><div class="set-ctl"><div class="seg" id="prefs-story-size" role="radiogroup" aria-label="Story text size"><button type="button" role="radio" aria-checked="false" data-size="16">16</button><button type="button" role="radio" aria-checked="false" data-size="18">18</button><button type="button" role="radio" aria-checked="false" data-size="20">20</button></div></div></div>
               <div class="set-row" data-keys="background picture image wallpaper"><div class="set-lab"><b>Scene art behind chats</b><span>Each story's scene image, else its illustrated night</span></div><div class="set-ctl"><button type="button" id="prefs-scene-art" class="switch" role="switch" aria-checked="false" aria-label="Scene art behind chats"><span></span></button></div></div>
+              <div class="set-row" data-keys="art paint portraits covers images auto generate" data-needs-images><div class="set-lab"><b>Paint portraits and covers</b><span>A portrait when a character is made and a cover when a story starts, painted on your image server</span></div><div class="set-ctl"><button type="button" id="prefs-auto-art" class="switch" role="switch" aria-checked="true" aria-label="Paint portraits and covers"><span></span></button></div></div>
+              <div class="set-row" data-keys="art paint portraits covers missing images" data-needs-images><div class="set-lab"><b>Paint what's missing</b><span>Portraits for characters without one, covers for recent stories</span></div><div class="set-ctl"><button type="button" id="prefs-paint-missing" class="ghost">Paint them</button></div></div>
               <div class="set-row" data-keys="animation movement accessibility calm"><div class="set-lab"><b>Reduce motion</b><span>Turns off lanterns, shimmer and smooth scrolling</span></div><div class="set-ctl"><button type="button" id="prefs-reduce-motion" class="switch" role="switch" aria-checked="false" aria-label="Reduce motion"><span></span></button></div></div>
               <div class="set-row" data-keys="buttons toolbar copy edit regenerate"><div class="set-lab"><b>Show message actions on hover</b><span>Off: always show them. Phones and tablets always do.</span></div><div class="set-ctl"><button type="button" id="prefs-hover-actions" class="switch" role="switch" aria-checked="false" aria-label="Show message actions on hover"><span></span></button></div></div>
             </section>
@@ -1128,6 +1130,15 @@
   <!-- A card's ⋯ / right-click menu (library pages, profile) -->
   <span id="card-menu" class="pop-menu floating hidden" role="menu" aria-label="Actions"></span>
   <div id="recall-pop" class="recall-pop hidden" role="dialog" aria-label="What this reply remembered"></div>
+  <!-- Phones: menus open as a bottom sheet (thumb-reachable, big rows) -->
+  <div id="sheet" class="sheet hidden" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+    <div class="sheet-panel">
+      <div class="sheet-grip" aria-hidden="true"></div>
+      <h2 id="sheet-title" class="sheet-title"></h2>
+      <div class="sheet-items" role="menu" aria-labelledby="sheet-title"></div>
+      <button type="button" class="sheet-cancel" id="sheet-cancel">Cancel</button>
+    </div>
+  </div>
 
   <!-- App lock: a PIN in front of a signed-in session (the server enforces it) -->
   <div id="lock-screen" class="lock-screen hidden" role="dialog" aria-modal="true" aria-labelledby="lock-title">

@@ -28,7 +28,7 @@ PACINGS = ("slow", "natural", "fast")
 LIST_KEYS = ("lines", "veils", "ask_first")
 LIST_MAX_ITEMS = 30
 ITEM_MAX_CHARS = 120
-BOOL_KEYS = ("blur_nsfw", "discreet_title", "privacy_cover")
+BOOL_KEYS = ("blur_nsfw", "discreet_title", "privacy_cover", "auto_art")
 
 DEFAULTS = {
     "intensity": "explicit",    # the ceiling the user chooses; approval caps it further
@@ -39,6 +39,7 @@ DEFAULTS = {
     "blur_nsfw": True,          # on for new accounts (spec)
     "discreet_title": False,
     "privacy_cover": False,
+    "auto_art": True,           # paint a portrait for each new character, a cover for each new story
 }
 
 

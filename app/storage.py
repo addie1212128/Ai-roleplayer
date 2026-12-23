@@ -428,6 +428,9 @@ def list_stories() -> list[dict]:
             "lorebook_id": s.get("lorebook_id"),
             "member_ids": s.get("member_ids") or [],
             "off_record": bool(s.get("off_record")),   # kept out of memory + exports
+            "cover_v": s.get("cover_v"),               # bumps when the cover is replaced
+            "art_pending": s.get("art_pending"),       # a cover is being painted
+            "art_error": s.get("art_error"),
         })
     # Pinned first, then most-recently-updated.
     out.sort(key=lambda s: (not s["pinned"], -s.get("updated", 0)))

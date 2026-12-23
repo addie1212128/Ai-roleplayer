@@ -28,7 +28,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 
-from . import auth, cards, chapters, context, images, llm, memory, objectives, rag, recall, relationship, safety, sharing, social, starters, storage, tts, userprefs, vault, worldvault
+from . import auth, cards, chapters, context, houseart, images, llm, memory, objectives, rag, recall, relationship, safety, sharing, social, starters, storage, tts, userprefs, vault, worldvault
 from .samplers import DEFAULTS, build_options, pick_sampler_fields, preset_for
 
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
@@ -1632,10 +1632,15 @@ def _enforce_character_rules(char: dict) -> None:
 
 
 @app.post("/api/characters")
-async def create_character(char: Character):
+async def create_character(char: Character, paint: int = 1):
     data = char.model_dump()
     _enforce_character_rules(data)
-    return storage.save_character(data)
+    saved = storage.save_character(data)
+    # A portrait in the house style (paint=0 when the page is about to upload its own).
+    if paint and not saved.get("avatar_image") and _auto_art_on():
+        await _art_request("portrait", saved["id"])
+        saved = storage.get_character(saved["id"]) or saved
+    return saved
 
 
 @app.put("/api/characters/{cid}")
@@ -1745,6 +1750,8 @@ async def set_avatar(cid: str, req: AvatarReq):
     if len(raw) > MAX_AVATAR_BYTES:
         raise HTTPException(400, "Image too large (max 8 MB).")
     char["avatar_image"] = _save_avatar(cid, raw, ext)
+    char["avatar_v"] = int(time.time())          # pages show the new image, not a cached one
+    char.pop("art_auto", None)
     return storage.save_character(char)
 
 
@@ -1867,12 +1874,24 @@ async def _generate_safe_image(req: ImgGenReq, uid: str, user: Optional[dict],
         raise HTTPException(422, safety.REFUSALS[why])
     if _img_rate_limited(uid):
         raise HTTPException(429, "One image at a time — give it a few seconds.")
+    return await _guarded_png(req.prompt, req.negative, user, width, height, req.steps, req.seed)
+
+
+async def _guarded_png(prompt: str, negative: str, user: Optional[dict], width=None, height=None,
+                       steps=None, seed=None, kind: str = "image") -> bytes:
+    """The guardrails every generated image passes (user-made or painted on its own):
+    the prompt screen (refused + logged), adult framing, the safety negatives,
+    and the pod's output check. Raises HTTPException with a friendly message."""
+    why = safety.screen_image_prompt(prompt)
+    if why:
+        safety.log_event("image_prompt_blocked", why if kind == "image" else f"{why} ({kind})", prompt, user)
+        raise HTTPException(422, safety.REFUSALS[why])
     try:
-        png = await images.generate(safety.frame_adults(req.prompt),
-                                    safety.with_safety_negative(req.negative),
-                                    req.steps, width, height, req.seed)
+        png = await images.generate(safety.frame_adults(prompt),
+                                    safety.with_safety_negative(negative),
+                                    steps, width, height, seed)
     except images.SafetyBlocked:
-        safety.log_event("image_output_blocked", "output", req.prompt, user)
+        safety.log_event("image_output_blocked", "output" if kind == "image" else f"output ({kind})", prompt, user)
         raise HTTPException(422, safety.REFUSALS["output"])
     except RuntimeError as e:
         raise HTTPException(503, str(e))
@@ -2233,7 +2252,8 @@ async def start_starter(sid: str):
     story = starters.instantiate(sid)
     if not story:
         raise HTTPException(404, "Unknown starter.")
-    return _story_response(story)
+    await _art_for_new_story(story)
+    return _story_response(storage.get_story(story["id"]) or story)
 
 
 # --- community sharing center -------------------------------------------------
@@ -2987,7 +3007,9 @@ async def create_story(story: StoryCreate):
             m["swipe_id"] = 0
     data.setdefault("summaries", [])
     data.setdefault("authors_note", {"text": "", "depth": 4, "role": "system"})
-    return _story_response(storage.save_story(data))
+    saved = storage.save_story(data)
+    await _art_for_new_story(saved)          # a cover in the house style
+    return _story_response(storage.get_story(saved["id"]) or saved)
 
 
 @app.delete("/api/stories/{sid}")
@@ -3188,6 +3210,8 @@ async def set_background(sid: str, req: AvatarReq):
         if len(raw) > MAX_BG_BYTES:
             raise HTTPException(400, "Image too large (max 12 MB).")
         story["background_image"] = _save_background(sid, raw, ext)
+        story["cover_v"] = int(time.time())
+        story.pop("cover_auto", None)
         return _story_response(storage.save_story(story))
 
 
@@ -3234,7 +3258,7 @@ async def serve_avatar(name: str, request: Request):
     p = _media_file(storage.AVATAR_DIR, name, request)
     if not p:
         raise HTTPException(404, "Not found")
-    return FileResponse(str(p))
+    return FileResponse(str(p), headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/backgrounds/{name}")
@@ -3242,7 +3266,7 @@ async def serve_background(name: str, request: Request):
     p = _media_file(storage.BG_DIR, name, request)
     if not p:
         raise HTTPException(404, "Not found")
-    return FileResponse(str(p))
+    return FileResponse(str(p), headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/images/{name}")
@@ -4049,6 +4073,195 @@ def _spawn_bg(coro):
     _BG_TASKS.add(t)
     t.add_done_callback(_BG_TASKS.discard)
     return t
+
+
+# --- house art: portraits and covers painted on their own ----------------------
+# A portrait when a character is made, a cover when a story starts (Preferences ›
+# Appearance › "Paint portraits and covers", on by default). One GPU, so one
+# queue: jobs run one after another in the background, each through the same
+# guardrails as every other image. A doc carries `art_pending` (a timestamp) while
+# its painting is queued or running and `art_error` if it couldn't be painted;
+# a painting never replaces an image someone set meanwhile (unless it's a repaint).
+
+_ART_QUEUE: Optional[asyncio.Queue] = None
+_ART_WORKER = None
+_ART_KEYS: set = set()          # (uid, kind, id) queued or running
+ART_PENDING_STALE = 15 * 60     # a mark older than this is stale (e.g. a restart mid-job)
+
+
+def _art_inline() -> bool:
+    """Tests run paintings inline (a test client's event loop ends with each request)."""
+    return os.environ.get("LANTERN_ART_INLINE", "").strip() == "1"
+
+
+def _auto_art_on() -> bool:
+    return images.enabled() and userprefs.get().get("auto_art", True)
+
+
+def _lorebook_for(story: Optional[dict], ch: Optional[dict]) -> Optional[dict]:
+    lb_id = (story or {}).get("lorebook_id") or (ch or {}).get("lorebook_id")
+    return storage.get_lorebook(lb_id) if lb_id else None
+
+
+async def _paint(uid: str, kind: str, oid: str, force: bool = False) -> str:
+    """Paint one portrait ("portrait", a character id) or cover ("cover", a story
+    id) in the house style. Returns done | skipped | refused | failed."""
+    with storage.using_scope(uid or None):
+        user = auth.get_user(uid) if (uid and auth.accounts_enabled()) else None
+        png, err, status = None, None, "skipped"
+        if kind == "portrait":
+            ch = storage.get_character(oid)
+            if ch and (force or not ch.get("avatar_image")):
+                prompt, (w, h), neg = houseart.portrait_prompt(ch), houseart.PORTRAIT_SIZE, houseart.NEGATIVE
+            else:
+                prompt = None
+        else:
+            st = storage.get_story(oid)
+            if st and (force or not st.get("background_image")):
+                ch = storage.get_character(st.get("character_id")) if st.get("character_id") else None
+                prompt = houseart.cover_prompt(st, ch, _lorebook_for(st, ch))
+                (w, h), neg = houseart.COVER_SIZE, houseart.COVER_NEGATIVE
+            else:
+                prompt = None
+        if prompt:
+            try:
+                png = await _guarded_png(prompt, neg, user, w, h, kind=f"auto {kind}")
+                status = "done"
+            except HTTPException as e:
+                err, status = str(e.detail)[:200], ("refused" if e.status_code == 422 else "failed")
+            except Exception as e:     # the pod is asleep / unreachable
+                err, status = f"The image server didn't respond ({e})."[:200], "failed"
+        # Write back to the latest doc, never over an image set meanwhile.
+        if kind == "portrait":
+            ch = storage.get_character(oid)
+            if ch:
+                ch.pop("art_pending", None)
+                if png and (force or not ch.get("avatar_image")):
+                    ch["avatar_image"] = _save_avatar(oid, png, "png")
+                    ch["avatar_v"] = int(time.time())      # a new image at the same path
+                    ch["art_auto"] = True
+                    ch.pop("art_error", None)
+                elif err:
+                    ch["art_error"] = err
+                storage.save_character(ch)
+        else:
+            async with _lock(oid):    # a chat turn saves the story too
+                st = storage.get_story(oid)
+                if st:
+                    st.pop("art_pending", None)
+                    if png and (force or not st.get("background_image")):
+                        st["background_image"] = _save_background(oid, png, "png")
+                        st["cover_v"] = int(time.time())
+                        st["cover_auto"] = True
+                        st.pop("art_error", None)
+                    elif err:
+                        st["art_error"] = err
+                    storage.save_story(st)
+        return status
+
+
+async def _art_worker():
+    while True:
+        uid, kind, oid, force = await _ART_QUEUE.get()
+        try:
+            await _paint(uid, kind, oid, force)
+        except Exception:
+            pass      # one bad job must never stop the queue
+        finally:
+            _ART_KEYS.discard((uid, kind, oid))
+            _ART_QUEUE.task_done()
+
+
+async def _art_request(kind: str, oid: str, force: bool = False) -> dict:
+    """Queue one painting (marking its doc pending), or run it now in inline mode."""
+    global _ART_QUEUE, _ART_WORKER
+    uid = storage.get_scope() or ""
+    key = (uid, kind, oid)
+    if key in _ART_KEYS:
+        return {"queued": True, "already": True}
+    now = time.time()
+    if kind == "portrait":
+        ch = storage.get_character(oid)
+        if not ch:
+            raise HTTPException(404, "Character not found")
+        ch["art_pending"] = now
+        ch.pop("art_error", None)
+        storage.save_character(ch)
+    else:
+        async with _lock(oid):
+            st = storage.get_story(oid)
+            if not st:
+                raise HTTPException(404, "Story not found")
+            st["art_pending"] = now
+            st.pop("art_error", None)
+            storage.save_story(st)
+    if _art_inline():
+        return {"queued": False, "status": await _paint(uid, kind, oid, force)}
+    _ART_KEYS.add(key)
+    if _ART_QUEUE is None:
+        _ART_QUEUE = asyncio.Queue()
+    if _ART_WORKER is None or _ART_WORKER.done():
+        _ART_WORKER = _spawn_bg(_art_worker())
+    _ART_QUEUE.put_nowait((uid, kind, oid, force))
+    return {"queued": True}
+
+
+async def _art_for_new_story(story: dict) -> None:
+    """A story just started: paint its cover, and its character's portrait if they
+    still have none (characters made before auto-art fill in as they're played)."""
+    if not _auto_art_on():
+        return
+    if not story.get("background_image"):
+        await _art_request("cover", story["id"])
+    cid = story.get("character_id")
+    ch = storage.get_character(cid) if cid else None
+    if ch and not ch.get("avatar_image") and not _art_fresh(ch):
+        await _art_request("portrait", cid)
+
+
+def _art_fresh(doc: dict) -> bool:
+    t = doc.get("art_pending")
+    return bool(t) and time.time() - float(t) < ART_PENDING_STALE
+
+
+def _need_images():
+    if not images.enabled():
+        raise HTTPException(503, "Image generation isn't set up on this server.")
+
+
+@app.post("/api/characters/{cid}/portrait")
+async def paint_portrait(cid: str):
+    """Paint a new portrait in the house style (replaces the current one)."""
+    _need_images()
+    return await _art_request("portrait", cid, force=True)
+
+
+@app.post("/api/stories/{sid}/cover")
+async def paint_cover(sid: str):
+    """Paint a new cover in the house style (replaces the story's scene image)."""
+    _need_images()
+    return await _art_request("cover", sid, force=True)
+
+
+@app.post("/api/art/missing")
+async def paint_missing():
+    """Paint every character that has no portrait yet, then covers for recent
+    stories with none — capped, since each one is GPU time."""
+    _need_images()
+    portraits = covers = 0
+    for ch in storage.list_characters():
+        if portraits >= 24:
+            break
+        if not ch.get("avatar_image") and not _art_fresh(ch):
+            await _art_request("portrait", ch["id"])
+            portraits += 1
+    for summ in storage.list_stories():
+        if covers >= 12:
+            break
+        if not summ.get("background_image") and not summ.get("art_pending"):
+            await _art_request("cover", summ["id"])
+            covers += 1
+    return {"ok": True, "portraits": portraits, "covers": covers}
 
 
 # --- auto chapter export ("morning save") ------------------------------------

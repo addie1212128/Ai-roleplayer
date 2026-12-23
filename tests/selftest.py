@@ -3209,6 +3209,123 @@ def test_step5_accounts():
             os.environ["LANTERN_ACCOUNTS"] = saved_acc
 
 
+def test_step6_art():
+    """Redesign step 6: portraits and covers painted on their own, in the house
+    style, through the image guardrails (pod mocked, jobs run inline)."""
+    import asyncio as _aio
+    import app.main as main
+    from fastapi.testclient import TestClient
+    from app import houseart, images as img, safety
+    saved = {k: os.environ.get(k) for k in ("RP_IMG_URL", "LANTERN_ART_INLINE", "LANTERN_ACCOUNTS")}
+    os.environ["LANTERN_ACCOUNTS"] = ""
+    os.environ["LANTERN_ART_INLINE"] = "1"
+    os.environ.pop("RP_IMG_URL", None)
+    client = TestClient(main.app)
+    calls = []
+    orig = img.generate
+
+    async def fake_gen(prompt, negative="", steps=None, width=None, height=None, seed=None):
+        calls.append({"prompt": prompt, "negative": negative, "w": width, "h": height})
+        if "BLOCKOUT" in prompt:
+            raise img.SafetyBlocked("nsfw", 0.99)
+        return b"\x89PNG-art-" + str(len(calls)).encode()
+    img.generate = fake_gen
+    try:
+        c0 = client.post("/api/characters", json={"name": "Nopaint", "description": "x"}).json()
+        check("art: nothing is painted when images aren't set up", not c0.get("avatar_image") and not calls)
+        check("art: a repaint needs images set up", client.post(f"/api/characters/{c0['id']}/portrait").status_code == 503)
+
+        os.environ["RP_IMG_URL"] = "http://127.0.0.1:9/fake"
+        ch = client.post("/api/characters", json={"name": "Caelan", "age": "29", "gender": "male",
+                                                   "role": "Your devoted knight",
+                                                   "description": "Caelan is a displaced prince with a heavy heart."}).json()
+        check("art: a new character gets a portrait",
+              (ch.get("avatar_image") or "").startswith("/avatars/") and ch.get("art_auto") and not ch.get("art_pending")
+              and ch.get("avatar_v"), str({k: ch.get(k) for k in ("avatar_image", "art_auto", "art_pending", "art_error")}))
+        p = calls[-1]
+        check("art: the house style, subject first, never the name",
+              p["prompt"].startswith("portrait of a 29-year-old man, devoted knight")
+              and houseart.STYLE_PORTRAIT in p["prompt"] and "Caelan" not in p["prompt"]
+              and (p["w"], p["h"]) == houseart.PORTRAIT_SIZE, p["prompt"])
+        check("art: the house negatives and the safety negatives both apply",
+              "watermark" in p["negative"] and "child" in p["negative"], p["negative"])
+        r = client.get(ch["avatar_image"])
+        check("art: the portrait is served, revalidated on every view",
+              r.status_code == 200 and r.content.startswith(b"\x89PNG-art") and r.headers.get("cache-control") == "no-cache")
+        n = len(calls)
+        c2 = client.post("/api/characters?paint=0", json={"name": "Mira", "description": "A cartographer."}).json()
+        check("art: paint=0 skips it (the page is about to upload its own)", len(calls) == n and not c2.get("avatar_image"))
+        st = client.post("/api/stories", json={"title": "Storm", "character_id": c2["id"], "character_name": "Mira",
+                                               "scene": "A ruined tower on a stormy coast. Waves below.",
+                                               "messages": [{"role": "assistant", "content": "Hold on."}]}).json()
+        covers = [c for c in calls[n:] if (c["w"], c["h"]) == houseart.COVER_SIZE]
+        check("art: a new story gets a cover of where it opens (no people)",
+              (st.get("background_image") or "").startswith("/backgrounds/") and covers
+              and covers[0]["prompt"].startswith("A ruined tower on a stormy coast")
+              and "people" in covers[0]["negative"] and st.get("cover_v"), covers[0]["prompt"] if covers else "no cover")
+        check("art: ...and its portrait-less character gets a portrait",
+              (client.get(f"/api/characters/{c2['id']}").json().get("avatar_image") or "").startswith("/avatars/"))
+        summ = next(x for x in client.get("/api/stories").json() if x["id"] == st["id"])
+        check("art: the story list carries the cover's version", summ.get("cover_v") == st.get("cover_v"))
+
+        v0 = client.get(f"/api/characters/{ch['id']}").json()["avatar_v"]
+        body0 = client.get(ch["avatar_image"]).content
+        time.sleep(1.05)
+        r = client.post(f"/api/characters/{ch['id']}/portrait")
+        after = client.get(f"/api/characters/{ch['id']}").json()
+        check("art: a repaint replaces the portrait (new version, new image)",
+              r.status_code == 200 and r.json().get("status") == "done" and after["avatar_v"] > v0
+              and client.get(after["avatar_image"]).content != body0, r.text)
+        check("art: a portrait already there is never painted over (unless asked)",
+              _aio.run(main._paint("", "portrait", ch["id"], False)) == "skipped")
+        r = client.post(f"/api/stories/{st['id']}/cover")
+        check("art: a cover can be repainted", r.status_code == 200 and r.json().get("status") == "done")
+
+        bad = client.post("/api/characters", json={"name": "Shade", "description": "A BLOCKOUT figure."}).json()
+        check("art: a painting the output check refuses leaves a note, not an image",
+              not bad.get("avatar_image") and bool(bad.get("art_error")) and not bad.get("art_pending"), str(bad.get("art_error")))
+
+        client.put("/api/prefs", json={"auto_art": False})
+        n = len(calls)
+        q = client.post("/api/characters", json={"name": "Quiet", "description": "z"}).json()
+        check("art: the preference turns auto-painting off", len(calls) == n and not q.get("avatar_image"))
+        client.put("/api/prefs", json={"auto_art": True})
+        r = client.post("/api/art/missing")
+        check("art: paint everything missing", r.status_code == 200 and r.json().get("portraits", 0) >= 2, r.text)
+        check("art: ...including the ones made while it was off",
+              (client.get(f"/api/characters/{q['id']}").json().get("avatar_image") or "").startswith("/avatars/"))
+        check("art: a repaint of an unknown character is 404", client.post("/api/characters/nope/portrait").status_code == 404)
+
+        # The real (background) path: one queue, one worker, jobs in order.
+        os.environ.pop("LANTERN_ART_INLINE", None)
+        from app import storage as _st
+
+        async def _queued():
+            a = _st.save_character({"name": "Queued One", "description": "A lighthouse keeper."})
+            b = _st.save_character({"name": "Queued Two", "description": "A ferryman."})
+            r1 = await main._art_request("portrait", a["id"])
+            r2 = await main._art_request("portrait", b["id"])
+            dup = await main._art_request("portrait", b["id"])
+            pending = bool(_st.get_character(b["id"]).get("art_pending"))
+            await main._ART_QUEUE.join()
+            return r1, r2, dup, pending, _st.get_character(a["id"]), _st.get_character(b["id"]), set(main._ART_KEYS)
+        r1, r2, dup, pending, qa, qb, keys = _aio.run(_queued())
+        main._ART_QUEUE, main._ART_WORKER = None, None      # that loop is gone now
+        check("art: background jobs queue, marked pending until painted",
+              r1.get("queued") and r2.get("queued") and pending, str((r1, r2)))
+        check("art: the same job isn't queued twice", dup.get("already") is True)
+        check("art: the worker paints them all and clears the marks",
+              (qa.get("avatar_image") or "").startswith("/avatars/") and (qb.get("avatar_image") or "").startswith("/avatars/")
+              and not qa.get("art_pending") and not qb.get("art_pending") and not keys)
+    finally:
+        img.generate = orig
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
 def main():
     print("Running AI Roleplayer backend self-test...\n")
     for fn in [test_samplers, test_strip_think, test_substitute, test_examples,
@@ -3223,7 +3340,7 @@ def main():
                test_world_export_idempotent_chapters, test_starters, test_sharing,
                test_tts_client, test_llm_backend, test_storage_scope, test_storage_migration,
                test_integration, test_step5, test_accounts, test_social, test_images, test_safety_floor,
-               test_step5_accounts]:
+               test_step5_accounts, test_step6_art]:
         try:
             fn()
         except Exception as e:

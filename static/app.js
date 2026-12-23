@@ -72,6 +72,9 @@ const api = {
   lockEngage: () => jsend("/api/lock/engage", "POST"),
   deleteAccount: (password, confirm) => jsend("/api/account/delete", "POST", { password, confirm }),
   charMemory: (cid) => jget(`/api/characters/${encodeURIComponent(cid)}/memory`),
+  paintPortrait: (cid) => jsend(`/api/characters/${encodeURIComponent(cid)}/portrait`, "POST"),
+  paintCover: (sid) => jsend(`/api/stories/${encodeURIComponent(sid)}/cover`, "POST"),
+  paintMissing: () => jsend("/api/art/missing", "POST"),
   addCharFact: (cid, body) => jsend(`/api/characters/${encodeURIComponent(cid)}/memory`, "POST", body),
   editCharFact: (cid, key, patch) => jsend(`/api/characters/${encodeURIComponent(cid)}/memory`, "PATCH", { key, ...patch }),
   forgetCharFact: (cid, key) => jsend(`/api/characters/${encodeURIComponent(cid)}/memory/forget`, "POST", { key }),
@@ -217,9 +220,18 @@ function isGroupStory() { return !!(state.story && state.story.member_ids && sta
 function msgCharacter(m) { return (m && m.char_id) ? state.characters.find((c) => c.id === m.char_id) : null; }
 function groupMembers() { return isGroupStory() ? state.story.member_ids.map((id) => state.characters.find((c) => c.id === id)).filter(Boolean) : []; }
 function avatarHtml(entity, fallback = "🎭") {
-  if (entity && entity.avatar_image) return `<img class="av" src="${escapeHtml(entity.avatar_image)}" alt="" />`;
+  if (entity && entity.avatar_image) return `<img class="av" src="${escapeHtml(_imgv(entity.avatar_image, entity.avatar_v))}" alt="" />`;
   return escapeHtml((entity && entity.avatar) || fallback);
 }
+// A new image can land at the same path (a repaint), so its version goes on the URL.
+function _imgv(url, v) { return v ? `${url}${String(url).includes("?") ? "&" : "?"}v=${encodeURIComponent(v)}` : url; }
+// Where a character is shown as art (cards, profile, chat), they always get a
+// portrait: their own image, else one painted here in the house style.
+function portraitHtml(ch) {
+  if (ch && ch.avatar_image) return `<img class="av" src="${escapeHtml(_imgv(ch.avatar_image, ch.avatar_v))}" alt="" />`;
+  return `<img class="av av-art" src="${portraitArtUrl(ch || {})}" alt="" />`;
+}
+function portraitSrc(ch) { return ch && ch.avatar_image ? _imgv(ch.avatar_image, ch.avatar_v) : portraitArtUrl(ch || {}); }
 // ---------- text to speech ----------
 // Two voices: the browser's built-in Web Speech API (device voices, always on),
 // and — when the operator has set up a GPU voice service — server-side cloned
@@ -497,7 +509,7 @@ function renderMessages() {
   box.dataset.story = sid;
   const msgs = state.story ? state.story.messages : [];
   if (!msgs || msgs.length === 0) {
-    box.innerHTML = aiNoticeHtml() + `<div class="empty-state"><div class="big">${avatarHtml(currentCharacter())}</div><h2>The scene is set</h2><p>Say or do something to begin.</p></div>`;
+    box.innerHTML = aiNoticeHtml() + `<div class="empty-state"><div class="big portrait-big">${portraitHtml(currentCharacter() || {})}</div><h2>The scene is set</h2><p>Say or do something to begin.</p></div>`;
     updateJumpLatest();
     return;
   }
@@ -520,7 +532,7 @@ function buildBubble(m, i, char, isLast, first = true) {
     const who = document.createElement("div");
     who.className = "who";
     who.setAttribute("aria-hidden", "true");
-    if (first) who.innerHTML = m.ooc ? `<span class="ooc-av">${_icon("spark")}</span>` : avatarHtml(speaker);
+    if (first) who.innerHTML = m.ooc ? `<span class="ooc-av">${_icon("spark")}</span>` : portraitHtml(speaker || {});
     wrap.appendChild(who);
   }
   const col = document.createElement("div");
@@ -552,6 +564,7 @@ function buildBubble(m, i, char, isLast, first = true) {
   }
   col.appendChild(buildControls(m, i, isLast, bubble));
   wrap.appendChild(col);
+  wireLongPress(wrap, () => openMsgSheet(m, i, isLast, bubble));
   return wrap;
 }
 
@@ -802,8 +815,8 @@ function announce(text) {
 function bgUrl(story) {
   const url = story && story.background_image;
   if (!url) return "";
-  const bust = story.updated ? ("?v=" + Math.floor(story.updated * 1000)) : "";
-  return encodeURI(url) + bust;
+  const v = story.cover_v || (story.updated ? Math.floor(story.updated * 1000) : "");
+  return encodeURI(_imgv(url, v));
 }
 
 function sceneArtOn() { try { return localStorage.getItem("rp-scene-art") !== "0"; } catch (e) { return true; } }
@@ -903,7 +916,7 @@ function updateHeader() {
   const char = currentCharacter();
   const group = isGroupStory();
   const open = !!state.story;
-  $("#active-avatar").innerHTML = group ? "👥" : (char ? avatarHtml(char) : "🎭");
+  $("#active-avatar").innerHTML = group ? "👥" : portraitHtml(char || {});
   const nameEl = $("#active-name");
   nameEl.textContent = group ? (state.story.title || "Group scene")
     : (char ? char.name : (state.story ? state.story.title : "Pick a character to begin"));
@@ -999,7 +1012,11 @@ function wireMenuKeys(menu) {
 }
 function wireMenu(trigger, menu, onOpen) {
   if (!trigger || !menu) return;
-  const open = (focusFirst) => { if (onOpen) onOpen(); openMenu(trigger, menu, focusFirst); };
+  const open = (focusFirst) => {
+    if (onOpen) onOpen();
+    if (_isMobile()) { openSheet(trigger.getAttribute("aria-label") || trigger.title || "", sheetEntriesFrom(menu), trigger); return; }
+    openMenu(trigger, menu, focusFirst);
+  };
   trigger.addEventListener("click", (e) => {
     e.stopPropagation();
     if (_openMenu && _openMenu.menu === menu) closeMenu();
@@ -1016,6 +1033,11 @@ function wireMenu(trigger, menu, onOpen) {
 // or at a point for a right-click.
 function openFloatMenu(menu, trigger, entries, at) {
   if (!menu) return;
+  if (_isMobile()) {
+    const lbl = (trigger && trigger.getAttribute("aria-label")) || "";
+    openSheet(lbl.replace(/^More (for|actions)\s*:?\s*/i, ""), entries, trigger);
+    return;
+  }
   if (_openMenu && _openMenu.menu === menu && _openMenu.trigger === trigger && !at) { closeMenu(); return; }
   menu.innerHTML = "";
   for (const e of entries) {
@@ -1044,6 +1066,161 @@ function openFloatMenu(menu, trigger, entries, at) {
   menu.classList.add("hidden");
   openMenu(trigger, menu, true);
 }
+// A static menu's items as sheet rows (phones): same labels and icons; tapping a
+// row presses the real item, so every handler stays in one place.
+function sheetEntriesFrom(menu) {
+  const out = [];
+  for (const el of menu.children) {
+    if (el.classList.contains("menu-sep") || el.getAttribute("role") === "separator") { out.push({ sep: true }); continue; }
+    if (!/^menuitem/.test(el.getAttribute("role") || "") || el.classList.contains("hidden") || el.hidden) continue;
+    const checked = el.getAttribute("aria-checked");
+    out.push({ html: el.innerHTML, disabled: el.disabled, cls: el.classList.contains("danger-item") ? "danger-item" : "",
+      hint: checked === "true" ? "On" : (checked === "false" ? "Off" : ""), fn: () => el.click() });
+  }
+  return out;
+}
+
+// A bottom sheet of big rows (phones): the same entries a ⋯ menu would show.
+let _sheetReturn = null;
+function openSheet(title, entries, returnFocus) {
+  const sh = $("#sheet"); if (!sh) return;
+  try { closeMenu(); } catch {}
+  const box = sh.querySelector(".sheet-items");
+  const t = $("#sheet-title");
+  t.textContent = title || "Actions";
+  t.classList.toggle("sr-only", !title);
+  box.innerHTML = "";
+  for (const e of entries || []) {
+    if (!e) continue;
+    if (e.sep) {
+      if (box.lastElementChild && !box.lastElementChild.classList.contains("sheet-sep")) {
+        const x = document.createElement("span"); x.className = "sheet-sep"; x.setAttribute("role", "separator"); box.appendChild(x);
+      }
+      continue;
+    }
+    const b = document.createElement("button");
+    b.type = "button"; b.setAttribute("role", "menuitem");
+    b.className = "sheet-item" + (e.cls ? " " + e.cls : "");
+    b.innerHTML = (e.html != null ? `<span class="sheet-html">${e.html}</span>` : `${e.icon ? _icon(e.icon) : ""}<span>${escapeHtml(e.label)}</span>`) +
+      (e.hint ? `<em>${escapeHtml(e.hint)}</em>` : "");
+    if (e.disabled) b.disabled = true;
+    b.onclick = () => { closeSheet(false); if (e.fn) e.fn(); };
+    box.appendChild(b);
+  }
+  _sheetReturn = returnFocus || document.activeElement;
+  sh.classList.remove("hidden");
+  requestAnimationFrame(() => sh.classList.add("open"));
+  const first = box.querySelector("button:not(:disabled)");
+  if (first) first.focus({ preventScroll: true });
+  const panel = sh.querySelector(".sheet-panel"); if (panel) panel.scrollTop = 0;
+}
+function closeSheet(restore = true) {
+  const sh = $("#sheet"); if (!sh || sh.classList.contains("hidden")) return;
+  sh.classList.remove("open");
+  sh.classList.add("hidden");
+  if (restore && _sheetReturn && _sheetReturn.isConnected) _sheetReturn.focus({ preventScroll: true });
+  _sheetReturn = null;
+}
+function wireSheet() {
+  const sh = $("#sheet"); if (!sh) return;
+  sh.addEventListener("click", (e) => { if (e.target === sh) closeSheet(); });
+  $("#sheet-cancel").onclick = () => closeSheet();
+  sh.addEventListener("keydown", (e) => {
+    const items = [...sh.querySelectorAll(".sheet-item:not(:disabled), .sheet-cancel")];
+    const i = items.indexOf(document.activeElement);
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeSheet(); }
+    else if (e.key === "ArrowDown") { e.preventDefault(); (items[i + 1] || items[0]).focus(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); (items[i - 1] || items[items.length - 1]).focus(); }
+    else if (e.key === "Tab") {                    // keep focus inside the sheet
+      const last = items[items.length - 1], first = items[0];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    }
+  });
+}
+
+// Phones: hold a message for its actions, in a sheet (no tiny icons).
+function openMsgSheet(m, i, isLast, bubble) {
+  if (!state.story || state.streaming) return;
+  const isAi = m.role === "assistant";
+  const swipes = m.swipes || [m.content], sid = m.swipe_id || 0;
+  const entries = [];
+  if (isAi && isLast) {
+    entries.push({ label: "Regenerate", hint: swipes.length > 1 ? `version ${sid + 1} of ${swipes.length}` : "", icon: "refresh", fn: () => chatAction("regenerate") });
+    if (swipes.length > 1) {
+      entries.push({ label: "Previous version", icon: "back", disabled: sid <= 0, fn: () => swipe(i, -1) });
+      entries.push({ label: sid >= swipes.length - 1 ? "Write another version" : "Next version", icon: "chevron", fn: () => swipe(i, 1) });
+    }
+    entries.push({ label: "Continue this reply", icon: "arrow", fn: () => chatAction("continue") });
+    entries.push({ label: "Rewrite with a note…", icon: "quill", fn: () => startGuide(i, bubble) });
+    if (!m.ooc) entries.push({ label: "Skip this", icon: "skip", fn: () => skipThis() });
+    entries.push({ sep: true });
+  }
+  entries.push({ label: "Edit", icon: "edit", fn: () => startEdit(i, bubble) });
+  entries.push({ label: "Copy", icon: "copy", fn: () => copyMessage(m) });
+  if (!m.ooc) entries.push({ label: "Pin to memory", icon: "pin", fn: () => pinToMemory(m) });
+  if (isAi && ttsAvailable()) {
+    const vc = isGroupStory() ? (msgCharacter(m) || currentCharacter()) : currentCharacter();
+    entries.push({ label: "Read aloud", icon: "sound", fn: () => speak(m.content, null, vc ? vc.id : null) });
+  }
+  const rc = m.recall;
+  if (isAi && rc && ((rc.facts || []).length || (rc.moments || []).length)) {
+    entries.push({ label: "What it remembered", icon: "spark", fn: () => {
+      const sp = bubble && bubble.parentElement && bubble.parentElement.querySelector(".recall-spark");
+      const speaker = (isGroupStory() ? msgCharacter(m) : null) || currentCharacter();
+      if (sp) openRecallPop(sp, m, speaker);
+    } });
+  }
+  entries.push({ sep: true });
+  entries.push({ label: "Delete from here…", icon: "trash", cls: "danger-item", fn: () => deleteFrom(i) });
+  const who = isAi ? (m.ooc ? "The narrator" : (m.name || ((currentCharacter() || {}).name) || "Reply")) : "Your message";
+  openSheet(who, entries, bubble && bubble.closest(".msg"));
+}
+function wireLongPress(el, onPress) {
+  let lp = null;
+  const cancel = () => { if (lp) { clearTimeout(lp.t); lp = null; } };
+  el.addEventListener("pointerdown", (e) => {
+    if (e.pointerType !== "touch" || e.target.closest("button, a, textarea, input, select, .edit-area")) return;
+    const x0 = e.clientX, y0 = e.clientY;
+    lp = { x0, y0, t: setTimeout(() => { lp = null; el._lpAt = Date.now(); if (navigator.vibrate) navigator.vibrate(12); onPress(); }, 480) };
+  });
+  el.addEventListener("pointermove", (e) => { if (lp && Math.hypot(e.clientX - lp.x0, e.clientY - lp.y0) > 10) cancel(); });
+  el.addEventListener("pointerup", cancel);
+  el.addEventListener("pointercancel", cancel);
+  el.addEventListener("contextmenu", (e) => {       // Android's long-press; stop the native menu
+    if (!_isMobile() && !(el._lpAt && Date.now() - el._lpAt < 1500)) return;
+    e.preventDefault();
+    if (!(el._lpAt && Date.now() - el._lpAt < 1500)) onPress();
+  });
+}
+
+// Phones: keep the composer above the on-screen keyboard. iOS overlays the
+// keyboard instead of resizing the page, so the app follows the visual viewport
+// while it's open; the bottom tabs step aside while you type.
+function wireKeyboard() {
+  const vv = window.visualViewport;
+  const root = document.documentElement;
+  if (vv) {
+    const update = () => {
+      const kb = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+      // the keyboard, not a pinch-zoom: a field has focus and the page isn't zoomed
+      const open = kb > 120 && _isMobile() && document.body.classList.contains("typing") && Math.abs((vv.scale || 1) - 1) < 0.01;
+      document.body.classList.toggle("kb-open", open);
+      root.style.setProperty("--vvh", Math.round(vv.height) + "px");
+      root.style.setProperty("--vvtop", Math.round(vv.offsetTop) + "px");
+      if (open && state.story) { const box = $("#messages"); if (box && _nearBottom(box)) scrollToBottom(true); }
+    };
+    vv.addEventListener("resize", update);
+    vv.addEventListener("scroll", update);
+    update();
+  }
+  const typingEl = (el) => el && (el.tagName === "TEXTAREA" || el.tagName === "SELECT"
+    || (el.tagName === "INPUT" && !/^(checkbox|radio|button|submit|range|color|file)$/i.test(el.type)));
+  let off = null;
+  document.addEventListener("focusin", (e) => { if (typingEl(e.target)) { clearTimeout(off); document.body.classList.add("typing"); if (vv) setTimeout(() => vv.dispatchEvent(new Event("resize")), 350); } });
+  document.addEventListener("focusout", (e) => { if (typingEl(e.target)) { off = setTimeout(() => document.body.classList.remove("typing"), 120); } });
+}
+
 // Wrap a library card with its ⋯ button (and the same menu on right-click).
 function withCardMenu(card, entriesFn, label) {
   const wrap = document.createElement("div");
@@ -1337,7 +1514,7 @@ async function chatAction(action, userText, charId, note, opts = {}) {
   const waking = _aiState === "asleep" || _aiState === "waking";
   const tmp = document.createElement("article");
   tmp.className = "msg ai first pending" + (oocReply ? " ooc" : "");
-  const av = oocReply ? `<span class="ooc-av">${_icon("spark")}</span>` : (speaker ? avatarHtml(speaker) : (isGroupStory() ? "👥" : "🎭"));
+  const av = oocReply ? `<span class="ooc-av">${_icon("spark")}</span>` : (speaker ? portraitHtml(speaker) : (isGroupStory() ? "👥" : portraitHtml({})));
   tmp.innerHTML = `<div class="who" aria-hidden="true">${av}</div><div class="col"><div class="bubble pending" aria-hidden="true">` +
     `<span class="typing"><i></i><i></i><i></i></span><span class="pending-note">` +
     (waking ? "Waking the story model — the first reply takes about 30 seconds…" : `${escapeHtml(who)} is writing…`) +
@@ -2019,6 +2196,68 @@ function sceneSvg(seedStr, title, extra) {
   return s;
 }
 
+// A portrait painted in code for characters without an image: violet night, a
+// candle glow, a silhouette with a gold rim light — and a crown, hood, helm,
+// hat, ears or horns when their role or description suggests one.
+const PORTRAIT_HUES = [262, 276, 290, 248, 318, 234, 302, 212];
+const _portraitCache = new Map();
+function portraitMotif(ch) {
+  const t = [ch.name, ch.role, ch.career, ch.tagline, ch.description, ch.character_type, (ch.tags || []).join(" ")].join(" ").toLowerCase();
+  if (/\b(cat|fox|wolf|kitsune|neko|beast|werewolf|feline|vulpine|catgirl|wolfgirl)\b/.test(t)) return "ears";
+  if (/\b(demon|devil|succubus|incubus|tiefling|minotaur|horned|fiend)\b/.test(t)) return "horns";
+  if (/\b(witch|wizard|mage|sorcer\w*|warlock|necromancer|enchantress)\b/.test(t)) return "hat";
+  if (/\b(pirate|privateer|buccaneer|corsair|sailor|sea captain)\b/.test(t)) return "tricorn";
+  if (/\b(king|queen|prince|princess|royal|heir|emperor|empress|monarch|duke|duchess)\b/.test(t)) return "crown";
+  if (/\b(knight|paladin|soldier|warrior|guard|templar|squire|legionnaire)\b/.test(t)) return "helm";
+  if (/\b(rogue|thief|assassin|ranger|hunter|spy|monk|druid|hooded|cloaked|smuggler|wanderer)\b/.test(t)) return "hood";
+  return "";
+}
+function portraitArtUrl(ch) {
+  const key = [ch.id || "", ch.name || "", ch.role || "", ch.description || ""].join("|").slice(0, 400);
+  if (_portraitCache.has(key)) return _portraitCache.get(key);
+  const seed = _hash32(key || "lantern");
+  const rnd = _rng(seed);
+  const h = PORTRAIT_HUES[seed % PORTRAIT_HUES.length];
+  const motif = portraitMotif(ch);
+  const longHair = !motif && rnd() < 0.5;
+  const dark = `hsl(${h},38%,6%)`, gold = "hsl(40,88%,62%)";
+  let stars = "";
+  for (let i = 0; i < 9; i++) {
+    const x = Math.round(8 + rnd() * 184), y = Math.round(6 + rnd() * 70), r = (0.6 + rnd() * 1.1).toFixed(1);
+    stars += `<circle cx='${x}' cy='${y}' r='${r}' fill='#fff' opacity='${(0.25 + rnd() * 0.5).toFixed(2)}'/>`;
+  }
+  const body = "M28 200C32 162 58 142 100 139C142 142 168 162 172 200Z M88 108h24v34H88Z";
+  const head = "<ellipse cx='100' cy='86' rx='27' ry='33'/>";
+  const SHAPES = {
+    "": longHair ? "M70 84C67 52 88 44 100 44C114 44 134 52 130 86C133 112 128 134 140 152H60C72 134 67 112 70 84Z"
+      : "M72 82C70 55 91 46 102 47C121 48 132 59 129 83C122 67 111 61 100 61C88 61 78 67 72 82Z",
+    ears: "M76 66L68 28L95 56Z M124 66L132 28L105 56Z",
+    horns: "M82 62C66 52 62 36 72 22C71 38 80 50 92 56Z M118 62C134 52 138 36 128 22C129 38 120 50 108 56Z",
+    hat: "M56 62C70 54 130 54 144 62C130 67 70 67 56 62Z M78 59L106 4L124 59Z",
+    tricorn: "M56 64C74 44 126 44 144 64C128 56 112 54 100 61C88 54 72 56 56 64Z M76 58C80 40 120 40 124 58Z",
+    crown: "",
+    helm: "M71 92C69 58 85 49 100 49C115 49 131 58 129 92V98H71Z",
+    hood: "M62 122C56 70 77 40 100 40C123 40 144 70 138 122C150 142 160 164 166 200H34C40 164 50 142 62 122Z",
+  };
+  const extra = SHAPES[motif] || "";
+  const sil = `<path d='${body}'/>${head}${extra ? `<path d='${extra}'/>` : ""}`;
+  const crown = motif === "crown" ? `<path d='M76 62L80 40L90 53L100 34L110 53L120 40L124 62Z' fill='${gold}' opacity='.92'/>` : "";
+  const plume = motif === "helm" ? `<path d='M100 50C104 33 118 25 134 23C121 32 113 42 108 52Z' fill='hsl(${h},62%,46%)'/>` : "";
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 200'>` +
+    `<defs><radialGradient id='b' cx='50%' cy='34%' r='75%'><stop offset='0' stop-color='hsl(${h},42%,30%)'/>` +
+    `<stop offset='.55' stop-color='hsl(${h},46%,14%)'/><stop offset='1' stop-color='hsl(${h},52%,6%)'/></radialGradient>` +
+    `<radialGradient id='g' cx='50%' cy='50%' r='50%'><stop offset='0' stop-color='${gold}' stop-opacity='.5'/>` +
+    `<stop offset='1' stop-color='${gold}' stop-opacity='0'/></radialGradient>` +
+    `<radialGradient id='v' cx='50%' cy='45%' r='70%'><stop offset='.6' stop-color='#000' stop-opacity='0'/>` +
+    `<stop offset='1' stop-color='#000' stop-opacity='.55'/></radialGradient></defs>` +
+    `<rect width='200' height='200' fill='url(#b)'/>${stars}<circle cx='100' cy='84' r='74' fill='url(#g)'/>` +
+    `<g fill='${gold}' opacity='.75' transform='translate(2.6 -1.4)'>${sil}</g>` +
+    `<g fill='${dark}'>${sil}</g>${plume}${crown}<rect width='200' height='200' fill='url(#v)'/></svg>`;
+  const url = "data:image/svg+xml," + encodeURIComponent(svg);
+  _portraitCache.set(key, url);
+  return url;
+}
+
 function sceneArtUrl(seedStr, title, extra) {
   const key = seedStr + "|" + (title || "") + "|" + (extra || "");
   let url = _sceneCache.get(key);
@@ -2034,7 +2273,7 @@ function sceneArtUrl(seedStr, title, extra) {
 // drawn from its title (see sceneSvg above). Portraits stay on character cards —
 // a face cropped into a wide cover reads as a mistake, not a place.
 function storyCoverStyle(s) {
-  if (s.background_image) return { backgroundImage: `url("${encodeURI(s.background_image)}")` };
+  if (s.background_image) return { backgroundImage: `url("${encodeURI(_imgv(s.background_image, s.cover_v))}")` };
   const ch = (state.characters || []).find((c) => c.id === s.character_id);
   const extra = [s.character_name, ch && ch.description, ch && ch.world, ...(s.tags || [])].filter(Boolean).join(" ");
   return { backgroundImage: sceneArtUrl(s.id || s.title || "story", s.title || "", extra) };
@@ -2085,6 +2324,7 @@ function coverCard(s, glow) {
   go.setAttribute("aria-hidden", "true");
   go.innerHTML = `${_icon("play")}Continue`;
   c.append(art, body, go);
+  if (artFresh(s)) c.insertAdjacentHTML("beforeend", artPaintingHtml(s, "Painting the cover…"));
   if (s.off_record) {
     const mark = document.createElement("span");
     mark.className = "cover-mark"; mark.title = "Off the record";
@@ -2170,12 +2410,68 @@ function castCard(ch) {
   c.setAttribute("aria-label", `${ch.name} — open profile`);
   c.innerHTML =
     (ch.pinned ? `<span class="cast-pin" title="Pinned">${_icon("pin")}</span>` : "") +
-    `<div class="cast-portrait${ch.avatar_image ? "" : " is-emoji"}">${avatarHtml(ch)}</div>` +
+    `<div class="cast-portrait">${portraitHtml(ch)}${artPaintingHtml(ch)}</div>` +
     `<h3 class="cast-name">${escapeHtml(ch.name)}</h3>` +
     `<p class="cast-tag">${escapeHtml(characterTagline(ch))}</p>`;
   if (ch.avatar_image && isAdultChar(ch)) markAdultArt(c);
   _cardAction(c, () => navigate("#/character/" + encodeURIComponent(ch.id)));
   return c;
+}
+
+// Painting state: a doc carries art_pending (a timestamp) while the image server
+// works on it. Pages show a shimmer, and a quiet watcher refreshes until it lands.
+const ART_STALE = 15 * 60;
+function artFresh(d) { return !!(d && d.art_pending && (Date.now() / 1000 - d.art_pending) < ART_STALE); }
+function artPaintingHtml(d, label) {
+  return artFresh(d) ? `<span class="art-painting" role="status"><span>${escapeHtml(label || "Painting…")}</span></span>` : "";
+}
+let _artTimer = null, _artUntil = 0;
+function _artSig(list) { return (list || []).map((x) => [x.id, x.avatar_image, x.avatar_v, x.background_image, x.cover_v, x.art_pending, x.art_error].join(":")).join("|"); }
+function artWatch() {
+  _artUntil = Date.now() + 6 * 60 * 1000;
+  if (_artTimer) return;
+  _artTimer = setInterval(async () => {
+    const pending = (state.characters || []).some(artFresh) || (state.stories || []).some(artFresh);
+    if (!pending || Date.now() > _artUntil) { clearInterval(_artTimer); _artTimer = null; return; }
+    try {
+      const [cs, ss] = await Promise.all([api.characters(), api.stories()]);
+      if (_artSig(cs) !== _artSig(state.characters)) { state.characters = cs; renderCharacters(); renderLiveViews(); updateHeader(); }
+      if (_artSig(ss) !== _artSig(state.stories)) {
+        state.stories = ss; renderStories(); renderLiveViews();
+        const sm = state.story && ss.find((x) => x.id === state.story.id);
+        if (sm && sm.background_image && sm.cover_v !== state.story.cover_v) {
+          state.story.background_image = sm.background_image; state.story.cover_v = sm.cover_v; applyBackground();
+        }
+      }
+    } catch (e) { /* try again next tick */ }
+  }, 6000);
+}
+async function paintPortrait(c) {
+  if (!state.imagesEnabled) { showToast("Image generation isn't set up on this server."); return; }
+  if (c.avatar_image && !c.art_auto && !confirm(`Replace ${c.name}'s portrait with a newly painted one?`)) return;
+  try {
+    await api.paintPortrait(c.id);
+    showToast(`Painting a new portrait of ${c.name}…`); announce("Painting a new portrait.");
+    await refreshCharacters(); artWatch();
+  } catch (e) { showToast("⚠️ " + e.message); }
+}
+async function paintCover(s2) {
+  if (!state.imagesEnabled) { showToast("Image generation isn't set up on this server."); return; }
+  if (s2.background_image && !s2.cover_auto && !confirm("Replace this story's scene image with a newly painted cover?")) return;
+  try {
+    await api.paintCover(s2.id);
+    showToast("Painting a new cover…"); announce("Painting a new cover.");
+    await refreshStories(); artWatch();
+  } catch (e) { showToast("⚠️ " + e.message); }
+}
+async function paintMissing() {
+  try {
+    const r = await api.paintMissing();
+    const n = (r.portraits || 0) + (r.covers || 0);
+    showToast(n ? `Painting ${r.portraits || 0} ${_plural(r.portraits || 0, "portrait", "portraits")} and ${r.covers || 0} ${_plural(r.covers || 0, "cover", "covers")} — they'll appear as they're done`
+      : "Nothing's missing — everyone has a portrait.");
+    await Promise.all([refreshCharacters(), refreshStories()]); artWatch();
+  } catch (e) { showToast("⚠️ " + e.message); }
 }
 
 // 18+ art: characters with an Intimate section (or marked 18+), and community
@@ -2310,7 +2606,7 @@ function renderCharProfile(id) {
   box.innerHTML =
     `<a class="profile-back" href="#/characters">${_icon("back")}Characters</a>` +
     `<header class="profile-head">` +
-      `<div class="profile-portrait${ch.avatar_image ? "" : " is-emoji"}${ch.avatar_image && isAdultChar(ch) ? " nsfw-art" : ""}">${avatarHtml(ch)}</div>` +
+      `<div class="profile-portrait${ch.avatar_image && isAdultChar(ch) ? " nsfw-art" : ""}">${portraitHtml(ch)}${artPaintingHtml(ch)}</div>` +
       `<div class="profile-id">` +
         `<h1>${escapeHtml(ch.name)}</h1>` +
         (hook ? `<p class="profile-hook">${escapeHtml(hook)}</p>` : "") +
@@ -2325,6 +2621,8 @@ function renderCharProfile(id) {
         `</div>` +
       `</div>` +
     `</header>` +
+    (ch.art_error && !ch.avatar_image && state.imagesEnabled
+      ? `<p class="profile-art-err" role="status">${_icon("wand")}Couldn't paint a portrait — ${escapeHtml(ch.art_error)} <button type="button" class="link-btn" data-act="repaint">Try again</button></p>` : "") +
     (about ? `<section class="profile-sec"><h2>About</h2>${about.split(/\n{2,}/).map((p) => `<p>${escapeHtml(p)}</p>`).join("")}</section>` : "") +
     (greets.length ? `<section class="profile-sec"><h2>Greeting` +
       (greets.length > 1 ? ` <span class="greet-nav"><button type="button" class="ghost" data-greet="-1" aria-label="Previous greeting">‹</button>` +
@@ -2342,6 +2640,7 @@ function renderCharProfile(id) {
   const cont = box.querySelector('[data-act="continue"]');
   if (cont) cont.onclick = () => navigate("#/story/" + encodeURIComponent(latest.id));
   box.querySelector('[data-act="edit"]').onclick = () => openCharModal(ch);
+  const rp = box.querySelector('[data-act="repaint"]'); if (rp) rp.onclick = () => paintPortrait(ch);
   const pm = box.querySelector('[data-act="more"]');
   if (pm) pm.onclick = (e) => { e.stopPropagation(); openFloatMenu($("#card-menu"), pm, characterMenuEntries(ch, true)); };
   renderProfileMemory(ch);
@@ -2450,7 +2749,7 @@ function paintMemoryPage() {
   box.innerHTML =
     `<a class="profile-back" href="#/character/${encodeURIComponent(ch.id)}">${_icon("back")}${escapeHtml(name)}</a>` +
     `<header class="mp-head">` +
-      `<div class="mp-av${live.avatar_image ? "" : " is-emoji"}">${avatarHtml(live)}</div>` +
+      `<div class="mp-av">${portraitHtml(live)}</div>` +
       `<div class="mp-title"><h1 id="h-memory" tabindex="-1">What ${escapeHtml(name)} remembers</h1>` +
         `<p class="mp-sub">${n ? `across ${n} ${_plural(n, "story", "stories")}` : "no stories yet"}${d.updated ? ` · updated ${timeAgo(d.updated)}` : ""}</p></div>` +
     `</header>` +
@@ -2931,6 +3230,7 @@ function storyMenuEntries(s) {
     { label: "Rename…", icon: "edit", fn: () => renameStory(s) },
     { label: "Edit tags…", icon: "tag", fn: () => editStoryTags(s) },
     { label: s.off_record ? "Back on the record" : "Off the record", icon: "eye", fn: () => setOffRecord(!s.off_record, s.id) },
+    state.imagesEnabled ? { label: s.background_image ? "Paint a new cover" : "Paint a cover", icon: "wand", fn: () => paintCover(s) } : null,
     { sep: true },
     { label: "Export (.json)", icon: "download", fn: () => window.open(`/api/stories/${s.id}/export${tokenQ()}`, "_blank") },
     { label: "Download transcript (.md)", icon: "download", fn: () => window.open(`/api/stories/${s.id}/transcript${tokenQ()}`, "_blank") },
@@ -3004,7 +3304,7 @@ function renderNewStoryGrid(query) {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "ns-pick";
-    b.innerHTML = `<span class="ns-av${c.avatar_image ? "" : " is-emoji"}">${avatarHtml(c)}</span>` +
+    b.innerHTML = `<span class="ns-av">${portraitHtml(c)}</span>` +
       `<span class="ns-name">${escapeHtml(c.name)}</span><span class="ns-tag">${escapeHtml(characterTagline(c))}</span>`;
     b.onclick = () => { closeNewStory(); startStoryWith(c); };
     g.appendChild(b);
@@ -3038,6 +3338,16 @@ function renderCharacters() {
     box.appendChild(libEmpty("No one matches", "Nothing in your cast matches these filters.", [["Clear filters", () => clearCastFilters(), true]]));
     return;
   }
+  const missing = state.imagesEnabled ? all.filter((c) => !c.avatar_image && !artFresh(c)).length : 0;
+  if (missing) {
+    const ban = document.createElement("div");
+    ban.className = "art-banner";
+    ban.innerHTML = `${_icon("wand")}<span>${missing} ${_plural(missing, "character doesn't", "characters don't")} have a painted portrait yet.</span>`;
+    const go = document.createElement("button"); go.type = "button"; go.className = "ghost sm"; go.textContent = missing === 1 ? "Paint it" : "Paint them";
+    go.onclick = () => { go.disabled = true; paintMissing(); };
+    ban.appendChild(go);
+    box.appendChild(ban);
+  }
   for (const c of list) box.appendChild(withCardMenu(castCard(c), () => characterMenuEntries(c), `More for ${c.name}`));
 }
 
@@ -3048,6 +3358,7 @@ function characterMenuEntries(c, onProfile) {
     { label: "Open memory", icon: "book", fn: () => navigate("#/memory/" + encodeURIComponent(c.id)) },
     { label: "Edit", icon: "edit", fn: () => openCharModal(c) },
     { label: "Duplicate", icon: "copy", fn: () => duplicateCharacter(c) },
+    state.imagesEnabled ? { label: c.avatar_image ? "Paint a new portrait" : "Paint a portrait", icon: "wand", fn: () => paintPortrait(c) } : null,
     { sep: true },
     { label: "Export card (.json)", icon: "download", fn: () => window.open(`/api/characters/${c.id}/export${tokenQ()}`, "_blank") },
     { label: "Share to Community…", icon: "globe", fn: () => { state.editingCharId = c.id; openPublishModal(); } },
@@ -3341,7 +3652,7 @@ function renderGroups() {
   for (const g of list) {
     const members = (g.members || []).map((id) => (state.characters || []).find((c) => c.id === id)).filter(Boolean);
     const n = (g.members || []).length;
-    const av = members.length ? `<span class="lc-stack">${members.slice(0, 3).map((c) => `<span>${avatarHtml(c)}</span>`).join("")}</span>` : "👥";
+    const av = members.length ? `<span class="lc-stack">${members.slice(0, 3).map((c) => `<span>${portraitHtml(c)}</span>`).join("")}</span>` : "👥";
     const card = libCard({ av, title: g.name, text: members.length ? members.map((c) => c.name).join(", ") : (g.description || ""),
       chips: [g.type, `${n} member${n === 1 ? "" : "s"}`, g.world], label: `${g.name} — edit group`, onOpen: () => openSGroupModal(g) });
     box.appendChild(withCardMenu(card, () => [
@@ -4118,7 +4429,10 @@ function toggleAccountMenu() {
 }
 
 // --- phones: bottom tabs + the "More" sheet ---
-function _isMobile() { return window.matchMedia("(max-width: 820px)").matches; }
+// Phones get the tabs and sheets: under 700px wide, or a phone held sideways
+// (short and not too wide). Tablets (700–1199px) keep the sidebar, as icons.
+const PHONE_MQ = "(max-width: 699px), (max-width: 950px) and (max-height: 500px)";
+function _isMobile() { return window.matchMedia(PHONE_MQ).matches; }
 function closeMoreSheet() {
   const s = $("#more-sheet"); if (s) s.classList.add("hidden");
   const b = document.querySelector('#mobile-tabs [data-mtab="more"]'); if (b) b.setAttribute("aria-expanded", "false");
@@ -4284,6 +4598,7 @@ function renderContentPrefs() {
   });
   document.querySelectorAll("#prefs-pacing [data-pacing]").forEach((b) => b.setAttribute("aria-checked", b.dataset.pacing === p.pacing ? "true" : "false"));
   _setSwitch("#prefs-blur", p.blur_nsfw !== false);
+  _setSwitch("#prefs-auto-art", p.auto_art !== false);
 }
 async function savePrefsPatch(patch, msg) {
   try {
@@ -4532,6 +4847,11 @@ function wirePreferences() {
     });
   });
   on("#prefs-blur", () => savePrefsPatch({ blur_nsfw: !(state.uprefs && state.uprefs.blur_nsfw !== false) }));
+  on("#prefs-auto-art", () => {
+    const next = !(state.uprefs && state.uprefs.auto_art !== false);
+    savePrefsPatch({ auto_art: next }, next ? "New characters and stories get painted art" : "Auto-painting is off");
+  });
+  on("#prefs-paint-missing", () => paintMissing());
   // privacy & lock
   on("#prefs-cover", () => savePrefsPatch({ privacy_cover: !(state.uprefs && state.uprefs.privacy_cover) },
     !(state.uprefs && state.uprefs.privacy_cover) ? "Privacy cover on — press Esc twice to cover the screen" : "Privacy cover off"));
@@ -4565,6 +4885,8 @@ function wirePreferences() {
 
 function wireShell() {
   window.addEventListener("hashchange", renderRoute);
+  wireSheet();
+  wireKeyboard();
   wireAdultArt();
   document.addEventListener("click", (e) => {
     const pop = $("#recall-pop");
@@ -4610,8 +4932,8 @@ function renderScene() {
   else if (speaker && speaker.avatar_image) { bg.style.background = ""; bg.style.backgroundImage = `url("${encodeURI(speaker.avatar_image)}")`; }
   else { bg.style.backgroundImage = ""; bg.style.background = "radial-gradient(90% 80% at 50% 8%, color-mix(in srgb, var(--accent) 22%, var(--bg)), var(--bg))"; }
   const pt = $("#scene-portrait");
-  if (speaker && speaker.avatar_image) { pt.className = "scene-portrait"; pt.style.backgroundImage = `url("${encodeURI(speaker.avatar_image)}")`; pt.textContent = ""; }
-  else { pt.className = "scene-portrait emoji"; pt.style.backgroundImage = ""; pt.textContent = (speaker && speaker.avatar) || "🎭"; }
+  pt.className = "scene-portrait"; pt.textContent = "";
+  pt.style.backgroundImage = `url("${speaker && speaker.avatar_image ? encodeURI(portraitSrc(speaker)) : portraitSrc(speaker || {})}")`;
   const cap = $("#scene-caption");
   if (!last) { cap.innerHTML = `<div class="body">Say or do something to begin.</div>`; return; }
   const nm = last.role === "assistant" ? (last.name || (speaker && speaker.name) || "") : "You";
@@ -5667,8 +5989,8 @@ async function doPublish() {
 
 // ---------- refreshers ----------
 async function refreshModelsAll() { await refreshModels(); }
-async function refreshCharacters() { state.characters = await api.characters(); renderCharacters(); renderLiveViews(); updateHeader(); }
-async function refreshStories() { state.stories = await api.stories(); renderStories(); renderLiveViews(); }
+async function refreshCharacters() { state.characters = await api.characters(); renderCharacters(); renderLiveViews(); updateHeader(); if (state.characters.some(artFresh)) artWatch(); }
+async function refreshStories() { state.stories = await api.stories(); renderStories(); renderLiveViews(); if (state.stories.some(artFresh)) artWatch(); }
 async function refreshPersonas() { state.personas = await api.personas(); renderPersonas(); renderWorldPicker(); }
 async function refreshLorebooks() { state.lorebooks = await api.lorebooks(); renderLorebooks(); renderLiveViews(); }
 async function refreshItems() { state.items = await api.items(); renderItems(); }
