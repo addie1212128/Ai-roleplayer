@@ -3,6 +3,34 @@
 LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod via the
 SSH tunnel, built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## Shipped 2026-12-23 — REDESIGN STEP 2: HOME (NOT deployed yet)
+Home rebuilt to the owner's mockup (side-by-side at 1440px matches; the remaining gap is
+painted cover art, which is step 6). All in app.js `renderHub()` + the "Redesign step 2"
+block at the end of style.css.
+- **Hero**: banner.jpg at near-full brightness, LANTERN wordmark + flourish + tagline, four
+  live stats (line icons, dividers) that link to Stories / Characters / Worlds / Stories,
+  search (opens ⌘K) and gear (Preferences) top-right. Light theme keeps a dark hero edge.
+- **Continue your story**: the 4 most recent stories as cover cards (`coverCard()`), one
+  action per card, the last-played one glows. Cover = the story's scene image, else an
+  **illustrated scene** (`sceneSvg()` — castle / forest / mountains / town / sea / city,
+  picked from the title, deterministic, cached SVG data URIs). Portraits are no longer used
+  as covers (a cropped face in a wide card). Narrow cards shrink Continue to a ▶ button
+  (container query).
+- **Your Characters**: 4 most-recently-played as portrait cards (`castCard()`), first
+  sentence as the tagline, Add New Character last. **Tap opens the profile**, not a chat.
+- **Character profile** `#/character/<id>` (`renderCharProfile()`, nav = Characters):
+  portrait, name, role · traits, chips, Start new chat / Continue latest / Edit / Hear their
+  voice, About, Greeting with ‹ 1 of N › alternates ({{user}} = your display name), Your
+  stories with X. ⌘K character entries open it too. Step 4 adds the ⋯ menu; step 5 memory.
+- **Quick-starts** left Home: shown as illustrated cards on Home only for a brand-new user
+  (no stories), and always on the Stories page ("Start something new").
+- **Live AI card**: `/api/models` now returns `loaded` (Ollama `/api/ps`; None if Ollama
+  can't say). Green "Running · model", amber "Asleep · wakes on your next message" (model
+  not in memory) → "Waking up…" while the first reply loads, red "Offline". Polls every 60s
+  while the tab is visible. Preferences › Model also shows image + voice server status.
+- Refreshes repaint only the visible view (`renderLiveViews()`); sprite gained user/chat/
+  play/arrow/plus/spark/monitor/back/pin/edit/sound icons and a real cog for ic-gear.
+
 ## Shipped 2026-12-23 — REDESIGN STEP 1: APP SHELL (NOT deployed yet)
 Spec: the "LANTERN redesign spec" artifact (research + wireframes + 6-step plan). Step 1 =
 the shell; steps 2–6 (Home, Chat, Library pages, Preferences+Memory, Art+phones) to come,

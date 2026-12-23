@@ -361,6 +361,16 @@ async def list_models(base_url) -> dict:
             r = await client.get(f"{base_url}/api/tags", headers=_ollama_headers())
             r.raise_for_status()
             data = r.json()
-        return {"ok": True, "models": [m["name"] for m in data.get("models", [])], "backend": "ollama"}
+            # Which models are in memory right now. One that isn't is "asleep":
+            # the next reply has to load it first, which takes a while. None when
+            # Ollama can't say (older versions) — the UI then just shows Running.
+            loaded = None
+            try:
+                p = await client.get(f"{base_url}/api/ps", headers=_ollama_headers())
+                if p.status_code == 200:
+                    loaded = [n for n in ((m.get("name") or m.get("model")) for m in (p.json().get("models") or [])) if n]
+            except Exception:
+                loaded = None
+        return {"ok": True, "models": [m["name"] for m in data.get("models", [])], "backend": "ollama", "loaded": loaded}
     except Exception as e:
         return {"ok": False, "models": [], "error": str(e), "backend": backend()}

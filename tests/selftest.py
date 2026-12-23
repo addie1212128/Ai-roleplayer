@@ -1190,6 +1190,10 @@ def _start_fake_ollama(port):
     async def tags():
         return {"models": [{"name": "mistral-nemo:12b"}]}
 
+    @fake.get("/api/ps")
+    async def ps():   # what's loaded in memory right now (the status card's asleep/running)
+        return {"models": [{"name": "mistral-nemo:12b", "model": "mistral-nemo:12b"}]}
+
     @fake.post("/api/embed")
     async def embed(request: Request):
         body = await request.json()
@@ -1312,6 +1316,8 @@ def test_integration():
     # models
     r = client.get("/api/models")
     check("api: models ok", r.json()["ok"] and "mistral-nemo:12b" in r.json()["models"])
+    check("api: models report what's loaded (status card: running vs asleep)",
+          r.json().get("loaded") == ["mistral-nemo:12b"], str(r.json()))
 
     # token auth: when API_TOKEN is set, /api requires it; the page still loads
     main.API_TOKEN = "secret123"

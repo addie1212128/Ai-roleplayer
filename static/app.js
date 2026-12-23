@@ -595,7 +595,6 @@ function updateHeader() {
     sub.innerHTML = (open ? `<span class="ai-chip" title="LANTERN characters are AI, not people">AI</span> ` : "") + escapeHtml(subText);
   }
   if (!open) { const rem = $("#ai-reminder"); if (rem) rem.classList.add("hidden"); }
-  $("#hub").classList.toggle("hidden", open);
   $("#messages").classList.toggle("hidden", !open);
   $("#edit-active-char").classList.toggle("hidden", !char);
   $("#memory-btn").classList.toggle("hidden", !open);
@@ -741,6 +740,7 @@ async function chatAction(action, userText, charId, note) {
   let aborted = false;
 
   try {
+    noteModelBusy();
     const resp = await fetch("/api/chat", {
       method: "POST", headers: authH({ "Content-Type": "application/json" }),
       body: JSON.stringify({ story_id: state.story.id, action, user_message: userText || null, char_id: charId || null, note: note || null, settings: {}, crisis_quiet: crisisQuiet() }),
@@ -765,7 +765,7 @@ async function chatAction(action, userText, charId, note) {
         const line = part.replace(/^data: /, "").trim();
         if (!line) continue;
         let obj; try { obj = JSON.parse(line); } catch { continue; }
-        if (obj.token) { full += obj.token; tmpBubble.innerHTML = formatContent(stripThink(full)); scrollToBottom(); }
+        if (obj.token) { noteModelReplied(); full += obj.token; tmpBubble.innerHTML = formatContent(stripThink(full)); scrollToBottom(); }
         else if (obj.safety === "crisis") showCrisisCard();
         else if (obj.error) { errorMsg = obj.error; tmpBubble.classList.remove("cursor"); tmpBubble.innerHTML = formatContent("⚠️ " + obj.error); }
         else if (obj.done) {
@@ -789,6 +789,7 @@ async function chatAction(action, userText, charId, note) {
     else { errorMsg = e.message; tmpBubble.innerHTML = formatContent("⚠️ " + e.message); }
   } finally {
     state.streaming = false; state.abort = null; toggleSendStop(false);
+    noteModelDone();
     await reloadStory();          // re-sync from the server (source of truth)
     refreshStories();
     checkAiReminder();
@@ -828,6 +829,7 @@ async function impersonate() {
   let full = ""; let errorMsg = null;
   input.value = ""; input.placeholder = "✍️ drafting your reply…";
   try {
+    noteModelBusy();
     const resp = await fetch("/api/chat", {
       method: "POST", headers: authH({ "Content-Type": "application/json" }),
       body: JSON.stringify({ story_id: state.story.id, action: "impersonate", settings: {} }),
@@ -846,7 +848,7 @@ async function impersonate() {
           const line = part.replace(/^data: /, "").trim();
           if (!line) continue;
           let obj; try { obj = JSON.parse(line); } catch { continue; }
-          if (obj.token) { full += obj.token; input.value = stripThink(full); input.dispatchEvent(new Event("input")); }
+          if (obj.token) { noteModelReplied(); full += obj.token; input.value = stripThink(full); input.dispatchEvent(new Event("input")); }
           else if (obj.error) errorMsg = obj.error;
           else if (obj.done && obj.text) { input.value = stripThink(obj.text); input.dispatchEvent(new Event("input")); }
         }
@@ -855,6 +857,7 @@ async function impersonate() {
   } catch (e) { if (e.name !== "AbortError") errorMsg = e.message; }
   finally {
     state.streaming = false; state.abort = null; toggleSendStop(false); if (btn) btn.disabled = false;
+    noteModelDone();
     input.placeholder = "Write your action or dialogue…  (Enter to send, Shift+Enter for a new line)";
     // On any error, give the user their original text back (don't strand a
     // partial, untrusted draft). A user-pressed Stop keeps whatever streamed.
@@ -1127,107 +1130,345 @@ async function openStory(id) {
 // ---------- home hub (dashboard landing) ----------
 function goHome() { navigate("#/home"); }
 
-function hubSection(title, gridEl, actionEl) {
-  const sec = document.createElement("div");
-  sec.className = "hub-section";
-  const head = document.createElement("div");
-  head.className = "hub-h";
-  head.textContent = title;
-  if (actionEl) head.appendChild(actionEl);
-  sec.append(head, gridEl);
-  return sec;
+// ---------- illustrated covers (until a story has real art) ----------
+// Every story without a scene image or portrait gets a small painted-style night
+// scene in LANTERN's palette — a castle, forest, mountains, town, sea or city,
+// picked from the story's own words — so cards never fall back to flat colour.
+// Deterministic: the same story always draws the same scene. Step 6 replaces
+// these with generated cover art; they stay as the offline fallback.
+function _hash32(str) {
+  let h = 2166136261 >>> 0; const s = String(str || "x");
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
+  return h >>> 0;
+}
+function _rng(seed) {                       // mulberry32
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const SCENE_MOTIFS = [
+  ["city", /\b(cyber\w*|neon|space\w*|starship|galax\w*|planets?|station|androids?|robots?|mechs?|futur\w*|sci-?fi|cryo\w*|metropolis|city|downtown|corporat\w*|hackers?|colony|orbit\w*|superhero\w*)\b/i],
+  ["sea", /\b(seas?|ocean|ships?|sail\w*|salt\w*|pirates?|privateers?|harbou?r|port|islands?|tides?|captain|shipwreck|coast|beach|mermaids?|sirens?|voyage)\b/i],
+  ["castle", /\b(crowns?|crownless|heirs?|kings?|queens?|princes?|princess\w*|thrones?|courts?|castles?|keep|kingdoms?|empires?|royal\w*|knights?|lords?|duke|palace|realm|regent|manor|mansion|academy)\b/i],
+  ["forest", /\b(groves?|forests?|woods?|whisper\w*|elf|elven|elves|druids?|glades?|rangers?|fae|fair(y|ies)|faerie|wild\w*|witch\w*|hollow|moss\w*|thicket)\b/i],
+  ["mountains", /\b(north\w*|mountains?|peaks?|snow\w*|frost\w*|winter|ice|icy|accord|summit|glacier|highlands?|dwar\w*|cliffs?)\b/i],
+  ["town", /\b(inn|tavern|quiet|towns?|village|caf[eé]|bar|shop|home|cottage|street|market|bakery|library|hearth|neighbou?r\w*)\b/i],
+];
+const _sceneCache = new Map();
+
+function _f(n) { return Math.round(n * 10) / 10; }
+function _poly(pts) { return pts.map((p) => _f(p[0]) + "," + _f(p[1])).join(" "); }
+
+// A ridge line across the whole width, closed to the bottom (hills or peaks).
+function _ridge(r, y0, amp, n, jag) {
+  const step = 400 / n; let d = `M0,220 L0,${_f(y0 + (r() - .5) * amp)}`;
+  let px = 0, py = y0;
+  for (let i = 1; i <= n; i++) {
+    const x = i * step, y = y0 + (r() - .5) * amp;
+    if (jag) d += ` L${_f(x - step / 2)},${_f(y0 - amp * (.45 + r() * .55))} L${_f(x)},${_f(y)}`;
+    else d += ` Q${_f(px + step / 2)},${_f(Math.min(py, y) - amp * r() * .6)} ${_f(x)},${_f(y)}`;
+    px = x; py = y;
+  }
+  return d + " L400,220 Z";
+}
+function _pine(x, by, h, w) {
+  const t = 4;
+  const yk = (k) => by - h + h * .9 * k / t, hw = (k) => w * (.3 + .7 * k / t);
+  const right = [[x, by - h]];
+  for (let k = 1; k <= t; k++) {
+    right.push([x + hw(k), yk(k)]);
+    if (k < t) right.push([x + hw(k) * .42, yk(k) + h * .02]);
+  }
+  right.push([x + w * .08, by - h * .1], [x + w * .08, by], [x - w * .08, by], [x - w * .08, by - h * .1]);
+  for (let k = t; k >= 1; k--) {
+    right.push([x - hw(k), yk(k)]);
+    if (k > 1) right.push([x - hw(k - 1) * .42, yk(k - 1) + h * .02]);
+  }
+  return `<polygon points="${_poly(right)}"/>`;
+}
+function _window(x, y, w, h, glow) {
+  return `<rect x="${_f(x - w)}" y="${_f(y - h * .6)}" width="${_f(w * 3)}" height="${_f(h * 2.2)}" fill="${glow}" opacity=".18" rx="${_f(w)}"/>` +
+         `<rect x="${_f(x)}" y="${_f(y)}" width="${_f(w)}" height="${_f(h)}" fill="${glow}"/>`;
 }
 
-// A story's cover art: its scene image, else the lead character's portrait,
-// else a per-story coloured gradient (so cards never look flat/identical).
-function _hashHue(str) {
-  let h = 0; const s = String(str || "x");
-  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
-  return h % 360;
+// The title decides the scene; the world / character words only break a tie.
+function sceneMotif(title, extra, r) {
+  for (const text of [title, extra]) {
+    for (const [name, rx] of SCENE_MOTIFS) if (rx.test(text || "")) return name;
+  }
+  return ["castle", "forest", "mountains", "town", "sea"][Math.floor(r() * 5)];
 }
+
+function sceneSvg(seedStr, title, extra) {
+  const seed = _hash32(seedStr), r = _rng(seed);
+  const motif = sceneMotif(title, extra, r);
+  const H = {
+    castle: 266 + r() * 30, forest: 204 + r() * 32, mountains: 216 + r() * 26,
+    town: 282 + r() * 34, sea: 220 + r() * 30, city: 252 + r() * 36,
+  }[motif];
+  const hsl = (h, s, l, a) => `hsl(${_f(((h % 360) + 360) % 360)} ${s}% ${l}%${a != null ? " / " + a : ""})`;
+  const warm = "#f2b766", ink = hsl(H, 34, 7), dark = hsl(H, 32, 11);
+  const mx = 70 + r() * 260, my = 30 + r() * 30, mr = 10 + r() * 7;
+  const horizon = motif === "town" ? hsl(H + 48, 62, 54) : hsl(H + 22, 52, 45);
+  let s = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 220" preserveAspectRatio="xMidYMid slice">` +
+    `<defs><linearGradient id="k" x1="0" y1="0" x2="0" y2="1">` +
+    `<stop offset="0" stop-color="${hsl(H, 46, 9)}"/><stop offset=".55" stop-color="${hsl(H + 8, 46, 24)}"/>` +
+    `<stop offset=".82" stop-color="${horizon}"/></linearGradient>` +
+    `<radialGradient id="g" cx="${_f(mx / 400)}" cy="${_f(my / 220)}" r=".55">` +
+    `<stop offset="0" stop-color="${hsl(H + 30, 80, 82)}" stop-opacity=".5"/><stop offset="1" stop-color="${hsl(H + 30, 80, 82)}" stop-opacity="0"/></radialGradient>` +
+    `<linearGradient id="m" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${hsl(H + 20, 40, 70)}" stop-opacity="0"/>` +
+    `<stop offset=".5" stop-color="${hsl(H + 20, 40, 70)}" stop-opacity=".22"/><stop offset="1" stop-color="${hsl(H + 20, 40, 70)}" stop-opacity="0"/></linearGradient></defs>` +
+    `<rect width="400" height="220" fill="url(#k)"/><rect width="400" height="220" fill="url(#g)"/>`;
+  for (let i = 0; i < 22; i++) {
+    s += `<circle cx="${_f(r() * 400)}" cy="${_f(r() * 120)}" r="${_f(.4 + r() * .9)}" fill="#fff" opacity="${_f(.3 + r() * .65)}"/>`;
+  }
+  if (motif === "city") {          // a ringed planet instead of a moon
+    s += `<circle cx="${_f(mx)}" cy="${_f(my + 6)}" r="${_f(mr * 1.7)}" fill="${hsl(H + 40, 55, 68)}" opacity=".85"/>` +
+         `<ellipse cx="${_f(mx)}" cy="${_f(my + 6)}" rx="${_f(mr * 3.1)}" ry="${_f(mr * .7)}" fill="none" stroke="${hsl(H + 50, 70, 82)}" stroke-width="1.6" opacity=".7" transform="rotate(-14 ${_f(mx)} ${_f(my + 6)})"/>`;
+  } else {
+    s += `<circle cx="${_f(mx)}" cy="${_f(my)}" r="${_f(mr * 2.4)}" fill="${hsl(H + 30, 80, 85)}" opacity=".12"/>` +
+         `<circle cx="${_f(mx)}" cy="${_f(my)}" r="${_f(mr)}" fill="#f6efff" opacity=".93"/>`;
+  }
+
+  if (motif !== "city") {                    // a few long, thin clouds for depth
+    for (let i = 0; i < 3; i++) {
+      const cy = 40 + r() * 60, cx = r() * 400, w = 70 + r() * 110;
+      s += `<ellipse cx="${_f(cx)}" cy="${_f(cy)}" rx="${_f(w)}" ry="${_f(3 + r() * 4)}" fill="${hsl(H + 30, 50, 75)}" opacity="${_f(.06 + r() * .08)}"/>`;
+    }
+  }
+
+  if (motif === "sea") {
+    const hy = 146;
+    s += `<path d="${_ridge(r, hy - 4, 8, 3, false)}" fill="${hsl(H + 4, 26, 22)}" opacity=".7"/>`;
+    s += `<rect y="${hy}" width="400" height="${220 - hy}" fill="${hsl(H, 42, 13)}"/>`;
+    for (let i = 0; i < 9; i++) {              // moonlight on the water
+      const w = (34 - i * 3.2) * (.7 + r() * .6), y = hy + 4 + i * 6.5;
+      s += `<rect x="${_f(mx - w / 2 + (r() - .5) * 8)}" y="${_f(y)}" width="${_f(w)}" height="1.6" rx=".8" fill="#f6efff" opacity="${_f(.55 - i * .05)}"/>`;
+    }
+    for (let i = 0; i < 7; i++) {
+      const y = hy + 10 + r() * 60, x = r() * 380;
+      s += `<path d="M${_f(x)},${_f(y)} q8,-3 16,0" stroke="${hsl(H + 20, 40, 60)}" stroke-width=".8" fill="none" opacity=".35"/>`;
+    }
+    const sx = mx < 200 ? 250 + r() * 70 : 60 + r() * 70, sy = hy + 26 + r() * 8;   // the ship, away from the moon
+    s += `<g fill="${ink}"><path d="M${_f(sx - 34)},${_f(sy)} L${_f(sx + 36)},${_f(sy)} L${_f(sx + 26)},${_f(sy + 11)} L${_f(sx - 26)},${_f(sy + 11)} Z"/>` +
+         `<rect x="${_f(sx - 1)}" y="${_f(sy - 54)}" width="2" height="54"/><rect x="${_f(sx - 19)}" y="${_f(sy - 40)}" width="1.6" height="40"/>` +
+         `<polygon points="${_poly([[sx + 2, sy - 50], [sx + 28, sy - 8], [sx + 2, sy - 8]])}" opacity=".92"/>` +
+         `<polygon points="${_poly([[sx - 2, sy - 52], [sx - 2, sy - 10], [sx - 24, sy - 12]])}" opacity=".85"/>` +
+         `<polygon points="${_poly([[sx - 18, sy - 36], [sx - 18, sy - 10], [sx - 34, sy - 10]])}" opacity=".8"/></g>` +
+         _window(sx + 24, sy + 3, 1.8, 1.8, warm);
+    const lx = sx > 200 ? 24 + r() * 30 : 346 + r() * 30;                             // a lighthouse on the far shore
+    s += `<polygon points="${_poly([[lx, 132], [lx + 120 * (lx < 200 ? 1 : -1), 112], [lx + 120 * (lx < 200 ? 1 : -1), 124]])}" fill="${warm}" opacity=".12"/>` +
+         `<path d="M${_f(lx - 30)},${hy} Q${_f(lx)},${hy - 14} ${_f(lx + 30)},${hy} Z" fill="${dark}"/>` +
+         `<polygon points="${_poly([[lx - 4, hy - 8], [lx + 4, hy - 8], [lx + 2.6, 130], [lx - 2.6, 130]])}" fill="${dark}"/>` +
+         _window(lx - 1.5, 126, 3, 3, warm);
+  } else if (motif === "city") {
+    s += `<rect y="120" width="400" height="70" fill="url(#m)"/>`;
+    const neon = ["#6fe3ff", "#ff7ad9", warm, "#b49cff"];
+    let x = -6;
+    while (x < 404) {
+      const w = 14 + r() * 22, h = 34 + r() * (r() < .25 ? 110 : 70), y = 206 - h;
+      s += `<rect x="${_f(x)}" y="${_f(y)}" width="${_f(w)}" height="${_f(h + 20)}" fill="${r() < .5 ? dark : ink}"/>`;
+      if (r() < .3) s += `<rect x="${_f(x + w / 2 - .5)}" y="${_f(y - 14)}" width="1" height="14" fill="${dark}"/><circle cx="${_f(x + w / 2)}" cy="${_f(y - 14)}" r="1.2" fill="#ff7ad9"/>`;
+      const col = neon[Math.floor(r() * neon.length)];
+      for (let wy = y + 5; wy < 200; wy += 6) for (let wx = x + 3; wx < x + w - 3; wx += 5)
+        if (r() < .22) s += `<rect x="${_f(wx)}" y="${_f(wy)}" width="2" height="2.4" fill="${col}" opacity="${_f(.55 + r() * .4)}"/>`;
+      x += w + 1 + r() * 4;
+    }
+  } else {
+    if (motif === "mountains") {             // explicit peaks, so the snow sits on them
+      const n = 4 + Math.floor(r() * 2), step = 400 / n, pts = [[-4, 118 + r() * 20]], snow = [];
+      for (let i = 0; i < n; i++) {
+        const P = [i * step + step * (.3 + r() * .4), 46 + r() * 42], V = [(i + 1) * step, 112 + r() * 26];
+        const L = pts[pts.length - 1], lerp = (A, B, t) => [A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t];
+        const a = lerp(P, V, .3), b = lerp(P, V, .17), c = lerp(P, L, .2), d = lerp(P, L, .32);
+        snow.push(_poly([P, a, [b[0] - 2, b[1] + 4], [P[0], P[1] + (V[1] - P[1]) * .2], [c[0] + 2, c[1] + 4], d]));
+        pts.push(P, V);
+      }
+      s += `<path d="M-4,220 L${pts.map((q) => _f(q[0]) + "," + _f(q[1])).join(" L")} L404,220 Z" fill="${hsl(H + 6, 24, 31)}" opacity=".92"/>`;
+      for (const sp of snow) s += `<polygon points="${sp}" fill="#ece6fb" opacity=".62"/>`;
+    } else {
+      s += `<path d="${_ridge(r, 138, 18, 3, false)}" fill="${hsl(H + 6, 24, 25)}" opacity=".9"/>`;
+    }
+    s += `<rect y="128" width="400" height="48" fill="url(#m)"/>`;
+    s += `<path d="${_ridge(r, 162, 16, 3, false)}" fill="${dark}"/>`;
+    if (motif === "castle") {
+      const cx = 140 + r() * 120, by = 156, c = dark;
+      let g = `<g fill="${c}" transform="translate(${_f(cx)} ${by}) scale(1.26) translate(${_f(-cx)} ${-by})">`;
+      g += `<rect x="${_f(cx - 46)}" y="${by - 22}" width="92" height="40"/>`;                     // curtain wall
+      for (let i = 0; i < 12; i++) g += `<rect x="${_f(cx - 46 + i * 8)}" y="${by - 26}" width="4" height="5"/>`;
+      g += `<rect x="${_f(cx - 15)}" y="${by - 58}" width="30" height="60"/>`;                     // keep
+      for (let i = 0; i < 4; i++) g += `<rect x="${_f(cx - 15 + i * 8)}" y="${by - 62}" width="4.4" height="5"/>`;
+      const towers = [[-52, 58, 13], [52, 64, 14], [-26, 72, 10], [24, 80, 11]];
+      for (const [dx, h, w] of towers) {
+        const tx = cx + dx + (r() - .5) * 4, th = h * (.85 + r() * .3), top = by - th;
+        g += `<rect x="${_f(tx - w / 2)}" y="${_f(top)}" width="${_f(w)}" height="${_f(th + 18)}"/>` +
+             `<polygon points="${_poly([[tx - w / 2 - 2, top], [tx + w / 2 + 2, top], [tx, top - w * 1.5]])}"/>`;
+        if (r() < .6) g += `<rect x="${_f(tx - .4)}" y="${_f(top - w * 1.5 - 9)}" width=".9" height="9"/><polygon points="${_poly([[tx + .5, top - w * 1.5 - 9], [tx + 7, top - w * 1.5 - 7], [tx + .5, top - w * 1.5 - 5]])}"/>`;
+      }
+      for (let i = 0; i < 9; i++) {
+        const wx = cx - 44 + r() * 88, wy = by - 52 + r() * 46;
+        g += _window(wx, wy, 1.8, 3, warm);
+      }
+      s += g + `</g>`;
+    } else if (motif === "forest") {
+      let back = `<g fill="${hsl(H, 28, 15)}" opacity=".95">`;
+      for (let x = -10; x < 410; x += 9 + r() * 10) back += _pine(x, 168, 34 + r() * 30, 9 + r() * 5);
+      s += back + `</g>`;
+      for (let i = 0; i < 12; i++) {           // fireflies
+        const fx = 60 + r() * 280, fy = 128 + r() * 70;
+        s += `<circle cx="${_f(fx)}" cy="${_f(fy)}" r="4.5" fill="${warm}" opacity=".12"/><circle cx="${_f(fx)}" cy="${_f(fy)}" r="1.2" fill="${warm}" opacity=".9"/>`;
+      }
+      let front = `<g fill="${ink}">`;
+      for (let x = -14; x < 110; x += 16 + r() * 14) front += _pine(x, 226, 120 + r() * 70, 20 + r() * 9);
+      for (let x = 300; x < 420; x += 16 + r() * 14) front += _pine(x, 226, 120 + r() * 70, 20 + r() * 9);
+      s += front + `</g>`;
+    } else if (motif === "mountains") {
+      const kx = mx < 200 ? 250 + r() * 80 : 70 + r() * 80, ky = 150;               // a lone keep on the ridge
+      s += `<g fill="${dark}"><rect x="${_f(kx - 8)}" y="${ky - 30}" width="16" height="40"/>` +
+           `<polygon points="${_poly([[kx - 10, ky - 30], [kx + 10, ky - 30], [kx, ky - 46]])}"/>` +
+           `<rect x="${_f(kx + 8)}" y="${ky - 16}" width="22" height="26"/></g>` +
+           _window(kx - 1.5, ky - 22, 3, 4, warm) + _window(kx + 16, ky - 10, 2.4, 3, warm);
+      s += `<g fill="${ink}">`;
+      for (let x = -10; x < 420; x += 22 + r() * 30) if (Math.abs(x - kx) > 40) s += _pine(x, 214, 24 + r() * 26, 8 + r() * 4);
+      s += `</g>`;
+    } else {                                  // town at dusk
+      const by = 182;
+      let g = `<g fill="${dark}">`, wins = "";
+      let x = -8;
+      const spire = 120 + r() * 160;
+      while (x < 408) {
+        const w = 26 + r() * 24, h = 22 + r() * 24, roof = 10 + r() * 10;
+        if (Math.abs(x + w / 2 - spire) < 22) {
+          g += `<rect x="${_f(spire - 9)}" y="${by - 74}" width="18" height="80"/><polygon points="${_poly([[spire - 11, by - 74], [spire + 11, by - 74], [spire, by - 104]])}"/>`;
+          wins += _window(spire - 2, by - 62, 4, 6, warm);
+          x = spire + 12; continue;
+        }
+        g += `<rect x="${_f(x)}" y="${_f(by - h)}" width="${_f(w)}" height="${_f(h + 40)}"/>` +
+             `<polygon points="${_poly([[x - 3, by - h], [x + w + 3, by - h], [x + w / 2, by - h - roof]])}"/>`;
+        if (r() < .5) g += `<rect x="${_f(x + w * .7)}" y="${_f(by - h - roof * .9)}" width="4" height="${_f(roof * .7)}"/>`;
+        const nw = 1 + Math.floor(r() * 3);
+        for (let i = 0; i < nw; i++) if (r() < .8) wins += _window(x + 5 + i * ((w - 10) / Math.max(1, nw)), by - h + 6 + r() * (h - 14), 3, 4, warm);
+        x += w + r() * 3;
+      }
+      s += g + `</g>` + wins;
+      const lx = 40 + r() * 320;                                                       // a street lantern
+      s += `<rect x="${_f(lx - .8)}" y="${by + 6}" width="1.6" height="26" fill="${ink}"/>` +
+           `<circle cx="${_f(lx)}" cy="${by + 5}" r="14" fill="${warm}" opacity=".16"/><circle cx="${_f(lx)}" cy="${by + 5}" r="2.6" fill="${warm}"/>`;
+      s += `<rect y="${by + 18}" width="400" height="40" fill="${ink}"/>`;
+    }
+  }
+  s += `<rect width="400" height="220" fill="${hsl(H, 40, 4)}" opacity=".08"/></svg>`;
+  return s;
+}
+
+function sceneArtUrl(seedStr, title, extra) {
+  const key = seedStr + "|" + (title || "") + "|" + (extra || "");
+  let url = _sceneCache.get(key);
+  if (!url) {
+    url = `url("data:image/svg+xml;charset=utf-8,${encodeURIComponent(sceneSvg(seedStr, title, extra))}")`;
+    if (_sceneCache.size > 200) _sceneCache.clear();
+    _sceneCache.set(key, url);
+  }
+  return url;
+}
+
+// A story's cover is a scene: its own scene image, else an illustrated scene
+// drawn from its title (see sceneSvg above). Portraits stay on character cards —
+// a face cropped into a wide cover reads as a mistake, not a place.
 function storyCoverStyle(s) {
   if (s.background_image) return { backgroundImage: `url("${encodeURI(s.background_image)}")` };
   const ch = (state.characters || []).find((c) => c.id === s.character_id);
-  if (ch && ch.avatar_image) return { backgroundImage: `url("${encodeURI(ch.avatar_image)}")` };
-  // Keep the fallback within LANTERN's violet→magenta band so cards stay on-brand.
-  const hue = 234 + (_hashHue(s.id || s.title) % 92);   // ~234–326°
-  return { background: `radial-gradient(120% 95% at 22% 12%, hsl(${hue} 52% 40% / .95), transparent 62%), `
-    + `linear-gradient(150deg, hsl(${hue} 46% 26%), hsl(${hue + 26} 42% 14%))` };
+  const extra = [s.character_name, ch && ch.description, ch && ch.world, ...(s.tags || [])].filter(Boolean).join(" ");
+  return { backgroundImage: sceneArtUrl(s.id || s.title || "story", s.title || "", extra) };
 }
 
-function hubStoryGrid(list) {
-  const grid = document.createElement("div");
-  grid.className = "hub-grid";
-  for (const s of list) {
-    const c = document.createElement("div");
-    c.className = "hub-card story-card" + (s.pinned ? " pinned" : "");
-    const art = document.createElement("div");
-    art.className = "sc-art";
-    Object.assign(art.style, storyCoverStyle(s));
-    const body = document.createElement("div");
-    body.className = "sc-body";
-    body.innerHTML =
-      `<div class="hc-title">${s.pinned ? "📌 " : ""}${escapeHtml(s.title || "Untitled")}</div>` +
-      `<div class="sc-meta"><span>👤 ${escapeHtml(s.character_name || "—")}</span>` +
-      `<span>💬 ${(s.turns || 0).toLocaleString()}</span></div>`;
-    const cont = document.createElement("button");
-    cont.className = "primary sc-continue"; cont.textContent = "▶ Continue";
-    cont.onclick = (e) => { e.stopPropagation(); openStory(s.id); };
-    body.appendChild(cont);
-    c.append(art, body);
-    c.onclick = () => openStory(s.id);
-    grid.appendChild(c);
+const _icon = (id) => `<svg class="ic" aria-hidden="true"><use href="#ic-${id}"/></svg>`;
+const _fmtCount = (n) => (n || 0).toLocaleString();
+const _plural = (n, one, many) => (n === 1 ? one : many);
+
+function timeAgo(ts) {
+  if (!ts) return "";
+  const sec = Math.max(0, Date.now() / 1000 - ts);
+  if (sec < 60) return "just now";
+  const units = [[31536000, "year"], [2592000, "month"], [604800, "week"], [86400, "day"], [3600, "hour"], [60, "minute"]];
+  for (const [n, u] of units) {
+    if (sec >= n) { const v = Math.floor(sec / n); return `${v} ${u}${v === 1 ? "" : "s"} ago`; }
   }
+  return "just now";
+}
+
+// Cards act as one big link: click, Enter or Space.
+function _cardAction(el, fn) {
+  el.tabIndex = 0;
+  el.setAttribute("role", "link");
+  el.onclick = fn;
+  el.onkeydown = (e) => { if (e.target === el && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); fn(); } };
+}
+
+// One cover card: art, title, who and how long, and a Continue cue. The whole
+// card is the action (one action per card); the last story played glows.
+function coverCard(s, glow) {
+  const c = document.createElement("article");
+  c.className = "cover-card" + (glow ? " is-last" : "");
+  const title = s.title || "Untitled";
+  c.setAttribute("aria-label", `Continue “${title}”` + (s.character_name ? ` with ${s.character_name}` : ""));
+  const art = document.createElement("div");
+  art.className = "cover-art";
+  Object.assign(art.style, storyCoverStyle(s));
+  const n = s.turns || 0;
+  const body = document.createElement("div");
+  body.className = "cover-body";
+  body.innerHTML =
+    `<h3 class="cover-title">${s.pinned ? _icon("pin") : ""}${escapeHtml(title)}</h3>` +
+    `<div class="cover-meta"><span>${_icon("user")}${escapeHtml(s.character_name || "—")}</span>` +
+    `<span>${_icon("chat")}${_fmtCount(n)} ${_plural(n, "message", "messages")}</span></div>`;
+  const go = document.createElement("span");
+  go.className = "cover-go";
+  go.setAttribute("aria-hidden", "true");
+  go.innerHTML = `${_icon("play")}Continue`;
+  c.append(art, body, go);
+  _cardAction(c, () => navigate("#/story/" + encodeURIComponent(s.id)));
+  return c;
+}
+
+// A quick-start as a cover card: same component, a Start cue instead.
+function starterCard(st) {
+  const c = document.createElement("article");
+  c.className = "cover-card starter-cover";
+  c.setAttribute("aria-label", `Start “${st.title || "a quick start"}”`);
+  const art = document.createElement("div");
+  art.className = "cover-art";
+  art.style.backgroundImage = sceneArtUrl("starter:" + (st.id || st.title), st.title || "", (st.genre || "") + " " + (st.blurb || ""));
+  const body = document.createElement("div");
+  body.className = "cover-body";
+  body.innerHTML =
+    (st.genre ? `<span class="cover-chip">${escapeHtml(st.genre)}</span>` : "") +
+    `<h3 class="cover-title">${escapeHtml(st.title || "")}</h3>` +
+    `<p class="cover-blurb">${escapeHtml(st.blurb || "")}</p>`;
+  const go = document.createElement("span");
+  go.className = "cover-go";
+  go.setAttribute("aria-hidden", "true");
+  go.innerHTML = `${_icon("play")}Start`;
+  c.append(art, body, go);
+  _cardAction(c, () => startStarterById(st.id, go));
+  return c;
+}
+function starterGrid(list) {
+  const grid = document.createElement("div");
+  grid.className = "cover-grid";
+  for (const st of list) grid.appendChild(starterCard(st));
   return grid;
 }
 
-function hubCharGrid(list) {
-  const grid = document.createElement("div");
-  grid.className = "hub-grid";
-  const add = document.createElement("div");
-  add.className = "hub-card add-card";
-  add.innerHTML = `<div class="hc-add">＋</div><div class="hc-title">Add New Character</div>` +
-    `<div class="hc-sub">Create a new companion for your stories.</div>`;
-  add.onclick = () => openCharModal(null);
-  grid.appendChild(add);
-  for (const ch of list) {
-    const c = document.createElement("div");
-    c.className = "hub-card char-card";
-    c.innerHTML =
-      `<div class="hc-av">${avatarHtml(ch)}</div>` +
-      `<div class="hc-title">${escapeHtml(ch.name)}</div>` +
-      `<div class="hc-sub">${escapeHtml(ch.description || "")}</div>`;
-    c.onclick = () => startStoryWith(ch);
-    grid.appendChild(c);
-  }
-  return grid;
-}
-
-// Pre-made roleplay starters — one-click curated scenarios.
-function hubStarterGrid(list) {
-  const grid = document.createElement("div");
-  grid.className = "hub-grid";
-  for (const s of list) {
-    const c = document.createElement("div");
-    c.className = "hub-card starter-card";
-    c.innerHTML =
-      `<div class="st-top"><span class="st-emoji">${escapeHtml(s.emoji || "✨")}</span>` +
-      `<span class="st-genre">${escapeHtml(s.genre || "")}</span></div>` +
-      `<div class="hc-title">${escapeHtml(s.title || "")}</div>` +
-      `<div class="hc-sub">${escapeHtml(s.blurb || "")}</div>`;
-    const go = document.createElement("button");
-    go.className = "primary st-go"; go.textContent = "▶ Start";
-    go.onclick = (e) => { e.stopPropagation(); startStarterById(s.id, go); };
-    c.appendChild(go);
-    c.onclick = () => startStarterById(s.id, go);
-    grid.appendChild(c);
-  }
-  return grid;
-}
-
-async function startStarterById(id, btn) {
-  let orig;
-  if (btn) { btn.disabled = true; orig = btn.textContent; btn.textContent = "Starting…"; }
+async function startStarterById(id, cue) {
+  if (startStarterById.busy) return;
+  startStarterById.busy = true;
+  const orig = cue ? cue.innerHTML : "";
+  if (cue) cue.textContent = "Starting…";
   try {
     const story = await api.startStarter(id);
     // a starter can add a character + world + items, so refresh those too
@@ -1236,48 +1477,200 @@ async function startStarterById(id, btn) {
   } catch (e) {
     showToast("⚠️ Couldn't start — " + (e.message || "try again"));
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = orig; }
+    startStarterById.busy = false;
+    if (cue) cue.innerHTML = orig;
   }
+}
+
+// A character's one-line hook: their tagline, else the start of their description.
+function characterTagline(ch) {
+  let t = String(ch.tagline || ch.description || ch.traits || ch.role || "");
+  t = t.split(/\n\s*\n/)[0].replace(/\s+/g, " ").trim();       // first paragraph
+  if (!ch.tagline) { const m = t.match(/^.{16,140}?[.!?](?=\s|$)/); if (m) t = m[0]; }   // first sentence
+  return t.length > 140 ? t.slice(0, 137).trimEnd() + "…" : t;
+}
+function _lastPlayed() {
+  const m = new Map();
+  for (const s of state.stories || []) {
+    if (s.character_id && (m.get(s.character_id) || 0) < (s.updated || 0)) m.set(s.character_id, s.updated || 0);
+  }
+  return m;
+}
+function charactersByRecent() {
+  const last = _lastPlayed();
+  return [...(state.characters || [])].sort((a, b) =>
+    (last.get(b.id) || 0) - (last.get(a.id) || 0) || String(a.name).localeCompare(String(b.name)));
+}
+
+// A portrait card: tapping opens the character's profile (never a new chat).
+function castCard(ch) {
+  const c = document.createElement("article");
+  c.className = "cast-card";
+  c.setAttribute("aria-label", `${ch.name} — open profile`);
+  c.innerHTML =
+    `<div class="cast-portrait${ch.avatar_image ? "" : " is-emoji"}">${avatarHtml(ch)}</div>` +
+    `<h3 class="cast-name">${escapeHtml(ch.name)}</h3>` +
+    `<p class="cast-tag">${escapeHtml(characterTagline(ch))}</p>`;
+  _cardAction(c, () => navigate("#/character/" + encodeURIComponent(ch.id)));
+  return c;
+}
+function addCastCard() {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "cast-card cast-add";
+  b.innerHTML = `<span class="cast-plus">${_icon("plus")}</span><span class="cast-name">Add New Character</span>` +
+    `<span class="cast-tag">Create a new companion for your stories.</span>`;
+  b.onclick = () => openCharModal(null);
+  return b;
+}
+
+function homeHero() {
+  const stories = state.stories || [];
+  const nS = stories.length, nC = (state.characters || []).length, nW = (state.lorebooks || []).length;
+  const nM = stories.reduce((a, s) => a + (s.turns || 0), 0);
+  const stats = [
+    ["book", nS, _plural(nS, "Story", "Stories"), "#/stories"],
+    ["users", nC, _plural(nC, "Character", "Characters"), "#/characters"],
+    ["tower", nW, _plural(nW, "World", "Worlds"), "#/worlds"],
+    ["chat", nM, _plural(nM, "Message", "Messages"), "#/stories"],
+  ];
+  const hero = document.createElement("section");
+  hero.className = "home-hero";
+  hero.innerHTML =
+    `<div class="home-hero-art" aria-hidden="true"></div>` +
+    `<div class="home-hero-tools">` +
+      `<button type="button" class="hero-tool" data-hero="search" aria-label="Search everything" title="Search everything · Ctrl K">${_icon("search")}</button>` +
+      `<a class="hero-tool" href="#/preferences" aria-label="Preferences" title="Preferences">${_icon("gear")}</a>` +
+    `</div>` +
+    `<div class="home-hero-inner">` +
+      `<h1 class="home-wordmark">LANTERN</h1>` +
+      `<div class="home-flourish" aria-hidden="true"><i></i>${_icon("spark")}<i></i></div>` +
+      `<p class="home-tagline">Stories that remember you</p>` +
+      `<nav class="home-stats" aria-label="Your library">` +
+        stats.map(([ic, n, label, href]) =>
+          `<a class="home-stat" href="${href}"><span class="hs-n">${_icon(ic)}<b>${_fmtCount(n)}</b></span><span class="hs-l">${label}</span></a>`).join("") +
+      `</nav>` +
+    `</div>`;
+  hero.querySelector('[data-hero="search"]').onclick = () => openCmdK();
+  return hero;
+}
+
+function homeSection(title, moreLabel, moreHref, body) {
+  const sec = document.createElement("section");
+  sec.className = "home-sec";
+  const head = document.createElement("header");
+  head.className = "home-sec-head";
+  head.innerHTML = `<h2>${escapeHtml(title)}</h2>` +
+    (moreLabel ? `<a class="home-more" href="${moreHref}">${escapeHtml(moreLabel)}${_icon("arrow")}</a>` : "");
+  sec.append(head, body);
+  return sec;
 }
 
 function renderHub() {
   const hub = $("#hub");
   if (!hub) return;
   hub.innerHTML = "";
-  const stories = state.stories || [];
-  const chars = state.characters || [];
-  const totalTurns = stories.reduce((a, s) => a + (s.turns || 0), 0);
-
-  const fmt = (n) => (n || 0).toLocaleString();
-  const hero = document.createElement("div");
-  hero.className = "hub-hero has-img";   // built-in banner, shipped with the app
-  hero.style.backgroundImage =
-    `linear-gradient(rgba(14,10,23,.5), rgba(14,10,23,.86)), url("/static/banner.jpg")`;
-  hero.innerHTML =
-    `<div class="hub-title">LANTERN</div>` +
-    `<div class="hub-sub">Stories that remember you</div>` +
-    `<div class="hub-stats">` +
-      `<div class="stat"><span class="si">📖</span><b>${fmt(stories.length)}</b><span>Stories</span></div>` +
-      `<div class="stat"><span class="si">👥</span><b>${fmt(chars.length)}</b><span>Characters</span></div>` +
-      `<div class="stat"><span class="si">🏰</span><b>${fmt((state.lorebooks || []).length)}</b><span>Worlds</span></div>` +
-      `<div class="stat"><span class="si">💬</span><b>${fmt(totalTurns)}</b><span>Messages</span></div>` +
-    `</div>`;
-  hub.appendChild(hero);
-
-  if (stories.length) {
-    const all = document.createElement("button");
-    all.className = "hub-link"; all.textContent = "View all stories →";
-    all.onclick = () => navigate("#/stories");
-    hub.appendChild(hubSection("Continue your story", hubStoryGrid(stories.slice(0, 8)), all));
+  hub.appendChild(homeHero());
+  const recent = [...(state.stories || [])].sort((a, b) => (b.updated || 0) - (a.updated || 0)).slice(0, 4);
+  if (recent.length) {
+    const grid = document.createElement("div");
+    grid.className = "cover-grid";
+    recent.forEach((s, i) => grid.appendChild(coverCard(s, i === 0)));
+    hub.appendChild(homeSection("Continue your story", "View all stories", "#/stories", grid));
+  } else if ((state.starters || []).length) {
+    // New here: a quick-start is the fastest way into a first story.
+    const st = state.starters;
+    hub.appendChild(homeSection("Start your first story", st.length > 4 ? "More quick-starts" : "", "#/stories", starterGrid(st.slice(0, 4))));
   }
-  if ((state.starters || []).length) {
-    hub.appendChild(hubSection("✨ Quick starts — jump right in", hubStarterGrid(state.starters)));
-  }
-  const manage = document.createElement("button");
-  manage.className = "hub-link"; manage.textContent = "Manage characters →";
-  manage.onclick = () => navigate("#/characters");
-  hub.appendChild(hubSection("Your characters", hubCharGrid(chars), manage));
+  const cast = document.createElement("div");
+  cast.className = "cast-grid";
+  charactersByRecent().slice(0, 4).forEach((ch) => cast.appendChild(castCard(ch)));
+  cast.appendChild(addCastCard());
+  hub.appendChild(homeSection("Your Characters", (state.characters || []).length ? "Manage characters" : "", "#/characters", cast));
   maybeWelcome();
+}
+
+// The Stories page keeps the quick-starts that left Home.
+function renderStoryStarters() {
+  const sec = $("#stories-starters"), grid = $("#stories-starter-grid");
+  if (!sec || !grid) return;
+  const st = state.starters || [];
+  sec.classList.toggle("hidden", !st.length);
+  grid.innerHTML = "";
+  if (st.length) grid.replaceWith(Object.assign(starterGrid(st), { id: "stories-starter-grid" }));
+}
+
+// ---------- character profile (#/character/<id>) ----------
+// Where you decide: who they are, how they open, your stories together — and
+// the two things people come here to do: start a new chat or continue the last.
+function fillMacros(text, ch) {
+  const me = (state.me && (state.me.display_name || state.me.username)) || "you";
+  return String(text || "").replace(/\{\{char\}\}/gi, ch.name || "").replace(/\{\{user\}\}/gi, me);
+}
+let _profileGreet = 0;
+function renderCharProfile(id) {
+  const box = $("#char-profile");
+  if (!box) return;
+  const ch = (state.characters || []).find((c) => c.id === id);
+  if (!ch) { navigate("#/characters", { replace: true }); return; }
+  if (box.dataset.id !== ch.id) _profileGreet = 0;
+  box.dataset.id = ch.id;
+  document.title = ch.name + " · LANTERN";
+  const stories = (state.stories || []).filter((s) => s.character_id === ch.id).sort((a, b) => (b.updated || 0) - (a.updated || 0));
+  const latest = stories[0];
+  const greets = [ch.greeting, ...(ch.alternate_greetings || [])].filter((g) => g && g.trim());
+  if (_profileGreet >= greets.length) _profileGreet = 0;
+  const hook = [ch.tagline || ch.role, ch.traits].filter((x) => x && x.trim()).join(" · ");
+  const world = String(ch.world || ((state.lorebooks || []).find((b) => b.id === ch.lorebook_id) || {}).name || "");
+  const chips = [ch.character_type && !/^main$/i.test(ch.character_type) ? ch.character_type : "", ch.career, ...(ch.tags || [])]
+    .filter((x) => x && String(x).trim()).slice(0, 5);
+  const about = (ch.description || ch.personality || "").trim();
+
+  box.innerHTML =
+    `<a class="profile-back" href="#/characters">${_icon("back")}Characters</a>` +
+    `<header class="profile-head">` +
+      `<div class="profile-portrait${ch.avatar_image ? "" : " is-emoji"}">${avatarHtml(ch)}</div>` +
+      `<div class="profile-id">` +
+        `<h1>${escapeHtml(ch.name)}</h1>` +
+        (hook ? `<p class="profile-hook">${escapeHtml(hook)}</p>` : "") +
+        ((chips.length || world) ? `<div class="profile-chips">${chips.map((c) => `<span class="chip">${escapeHtml(String(c))}</span>`).join("")}` +
+          (world ? `<span class="chip">World: ${escapeHtml(world)}</span>` : "") + `</div>` : "") +
+        `<div class="profile-acts">` +
+          `<button type="button" class="primary" data-act="start">${_icon("play")}Start new chat</button>` +
+          (latest ? `<button type="button" class="ghost" data-act="continue">Continue “${escapeHtml(latest.title || "Untitled")}”</button>` : "") +
+          `<button type="button" class="ghost" data-act="edit">${_icon("edit")}Edit</button>` +
+          (greets.length && ttsAvailable() ? `<button type="button" class="ghost" data-act="voice">${_icon("sound")}Hear their voice</button>` : "") +
+        `</div>` +
+      `</div>` +
+    `</header>` +
+    (about ? `<section class="profile-sec"><h2>About</h2>${about.split(/\n{2,}/).map((p) => `<p>${escapeHtml(p)}</p>`).join("")}</section>` : "") +
+    (greets.length ? `<section class="profile-sec"><h2>Greeting` +
+      (greets.length > 1 ? ` <span class="greet-nav"><button type="button" class="ghost" data-greet="-1" aria-label="Previous greeting">‹</button>` +
+        `<span>${_profileGreet + 1} of ${greets.length}</span><button type="button" class="ghost" data-greet="1" aria-label="Next greeting">›</button></span>` : "") +
+      `</h2><div class="profile-greet">${formatContent(fillMacros(greets[_profileGreet], ch))}</div></section>` : "") +
+    `<section class="profile-sec"><h2>Your stories with ${escapeHtml(ch.name)}</h2>` +
+      (stories.length ? `<div class="profile-stories">${stories.map((s) =>
+        `<a class="profile-story" href="#/story/${encodeURIComponent(s.id)}"><b>${escapeHtml(s.title || "Untitled")}</b>` +
+        `<span>${_fmtCount(s.turns || 0)} ${_plural(s.turns || 0, "message", "messages")} · ${timeAgo(s.updated)}</span>${_icon("chevron")}</a>`).join("")}</div>`
+        : `<p class="profile-none">No stories yet — start one above.</p>`) +
+    `</section>`;
+
+  box.querySelector('[data-act="start"]').onclick = () => startStoryWith(ch);
+  const cont = box.querySelector('[data-act="continue"]');
+  if (cont) cont.onclick = () => navigate("#/story/" + encodeURIComponent(latest.id));
+  box.querySelector('[data-act="edit"]').onclick = () => openCharModal(ch);
+  const vb = box.querySelector('[data-act="voice"]');
+  if (vb) vb.onclick = () => speak(cleanForTTS(fillMacros(greets[_profileGreet], ch)), vb, ch.id);
+  box.querySelectorAll("[data-greet]").forEach((b) => {
+    b.onclick = () => { _profileGreet = (_profileGreet + Number(b.dataset.greet) + greets.length) % greets.length; renderCharProfile(ch.id); };
+  });
+}
+
+// Refreshes repaint whichever of these is on screen (the rest paint on arrival).
+function renderLiveViews() {
+  const pg = document.body.dataset.page;
+  if (!pg || pg === "home") renderHub();
+  else if (pg === "character" && state.route && state.route.page === "character") renderCharProfile(state.route.id);
 }
 
 // ---------- sidebar lists ----------
@@ -2217,7 +2610,7 @@ function wireContext() {
 // #/worlds[/items|/places]  #/images  #/community  #/preferences[/<group>]
 // #/story/<id>. Links in the nav/tabs just change the hash; code paths that open
 // a story (cards, ⌘K, imports) push #/story/<id> via syncStoryRoute().
-const PAGES = ["home", "stories", "characters", "worlds", "images", "community", "preferences", "story"];
+const PAGES = ["home", "stories", "characters", "worlds", "images", "community", "preferences", "story", "character"];
 const PAGE_TITLES = { home: "Home", stories: "Stories", characters: "Characters", worlds: "Worlds",
   images: "Images", community: "Community", preferences: "Preferences" };
 const PAGE_TABS = { characters: ["characters", "personas", "groups"], worlds: ["worlds", "items", "places"] };
@@ -2226,7 +2619,7 @@ function parseRoute(hash) {
   const parts = String(hash || "").replace(/^#\/?/, "").split("/").filter(Boolean)
     .map((p) => { try { return decodeURIComponent(p); } catch { return p; } });
   const page = parts[0] || "home";
-  if (page === "story") return { page, id: parts[1] || "" };
+  if (page === "story" || page === "character") return { page, id: parts[1] || "" };
   return { page: PAGES.includes(page) ? page : "home", tab: parts[1] || "" };
 }
 function navigate(hash, opts = {}) {
@@ -2238,7 +2631,7 @@ function navigate(hash, opts = {}) {
 }
 function showPage(page) {
   document.querySelectorAll("#main > .page").forEach((p) => p.classList.toggle("hidden", p.dataset.page !== page));
-  const navKey = page === "story" ? "stories" : page;   // a story lives under Stories
+  const navKey = page === "story" ? "stories" : page === "character" ? "characters" : page;   // a story lives under Stories, a profile under Characters
   document.querySelectorAll("#nav [data-nav]").forEach((a) => {
     const on = a.dataset.nav === navKey;
     a.classList.toggle("on", on);
@@ -2248,7 +2641,9 @@ function showPage(page) {
   updateMobileTabs();
   closeMoreSheet();
   closeAccountMenu();
-  const title = page === "story" ? ((state.story && state.story.title) || "Story") : PAGE_TITLES[page];
+  const title = page === "story" ? ((state.story && state.story.title) || "Story")
+    : page === "character" ? (((state.characters || []).find((c) => state.route && c.id === state.route.id) || {}).name || "Character")
+    : PAGE_TITLES[page];
   document.title = (title ? title + " · " : "") + "LANTERN";
 }
 function setPageTab(page, tab) {
@@ -2287,12 +2682,14 @@ async function renderRoute() {
     showPage("story");
     return;
   }
+  if (r.page === "character" && !r.id) { navigate("#/characters", { replace: true }); return; }
   leaveStory();
   showPage(r.page);
   onPageShown(r.page, r.tab);
 }
 function onPageShown(page, tab) {
   if (page === "home") renderHub();
+  else if (page === "character") renderCharProfile(state.route && state.route.id);
   else if (PAGE_TABS[page]) setPageTab(page, tab);
   else if (page === "images") {
     renderGallery();
@@ -2335,7 +2732,7 @@ function closeMoreSheet() {
 }
 function updateMobileTabs() {
   const page = (state.route && state.route.page) || "home";
-  const key = page === "story" ? "stories" : page;
+  const key = page === "story" ? "stories" : page === "character" ? "characters" : page;
   const sheetOpen = !$("#more-sheet").classList.contains("hidden");
   document.querySelectorAll("#mobile-tabs .mtab").forEach((t) => {
     const k = t.dataset.mtab;
@@ -2509,7 +2906,7 @@ function _cmdkActions() {
 function _cmdkIndex() {
   const items = _cmdkActions().map((a) => ({ icon: a.icon, title: a.title, sub: a.sub || "Action", run: a.run }));
   (state.characters || []).forEach((ch) =>
-    items.push({ icon: ch.avatar_image ? "🎭" : (ch.avatar || "🎭"), title: ch.name, sub: "Start a chat", run: () => startStoryWith(ch) }));
+    items.push({ icon: ch.avatar_image ? "🎭" : (ch.avatar || "🎭"), title: ch.name, sub: "Character · open profile", run: () => navigate("#/character/" + encodeURIComponent(ch.id)) }));
   (state.stories || []).forEach((s) =>
     items.push({ icon: "💬", title: s.title || "Untitled", sub: (s.character_name ? s.character_name + " · " : "") + "Open story", run: () => openStory(s.id) }));
   return items;
@@ -2865,15 +3262,56 @@ async function saveSettings() {
 }
 
 // ---------- models ----------
-function setAiStatus(ok, sub) {
+// The sidebar's live AI card: green when the model is up and loaded, amber when
+// it's asleep (your next message wakes it, which takes a moment) or waking right
+// now, red when it can't be reached. Tapping it opens Preferences › Model.
+let _aiState = "unknown";
+function setAiStatus(st, sub) {
+  if (st === true) st = "online"; else if (st === false) st = "offline";
+  _aiState = st;
   const el = $("#ai-status");
-  if (el) { el.classList.toggle("online", !!ok); el.classList.toggle("offline", !ok); }
+  if (el) {
+    ["online", "asleep", "waking", "offline"].forEach((k) => el.classList.toggle(k, k === st));
+    el.title = sub + " — open Preferences › Model";
+  }
   const s = $("#ai-status-sub"); if (s) s.textContent = sub;
-  const ps = $("#prefs-model-status"); if (ps) ps.textContent = (ok ? "● " : "○ ") + sub;
+  const ps = $("#prefs-model-status"); if (ps) { ps.textContent = sub; ps.dataset.state = st; }
+}
+const _modelName = (m) => String(m || "").replace(/:latest$/, "");
+function applyAiStatus(res) {
+  const t = $("#ai-status-title"); if (t) t.textContent = res.backend === "openai" ? "Cloud AI" : "Local AI";
+  if (!res.ok) { setAiStatus("offline", "Offline · can't reach the model"); return; }
+  if (!res.models || !res.models.length) { setAiStatus("offline", "Model not found"); return; }
+  if (_aiState === "waking") return;           // a reply is loading it right now
+  const model = state.model || res.locked || res.models[0];
+  if (Array.isArray(res.loaded) && !res.loaded.some((m) => _modelName(m) === _modelName(model))) {
+    setAiStatus("asleep", "Asleep · wakes on your next message");
+    return;
+  }
+  setAiStatus("online", "Running · " + _modelName(model));
+}
+// A reply is starting: if the model was asleep, say it's waking up; the first
+// token means it's awake.
+function noteModelBusy() { if (_aiState === "asleep") setAiStatus("waking", "Waking up · first reply takes a moment"); }
+function noteModelReplied() { if (_aiState === "waking" || _aiState === "asleep") setAiStatus("online", "Running · " + _modelName(state.model)); }
+function noteModelDone() { if (_aiState === "waking") { _aiState = "unknown"; pollAiStatus(); } }
+
+let _modelsSig = "", _aiPoll = null;
+async function pollAiStatus() {
+  let res;
+  try { res = await api.models(); } catch (e) { setAiStatus("offline", "Offline · can't reach the server"); return; }
+  if (JSON.stringify([res.ok, res.models, res.locked]) !== _modelsSig) await refreshModels(res);
+  else applyAiStatus(res);
+}
+function startAiPolling() {
+  if (_aiPoll) return;
+  _aiPoll = setInterval(() => { if (document.visibilityState === "visible" && !state.streaming) pollAiStatus(); }, 60000);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && !state.streaming) pollAiStatus(); });
 }
 
-async function refreshModels() {
-  const res = await api.models();
+async function refreshModels(pre) {
+  const res = pre || await api.models();
+  _modelsSig = JSON.stringify([res.ok, res.models, res.locked]);
   $("#ollama-banner").classList.toggle("hidden", res.ok);
   const sel = $("#model-select");
   sel.innerHTML = "";
@@ -2881,7 +3319,7 @@ async function refreshModels() {
     sel.innerHTML = `<option value="">— no models —</option>`;
     state.model = null;
     $("#model-hint").textContent = res.ok ? "Model not found — build my-roleplayer (see TRAINING.md) or set RP_MODEL." : "Ollama offline.";
-    setAiStatus(res.ok, res.ok ? "Running — no models" : "Offline");
+    applyAiStatus(res);
     return;
   }
   for (const m of res.models) { const o = document.createElement("option"); o.value = m; o.textContent = m; sel.appendChild(o); }
@@ -2892,7 +3330,7 @@ async function refreshModels() {
   $("#model-hint").textContent = res.locked
     ? `Locked to ${want} (set by the host).`
     : `${res.models.length} model(s) available.`;
-  setAiStatus(true, "Running (Ollama)");
+  applyAiStatus(res);
 }
 
 // ---------- import ----------
@@ -3177,6 +3615,8 @@ function applyImagesEnabled() {
   // The Images destination only shows when the server can generate.
   document.querySelectorAll('[data-nav="images"], [data-more="images"]').forEach((el) =>
     el.classList.toggle("hidden", !state.imagesEnabled));
+  const ps = $("#prefs-img-status");
+  if (ps) ps.textContent = state.imagesEnabled ? "Set up — character portraits and the Images page work" : "Not set up on this server";
 }
 
 // --- image studio (free-prompt generation + personal gallery) — now the Images page ---
@@ -3415,14 +3855,14 @@ async function doPublish() {
 
 // ---------- refreshers ----------
 async function refreshModelsAll() { await refreshModels(); }
-async function refreshCharacters() { state.characters = await api.characters(); renderCharacters(); renderHub(); updateHeader(); }
-async function refreshStories() { state.stories = await api.stories(); renderStories(); renderHub(); }
+async function refreshCharacters() { state.characters = await api.characters(); renderCharacters(); renderLiveViews(); updateHeader(); }
+async function refreshStories() { state.stories = await api.stories(); renderStories(); renderLiveViews(); }
 async function refreshPersonas() { state.personas = await api.personas(); renderPersonas(); }
-async function refreshLorebooks() { state.lorebooks = await api.lorebooks(); renderLorebooks(); renderHub(); }
+async function refreshLorebooks() { state.lorebooks = await api.lorebooks(); renderLorebooks(); renderLiveViews(); }
 async function refreshItems() { state.items = await api.items(); renderItems(); }
 async function refreshGroups() { state.groups = await api.groups(); renderGroups(); }
 async function refreshLocations() { state.locations = await api.locations(); renderLocations(); }
-async function refreshStarters() { state.starters = await api.listStarters().catch(() => []); renderHub(); }
+async function refreshStarters() { state.starters = await api.listStarters().catch(() => []); renderStoryStarters(); renderLiveViews(); }
 
 // ---------- wiring ----------
 function bindModal(id, closeIds) {
@@ -3446,7 +3886,9 @@ function init() {
     state.ttsServer = !!(s && s.enabled);
     if (ttsAvailable()) $("#tts-btn").classList.remove("hidden");
     setupTtsControls();
-  }).catch(() => {});
+    const pv = $("#prefs-voice-status");
+    if (pv) pv.textContent = state.ttsServer ? "Set up — characters can speak in cloned voices" : "Not set up — read-aloud uses your device's voices";
+  }).catch(() => { const pv = $("#prefs-voice-status"); if (pv) pv.textContent = "Couldn't check"; });
 
   // story import / full backup
   $("#import-story-btn").onclick = () => $("#import-story-file").click();
@@ -3925,6 +4367,7 @@ function init() {
 
 async function loadInitialData() {
   await refreshModels();
+  startAiPolling();        // keep the sidebar's AI card live (asleep / waking / running / offline)
   await loadFavorites();   // so story / community stars render correct on first paint
   refreshNotifBadge();     // background: light up the 🔔 badge if anything's waiting
   api.imagesStatus().then((s) => { state.imagesEnabled = !!s.enabled; applyImagesEnabled(); }).catch(() => {});
