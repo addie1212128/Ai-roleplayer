@@ -3,7 +3,7 @@
 LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod via the
 SSH tunnel, built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
-## Shipped 2026-12-23 — POD RELIABILITY (NOT deployed yet)
+## Shipped 2026-12-23 — POD RELIABILITY (LIVE 2026-12-23: watchdog running on the pod, all 3 services up)
 The safety floor + redesign steps 1-6 were deployed 2026-12-23 (VPS at 7a1f9e9; the pod's
 SD server was restarted by hand and reports `"safety": true`). Then, for the pod:
 - **`scripts/pod_watchdog.sh` rewritten.** The old one got stuck: the setup scripts end in
@@ -41,7 +41,7 @@ Tests (scratchpad, not committed): end-to-end watchdog run with the REAL setup s
 servers/pip/ollama served from a local site (38 checks: no double launch during an 8 s load,
 crash/hang/kill recovery, backoff, env replay, locks, start/stop/once, tmux-like decoys survive); stubbed unit tests of
 `_mirror`/`_stage`/`_get_pipe`/`_get_checker` (27 checks). shellcheck clean.
-DEPLOY: VPS `git pull` + restart (the pod fetches scripts from the site), then on the pod run the
+DEPLOYED: VPS `git pull` (no restart needed: /pod/ serves files from disk), then on the pod the
 one-liner. The SD server running now was started by hand with the old setup (no lock): fine,
 the watchdog sees it up. Next on the owner's list: the 18+ safety gap (account says it's under
 18 in chat → non-explicit + admin queue, plus content policy + CSAM reporting procedure docs).
