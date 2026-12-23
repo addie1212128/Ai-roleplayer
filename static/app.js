@@ -113,6 +113,7 @@ const api = {
   adminSafety: () => jget("/api/admin/safety"),
   takedownRemove: (id, location) => jsend(`/api/admin/takedowns/${encodeURIComponent(id)}/remove`, "POST", { location: location || "" }),
   takedownStatus: (id, status, note) => jsend(`/api/admin/takedowns/${encodeURIComponent(id)}/status`, "POST", { status, note: note || "" }),
+  ageReview: (uid, action, note) => jsend(`/api/admin/age-reviews/${encodeURIComponent(uid)}`, "POST", { action, note: note || "" }),
   notifications: () => jget("/api/notifications"),
   markNotifsRead: () => jsend("/api/notifications/read", "POST"),
   favorites: () => jget("/api/favorites"),
@@ -473,8 +474,10 @@ function aiNoticeHtml() {
     `Companion AI may not be suitable for minors · <a href="/safety" target="_blank" rel="noopener">Safety &amp; support</a></div>`;
 }
 // "your limits are on · Explicit · Slow burn · off the record" — what this story runs under.
+function ageHeld() { return !!((state.uprefs && state.uprefs.age_hold) || (state.me && state.me.age_hold)); }
 function effectiveIntensity() {
   const p = state.uprefs || {};
+  if (ageHeld()) return "nonsexual";
   const lvl = (state.story && state.story.intensity) || p.intensity || "explicit";
   return (lvl === "explicit" && p.content_allowed === false) ? "suggestive" : lvl;
 }
@@ -1450,8 +1453,30 @@ function checkAiReminder() {
   $("#ai-reminder").classList.remove("hidden");
   _ss("rp-ai-since", String(now));   // the next reminder comes 3 hours from now
 }
+// Minor signal: the account said it (or the character it plays) is under 18.
+// The server holds it (non-sexual only, image tools paused) until an admin checks.
+function showAgeHold() {
+  if (state.me) state.me.age_hold = true;
+  if (state.uprefs) state.uprefs.age_hold = true;
+  const c = $("#age-hold-card"); if (c) c.classList.remove("hidden");
+  loadUserPrefs().then(() => { if (state.story) refreshAiNotice(); });
+}
+function syncAgeHold(held) {
+  if (held === undefined || held === null || ageHeld() === !!held) return;
+  if (state.me) state.me.age_hold = !!held;
+  if (state.uprefs) state.uprefs.age_hold = !!held;
+  if (!held) { const c = $("#age-hold-card"); if (c) c.classList.add("hidden"); }
+  loadUserPrefs().then(() => { if (state.story) refreshAiNotice(); });
+}
+function refreshAiNotice() {
+  const n = document.querySelector("#messages .ai-notice");
+  if (n) n.outerHTML = aiNoticeHtml();
+  const sint = $("#s-intensity");   // the story's own intensity picker locks with the account
+  if (sint) { sint.disabled = ageHeld(); sint.title = ageHeld() ? "Non-sexual only while an admin reviews this account" : ""; }
+}
 function wireSafetyFloor() {
   const ok = $("#safety-card-ok"); if (ok) ok.onclick = () => hideCrisisCard(true);
+  const aok = $("#age-hold-ok"); if (aok) aok.onclick = () => $("#age-hold-card").classList.add("hidden");
   const rok = $("#ai-reminder-ok"); if (rok) rok.onclick = () => $("#ai-reminder").classList.add("hidden");
   setInterval(checkAiReminder, 60 * 1000);
 }
@@ -1566,9 +1591,11 @@ async function chatAction(action, userText, charId, note, opts = {}) {
           scrollToBottom();
         }
         else if (obj.safety === "crisis") showCrisisCard();
+        else if (obj.safety === "age_hold") showAgeHold();
         else if (obj.error) { errorMsg = obj.error; }
         else if (obj.done) {
           finished = true;
+          syncAgeHold(obj.age_hold);
           updateCtxMeter(obj.prompt_tokens, obj.num_ctx);
           if (obj.memorized) showToast("🧠 Remembered something new");
           if (obj.relationship) {
@@ -4477,7 +4504,8 @@ function renderPreferences(group) {
   if (acc) {
     const nm = $("#prefs-account-name"); if (nm) nm.textContent = "@" + state.me.username + (admin ? " · admin" : "");
     const sub = $("#prefs-account-sub");
-    if (sub) sub.textContent = state.me.content_allowed ? "Intimate content: on (approved)" : "Intimate content: off until an admin approves it";
+    if (sub) sub.textContent = ageHeld() ? "Non-sexual stories only while an admin reviews this account"
+      : state.me.content_allowed ? "Intimate content: on (approved)" : "Intimate content: off until an admin approves it";
   }
   if (!PREF_GROUPS.includes(group) || (group === "account" && !acc)) group = _prefGroup && (_prefGroup !== "account" || acc) ? _prefGroup : "appearance";
   _prefGroup = group;
@@ -4568,7 +4596,7 @@ function applyUserPrefs() {
   applyDiscreet();
   applyPrivacyCover();
 }
-const INTENSITY_LABEL = { fade: "Fade to black", suggestive: "Suggestive", explicit: "Explicit" };
+const INTENSITY_LABEL = { fade: "Fade to black", suggestive: "Suggestive", explicit: "Explicit", nonsexual: "Non-sexual (account under review)" };
 const PACING_LABEL = { slow: "Slow burn", natural: "Natural", fast: "Fast" };
 function renderContentPrefs() {
   const p = state.uprefs;
@@ -4578,10 +4606,14 @@ function renderContentPrefs() {
   const shown = p.effective_intensity || p.intensity;
   document.querySelectorAll("#prefs-intensity [data-intensity]").forEach((b) => {
     b.setAttribute("aria-checked", b.dataset.intensity === shown ? "true" : "false");
-    b.disabled = b.dataset.intensity === "explicit" && !p.content_allowed;
+    b.disabled = !!p.age_hold || (b.dataset.intensity === "explicit" && !p.content_allowed);
   });
   const note = $("#prefs-intensity-note");
-  if (note) { note.classList.toggle("hidden", !!p.content_allowed); note.textContent = p.content_allowed ? "" : " · Explicit opens once an admin approves your account"; }
+  if (note) {
+    const why = p.age_hold ? " · Locked to non-sexual stories while an admin reviews this account"
+      : p.content_allowed ? "" : " · Explicit opens once an admin approves your account";
+    note.classList.toggle("hidden", !why); note.textContent = why;
+  }
   ["lines", "veils", "ask_first"].forEach((k) => {
     const host = $(`#prefs-${k} .chips`); if (!host) return;
     host.innerHTML = "";
@@ -5325,6 +5357,8 @@ async function openSettings() {
   $("#s-off-record").checked = !!state.story.off_record;
   const ex = document.querySelector('#s-intensity option[value="explicit"]');
   if (ex) ex.disabled = !!(state.uprefs && state.uprefs.content_allowed === false);
+  const sint = $("#s-intensity");
+  if (sint) { sint.disabled = ageHeld(); sint.title = ageHeld() ? "Non-sexual only while an admin reviews this account" : ""; }
   $("#s-tags").value = (state.story.tags || []).join(", ");
   $("#s-world").value = state.story.world || "";
   renderStoryItemsPicker();
@@ -6669,7 +6703,10 @@ async function renderAdminSafety() {
   try {
     const s = await api.adminSafety();
     const open = s.open_takedowns || 0;
-    if (head) head.textContent = "Safety" + (open ? ` · ${open} removal request${open > 1 ? "s" : ""} open` : "");
+    const ageOpen = s.open_age_reviews || 0;
+    if (head) head.textContent = "Safety" + (ageOpen ? ` · ${ageOpen} age review${ageOpen > 1 ? "s" : ""}` : "") +
+      (open ? ` · ${open} removal request${open > 1 ? "s" : ""} open` : "");
+    renderAgeReviews(s.age_reviews || []);
     const ic = s.image_check || {};
     const check = !ic.enabled ? "Image generation is off."
       : !ic.reachable ? "Image pod unreachable — output check unknown."
@@ -6734,6 +6771,71 @@ async function renderAdminSafety() {
       });
     }
   } catch (e) { box.textContent = "⚠️ " + e.message; }
+}
+
+// Minor signal: accounts that said they (or the character they play) are under
+// 18. Held (non-sexual, image tools paused) until the admin decides.
+const _AGE_LABEL = { open: "needs review", kept: "kept restricted", cleared: "cleared", suspended: "suspended" };
+const _AGE_WHERE = { chat: "in a chat", "edited message": "in an edited message", "director's note": "in a director's note",
+  bio: "in their profile bio", persona: "in a persona" };
+function _markMatch(text, match) {
+  const t = String(text || ""); const m = String(match || "");
+  const i = m ? t.toLowerCase().indexOf(m.toLowerCase()) : -1;
+  if (i < 0) return escapeHtml(t);
+  return escapeHtml(t.slice(0, i)) + "<mark>" + escapeHtml(t.slice(i, i + m.length)) + "</mark>" + escapeHtml(t.slice(i + m.length));
+}
+function renderAgeReviews(reviews) {
+  const box = $("#admin-age"); const head = $("#admin-age-head");
+  if (!box) return;
+  const open = reviews.filter((r) => r.status === "open").length;
+  if (head) head.textContent = "Age reviews: accounts that said they're under 18" + (open ? ` · ${open} waiting` : "");
+  box.innerHTML = reviews.length ? "" : "None. Accounts that say they're under 18 show up here.";
+  reviews.forEach((r) => {
+    const row = document.createElement("div");
+    row.className = "admin-row msg" + (r.status === "open" ? " unread" : "");
+    const when = (t) => (t ? new Date(t * 1000).toLocaleString() : "");
+    const sigs = (r.signals || []).slice(0, 3).map((g) =>
+      `<div class="admin-age-sig"><small>${escapeHtml(_AGE_WHERE[g.where] || g.where || "")} · ${escapeHtml(when(g.at))}</small>${_markMatch(g.excerpt, g.match)}</div>`).join("");
+    const more = (r.signal_count || 0) > 3 ? `<div class="admin-row-sub">…and ${r.signal_count - 3} earlier</div>` : "";
+    const fresh = r.status !== "open" && r.new_since_decision ? ` <span class="tag warn">${r.new_since_decision} new since your decision</span>` : "";
+    const log = (r.log || []).slice(-3).map((l) => `<div class="admin-row-sub">↳ ${escapeHtml(l.by || "")}: ${escapeHtml(l.what || "")} · ${escapeHtml(when(l.at))}</div>`).join("");
+    row.innerHTML =
+      `<div class="admin-row-main"><b>@${escapeHtml(r.username || "?")}</b>` +
+      ` <span class="tag ${r.status === "open" ? "warn" : "hold"}">${escapeHtml(_AGE_LABEL[r.status] || r.status || "")}</span>` +
+      (r.suspended && r.status !== "suspended" ? ' <span class="tag warn">suspended</span>' : "") +
+      (r.deleted ? ' <span class="tag">account deleted</span>' : "") + fresh +
+      `<div class="admin-row-sub">${r.held ? "Limited to non-sexual stories, image tools paused" : "No limit on the account"}` +
+      ` · first held ${escapeHtml(when(r.opened))}</div>${sigs}${more}${log}</div>`;
+    const acts = document.createElement("div"); acts.className = "admin-row-acts";
+    const mk = (txt, title, fn) => { const b = document.createElement("button"); b.className = "mini"; b.textContent = txt; b.title = title; b.onclick = fn; acts.appendChild(b); };
+    const act = async (action, note) => {
+      try { await api.ageReview(r.user_id, action, note); await renderAdminSafety(); renderAdminUsers(); }
+      catch (e) { showToast("⚠️ " + e.message); }
+    };
+    if (r.deleted) { row.appendChild(acts); box.appendChild(row); return; }
+    if (r.status !== "cleared") {
+      mk("✓", "Clear: they're an adult. Lifts the limit (their earlier approval comes back)", async () => {
+        const note = prompt(`Lift the limit on @${r.username}? Only if you're satisfied they're an adult.\nOptional note (kept on the review):`, "");
+        if (note !== null) await act("clear", note);
+      });
+    }
+    if (r.status === "open") {
+      mk("🔒", "Keep restricted: stays non-sexual with image tools paused", async () => {
+        const note = prompt("Optional note: why keep it restricted?", "");
+        if (note !== null) await act("keep", note);
+      });
+    }
+    if (r.status !== "suspended") {
+      mk("⏸", "Suspend the account (signs them out)", async () => {
+        if (!confirm(`Suspend @${r.username}? They're signed out and can't log in.`)) return;
+        await act("suspend", "");
+      });
+    }
+    if (r.status !== "open") mk("↺", "Reopen the review (holds the account again)", () => act("reopen", ""));
+    mk("👁", "Peek into their world", () => peekWorld({ id: r.user_id, username: r.username }));
+    row.appendChild(acts);
+    box.appendChild(row);
+  });
 }
 
 async function renderAdminUserReports() {
@@ -6812,6 +6914,7 @@ async function renderAdminUsers() {
         `<div class="admin-row-main"><b>${escapeHtml(u.username)}</b>` +
         (u.role === "admin" ? ' <span class="tag">admin</span>' : "") +
         (u.suspended ? ' <span class="tag warn">suspended</span>' : "") +
+        (u.age_hold ? ' <span class="tag hold" title="Said they\'re under 18 — see Safety › Age reviews">age review</span>' : "") +
         `<div class="admin-row-sub">${u.characters} char · ${u.stories} stories</div></div>`;
       const acts = document.createElement("div"); acts.className = "admin-row-acts";
       if (u.role !== "admin") {

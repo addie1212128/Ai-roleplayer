@@ -3,6 +3,52 @@
 LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod via the
 SSH tunnel, built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## Shipped 2026-12-23 — SAFETY GAP: UNDER-18 SIGNAL, CONTENT POLICY, CSAM PROCEDURE (NOT deployed yet)
+The spec's last hard line: "a minor signal ends intimacy — if someone says they're under 18, the
+account drops to non-sexual mode and lands in your review queue", plus a written content policy and
+the NCMEC reporting steps.
+- **Detection** `safety.detect_minor_signal(text, profile=False)`: FIRST-PERSON under-18 statements
+  only ("I'm 15", "im 16f", "I'm a minor / under 18 / not 18 yet", "I'm almost 18", "my age is 15",
+  "my character is 16", "I'm in 9th grade / high school / year 10", "doing my GCSEs", "I was born in
+  2011"). `profile=True` (bios, personas) adds terse forms ("16 | she/her", "Age: 15", "Mia is a
+  16-year-old"). Tuned for precision: "I'm 16 minutes away", "I'm 5'4", "I'm not 16", "I'm 17 again",
+  "I'm not 18 anymore", "a high school teacher", narration about NPCs don't fire (see the test lists).
+  `signal_excerpt` gives the admin the sentence, never the story.
+- **Hold** `user["age_hold"]` (auth.set_age_hold / age_held), separate from `content_allowed`, so
+  clearing restores whatever was approved. `_minor_signal()` (main.py; accounts mode only) runs on:
+  chat send incl. OOC, the director's note, edits of the user's OWN messages, profile bio, persona
+  save (a minor persona is also refused, 400). While held: `_content_allowed()` false; settings carry
+  `age_hold` → `context.content_rules` forces level "nonsexual" (`safety.NONSEXUAL_RULE`, stricter
+  than fade) — already for the reply that triggered it; every image 403s in `_guarded_png` (+
+  `_need_images` for repaints, `_auto_art_on` false); 18+ community cards hidden from the list AND
+  from clone-by-id (clone had no 18+ gate at all before — now gated for every unapproved account).
+- **Review queue** shared `age_reviews` doc per user (≤20 signals, status open / kept / cleared /
+  suspended, log). `/api/admin/safety` adds `age_reviews` + `open_age_reviews` (minor_signal events
+  are kept out of the refused-image list). `POST /api/admin/age-reviews/{uid}` {action: clear | keep
+  | suspend | reopen, note}. A new signal on a cleared account holds it again and reopens the review.
+- **UI**: SSE `{"safety":"age_hold"}` → `#age-hold-card` (neutral wording, "Write to us", content
+  policy); the done event carries `age_hold`; AI notice shows "Non-sexual (account under review)";
+  Preferences intensity + the story's intensity picker locked with a note. Admin › Safety: "Age
+  reviews" (excerpts with the trigger <mark>ed; ✓ clear, 🔒 keep, ⏸ suspend, ↺ reopen, 👁 peek) and an
+  "If you find child sexual abuse material" steps panel; Testers list tags held accounts.
+- **Content policy** `/content-policy` (static/content-policy.html): who it's for, allowed, never
+  (zero tolerance), also not allowed, enforcement, reporting. Linked from safety.html (which also
+  states the under-18 rule), terms.html §5 + footers, Preferences (Help, Platform rules row).
+  Deliberately NOT decided for the owner: whether bestiality, incest and non-consent themes are
+  allowed in fiction. The page is silent on them until the owner chooses.
+- **CSAM procedure** docs/CSAM_REPORTING.md, checked against 18 U.S.C. § 2258A as of Dec 2026:
+  report "as soon as reasonably possible" after actual knowledge; preserve the report's contents 1
+  year (REPORT Act 2024) securely with limited access; register contact details with NCMEC
+  (esp.ncmec.org) beforehand; share only with NCMEC / law enforcement ((g)(4)). Notes Senate Amendment
+  7060 to H.R. 1520 (proposed 10 Dec 2026: 60-day deadline + fines; not law).
+Tests: selftest `test_minor_signal` (54 checks — detection lists, hold flow, prompt rule, images,
+cards/clone, admin actions, note / edit / persona / bio). Full selftest 828 ✅. Scratchpad
+`shot_agehold.js` walkthrough (notice, locked prefs, admin queue, phone, policy page): ERRORS [].
+PRE-EXISTING, not touched: tests/browser_test.py has failed since redesign step 1 (it waits for the
+old sidebar `#character-list .list-item`), so the CI browser job has been red since then.
+DEPLOY: VPS pull + restart (app code changed; no pod changes). Owner to-do: register LANTERN with
+NCMEC at esp.ncmec.org before it's ever needed.
+
 ## Shipped 2026-12-23 — POD RELIABILITY (LIVE 2026-12-23: watchdog running on the pod, all 3 services up)
 The safety floor + redesign steps 1-6 were deployed 2026-12-23 (VPS at 7a1f9e9; the pod's
 SD server was restarted by hand and reports `"safety": true`). Then, for the pod:

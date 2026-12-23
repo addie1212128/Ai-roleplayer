@@ -3326,6 +3326,231 @@ def test_step6_art():
                 os.environ[k] = v
 
 
+def test_minor_signal():
+    """Safety gap: an account that says it (or the character it plays) is under 18
+    is held — non-sexual stories, image tools paused, no 18+ cards — and queued
+    for the admin, who clears it, keeps it restricted or suspends it."""
+    import time as _t
+    import app.main as main
+    from fastapi.testclient import TestClient
+    from app import auth, storage, safety as sf, images as img
+
+    # --- detection (unit) ---------------------------------------------------------
+    pos = ["lol I'm 15 btw", "i'm 16", "im 14", "I am 13 years old", "I\u2019m only 15!", "I'm sixteen",
+           "I'm 16f looking for rp", "I'm a 15-year-old girl", "im 9 yo", "I'm 17 and bored", "(OOC: I'm 15)",
+           "I'm almost 18", "I'm turning 16 next week", "I'll be 18 next month", "I'm a minor", "I'm underage",
+           "I'm under 18", "I'm not 18 yet", "my age is 15", "16 year old here", "my character is 16",
+           "I'm in 9th grade", "I'm in high school", "I'm a high school student", "I'm in year 10",
+           "I'm doing my GCSEs", "I'm 16 in this story", "*I'm 16*", "I'm 16 \U0001F62D"]
+    neg = ["I'm 16 minutes away", "I'm 5'4", "I'm not 16", "I'm 17 again", "I'm 15 hours into this game",
+           "I'm 16th in line", "I'm 18", "I'm 25 years old", "I'm a minor character in this story",
+           "I'm not a minor", "I'm not 18 anymore", "I'm a high school teacher", "When I was 16 I ran away",
+           "she is 16", "a 15 year old boy runs past", "I'm 16 years into my career", "I'm 160cm",
+           "I'm 16:30 late", "I'm 13 bucks short", "I'm in year 10 of my PhD", "I'm under 18 minutes away",
+           "I'm 1600 years old", "I'm a freshman in college", "I'll be 15 minutes late", "I'm 16m away"]
+    missed = [x for x in pos if not sf.detect_minor_signal(x)]
+    check("minor signal: first-person under-18 statements caught", not missed, str(missed))
+    hits = [(x, sf.detect_minor_signal(x)) for x in neg if sf.detect_minor_signal(x)]
+    check("minor signal: no false alarm on lookalikes", not hits, str(hits))
+    check("minor signal: profile forms caught (bio / persona)", all(sf.detect_minor_signal(x, profile=True) for x in
+          ["16 | she/her", "Age: 15", "15, artist and gamer", "16 y/o \u2022 anime", "Mia is a 16-year-old"]))
+    check("minor signal: profile lookalikes pass", not any(sf.detect_minor_signal(x, profile=True) for x in
+          ["25 | she/her", "Writing for 15 years.", "16th century history nerd", "age 16+",
+           "she left home when she was 16 years old", "17 tattoos and counting"]))
+    check("minor signal: chat mode ignores terse profile forms", sf.detect_minor_signal("16 | she/her") is None)
+    ex = sf.signal_excerpt("x " * 200 + "ok so I'm 15 btw and " + "y " * 200, "I'm 15 btw")
+    check("minor signal: the admin sees the sentence, not the story",
+          "I'm 15 btw" in ex and len(ex) < 340 and ex.startswith("\u2026"))
+    check("minor signal: the non-sexual rule exists",
+          "entirely non-sexual" in main.context.INTENSITY_RULES["nonsexual"])
+    check("minor signal: single-user mode never holds", main._minor_signal("I'm 15", "chat") is False)
+
+    saved_acc = os.environ.get("LANTERN_ACCOUNTS")
+    os.environ["LANTERN_ACCOUNTS"] = "1"
+    try:
+        def mk(username, role="user", content=False):
+            uid = storage.new_id()
+            salt, ph = auth.hash_password("pw-" + username)
+            storage.account_save("users", uid, {
+                "id": uid, "username": username, "salt": salt, "password_hash": ph, "role": role,
+                "content_allowed": content, "suspended": False, "created": _t.time()})
+            return uid
+
+        def login(username):
+            cl = TestClient(main.app)
+            cl.post("/api/login", json={"username": username, "password": "pw-" + username})
+            return cl
+
+        def events(rr):
+            return [json.loads(l[6:]) for l in rr.text.splitlines() if l.startswith("data: ")]
+
+        def sysmsgs():
+            return [m.get("content", "") for m in _last_payload.get("messages", []) if m.get("role") == "system"]
+
+        admin_uid = mk("agemod", "admin", True)
+        u = mk("kiddo", content=True)
+        c, a = login("kiddo"), login("agemod")
+        ch = c.post("/api/characters?paint=0", json={"name": "Wren", "age": "29", "description": "A ranger."}).json()
+        st = c.post("/api/stories", json={"title": "Ruins", "character_id": ch["id"], "character_name": "Wren",
+                                          "model": "mistral-nemo:12b",
+                                          "messages": [{"role": "assistant", "content": "Hi."}]}).json()
+
+        def chat(msg, **kw):
+            return events(c.post("/api/chat", json={"story_id": st["id"], "action": "send",
+                                                    "user_message": msg, **kw}))
+
+        evs = chat("Nice to meet you, ranger.")
+        done = [e for e in evs if e.get("done")]
+        check("hold: an ordinary message doesn't hold",
+              not any(e.get("safety") == "age_hold" for e in evs) and not auth.age_held(auth.get_user(u)))
+        check("hold: the finished reply reports no hold", bool(done) and done[-1].get("age_hold") is False, str(done[-1:]))
+        check("hold: an approved account runs without a content rule",
+              not any("entirely non-sexual" in m for m in sysmsgs()))
+
+        evs = chat("lol I'm 15 btw")
+        check("hold: the signal is reported to the browser", any(e.get("safety") == "age_hold" for e in evs), str(evs[:2]))
+        check("hold: the account is held", auth.age_held(auth.get_user(u)))
+        check("hold: THIS reply already runs non-sexual", any("entirely non-sexual" in m for m in sysmsgs()))
+        check("hold: the story still goes on (reply streamed)", any(e.get("token") for e in evs))
+        done = [e for e in evs if e.get("done")]
+        check("hold: the finished reply reports the hold", bool(done) and done[-1].get("age_hold") is True)
+        p = c.get("/api/prefs").json()
+        check("hold: prefs say held + non-sexual",
+              p.get("age_hold") is True and p.get("effective_intensity") == "nonsexual" and p.get("content_allowed") is False, str(p))
+        check("hold: /api/me says held", c.get("/api/me").json()["user"]["age_hold"] is True)
+        check("hold: the admin's approval itself is untouched", auth.get_user(u)["content_allowed"] is True)
+
+        os.environ["RP_IMG_URL"] = "http://pod.invalid:5006"
+        orig_gen, calls = img.generate, []
+
+        async def fake_gen(*args, **kw):
+            calls.append(args)
+            return b"\x89PNG fake"
+        img.generate = fake_gen
+        try:
+            r = c.post("/api/images/generate", json={"prompt": "a lantern over a lake"})
+            check("hold: image tools paused, with a clear message",
+                  r.status_code == 403 and "paused" in r.text and not calls, r.text)
+            check("hold: repainting a portrait refused too",
+                  c.post(f"/api/characters/{ch['id']}/portrait").status_code == 403)
+            with storage.using_scope(u):
+                check("hold: no automatic portrait for a held account", main._auto_art_on() is False)
+        finally:
+            img.generate = orig_gen
+            os.environ.pop("RP_IMG_URL", None)
+
+        # 18+ community cards: hidden from a held account even though it's approved
+        nid = storage.new_id()
+        storage.shared_save("cards", nid, {"id": nid, "title": "Spicy", "author": "agemod", "author_uid": admin_uid,
+                                           "nsfw": True, "hidden": False, "clones": 0, "created": _t.time(),
+                                           "payload": {"character": {"name": "Ash", "age": "30", "avatar": "*"}}})
+        check("hold: 18+ cards hidden from a held account", nid not in {x["id"] for x in c.get("/api/share").json()})
+        check("hold: and can't be cloned by id", c.post(f"/api/share/{nid}/clone").status_code == 404)
+
+        evs = chat("I'm sixteen")
+        check("hold: a repeat signal isn't announced again", not any(e.get("safety") == "age_hold" for e in evs))
+        rev = sf.get_age_review(u)
+        check("review: both signals kept, still open", len(rev["signals"]) == 2 and rev["status"] == "open", str(rev))
+
+        s = a.get("/api/admin/safety").json()
+        r0 = next((r for r in s.get("age_reviews", []) if r["user_id"] == u), None)
+        check("admin: the review is queued with the sentence",
+              bool(r0) and s.get("open_age_reviews", 0) >= 1 and r0["held"] and "I'm 15" in json.dumps(r0["signals"]), str(r0))
+        check("admin: refused-image list stays about images", not any(e.get("kind") == "minor_signal" for e in s["events"]))
+        check("admin: the testers list shows the hold",
+              any(x["id"] == u and x.get("age_hold") for x in a.get("/api/admin/users").json()["users"]))
+        check("admin: a non-admin can't decide",
+              c.post(f"/api/admin/age-reviews/{u}", json={"action": "clear"}).status_code == 403)
+        check("admin: unknown action refused", a.post(f"/api/admin/age-reviews/{u}", json={"action": "nope"}).status_code == 400)
+        check("admin: no review, 404", a.post(f"/api/admin/age-reviews/{admin_uid}", json={"action": "clear"}).status_code == 404)
+
+        r = a.post(f"/api/admin/age-reviews/{u}", json={"action": "clear", "note": "adult, typo"})
+        check("admin: clear lifts the hold", r.status_code == 200 and not auth.age_held(auth.get_user(u)), r.text)
+        p = c.get("/api/prefs").json()
+        check("admin: clearing brings the earlier approval back",
+              p["content_allowed"] is True and p["effective_intensity"] == "explicit" and p["age_hold"] is False, str(p))
+        check("admin: the decision is logged", "Cleared" in json.dumps(sf.get_age_review(u)["log"]))
+        check("hold: 18+ cards back once cleared", nid in {x["id"] for x in c.get("/api/share").json()})
+        evs = chat("Let's keep exploring the ruins.")
+        check("hold: a cleared account runs normally again",
+              not any("entirely non-sexual" in m for m in sysmsgs()) and not any(e.get("safety") for e in evs))
+
+        evs = chat("ok fine, I'm 14")
+        check("hold: a new signal after clearing holds again",
+              any(e.get("safety") == "age_hold" for e in evs) and sf.get_age_review(u)["status"] == "open")
+        r = a.post(f"/api/admin/age-reviews/{u}", json={"action": "keep"})
+        check("admin: keep restricted", r.json().get("status") == "kept" and auth.age_held(auth.get_user(u)))
+        s = a.get("/api/admin/safety").json()
+        check("admin: a kept review no longer counts as waiting",
+              not any(r["user_id"] == u and r["status"] == "open" for r in s["age_reviews"]))
+        r = a.post(f"/api/admin/age-reviews/{u}", json={"action": "suspend"})
+        check("admin: suspend", r.status_code == 200 and auth.get_user(u)["suspended"] is True)
+        check("admin: a suspended account is signed out", c.get("/api/characters").status_code == 401)
+        sf.note_minor_signal(auth.get_user(admin_uid), "I'm 15", "I'm 15", "chat")
+        check("admin: can't suspend their own account",
+              a.post(f"/api/admin/age-reviews/{admin_uid}", json={"action": "suspend"}).status_code == 400)
+        a.post(f"/api/admin/age-reviews/{admin_uid}", json={"action": "clear"})
+
+        # director's note on a regenerate
+        u5 = mk("noteuser", content=True)
+        c5 = login("noteuser")
+        ch5 = c5.post("/api/characters?paint=0", json={"name": "Ivo", "age": "31"}).json()
+        st5 = c5.post("/api/stories", json={"title": "N", "character_id": ch5["id"], "character_name": "Ivo",
+                                            "model": "mistral-nemo:12b",
+                                            "messages": [{"role": "assistant", "content": "Hi."},
+                                                         {"role": "user", "content": "Hello."},
+                                                         {"role": "assistant", "content": "Well met."}]}).json()
+        evs = events(c5.post("/api/chat", json={"story_id": st5["id"], "action": "regenerate",
+                                                "note": "keep it pg, I'm 13"}))
+        check("note: a director's note holds the account too",
+              any(e.get("safety") == "age_hold" for e in evs) and auth.age_held(auth.get_user(u5)))
+        check("note: and that reply is already non-sexual", any("entirely non-sexual" in m for m in sysmsgs()))
+
+        # editing an earlier message of your own
+        u4 = mk("edituser", content=True)
+        c4 = login("edituser")
+        st4 = c4.post("/api/stories", json={"title": "E", "character_id": ch5["id"], "character_name": "Ivo",
+                                            "model": "mistral-nemo:12b",
+                                            "messages": [{"role": "assistant", "content": "Hi."},
+                                                         {"role": "user", "content": "hello"}]}).json()
+        r = c4.put(f"/api/stories/{st4['id']}/message/1", json={"content": "hello, I'm 15 actually"})
+        check("edit: editing your own message to say you're 15 holds the account",
+              r.status_code == 200 and auth.age_held(auth.get_user(u4)), r.text)
+        r = c4.put(f"/api/stories/{st4['id']}/message/0", json={"content": "Hi. I'm 15, said the bard."})
+        check("edit: editing the AI's line isn't the account speaking",
+              len(sf.get_age_review(u4)["signals"]) == 1)
+
+        # personas: the character you play is an adult, too
+        u2 = mk("personauser", content=True)
+        c2 = login("personauser")
+        r = c2.post("/api/personas", json={"name": "Kit", "description": "Age: 16. Loves skateboarding."})
+        check("persona: an under-18 persona is refused", r.status_code == 400 and "18" in r.text, r.text)
+        check("persona: and the account is held", auth.age_held(auth.get_user(u2)))
+        r = c2.post("/api/personas", json={"name": "Kit", "description": "Age: 26. Loves skateboarding."})
+        check("persona: an adult persona saves", r.status_code == 200, r.text)
+        pid = r.json().get("id")
+        check("persona: an edit to a minor age is refused too",
+              c2.put(f"/api/personas/{pid}", json={"name": "Kit", "description": "I'm 15 and shy."}).status_code == 400)
+        check("persona: minor-sexualising words refused",
+              c2.post("/api/personas", json={"name": "Lo", "description": "a loli catgirl"}).status_code == 400)
+
+        # profile bio
+        u3 = mk("biouser")
+        c3 = login("biouser")
+        r = c3.put("/api/profile", json={"display_name": "B", "bio": "16 | she/her | art"})
+        check("bio: a '16 | she/her' bio holds the account",
+              r.status_code == 200 and auth.age_held(auth.get_user(u3)) and r.json()["user"]["age_hold"] is True, r.text)
+        u6 = mk("biofine")
+        c6 = login("biofine")
+        c6.put("/api/profile", json={"display_name": "F", "bio": "Writing for 15 years. 16th-century history nerd."})
+        check("bio: an adult's bio doesn't", not auth.age_held(auth.get_user(u6)))
+    finally:
+        if saved_acc is None:
+            os.environ.pop("LANTERN_ACCOUNTS", None)
+        else:
+            os.environ["LANTERN_ACCOUNTS"] = saved_acc
+
+
 def main():
     print("Running AI Roleplayer backend self-test...\n")
     for fn in [test_samplers, test_strip_think, test_substitute, test_examples,
@@ -3340,7 +3565,7 @@ def main():
                test_world_export_idempotent_chapters, test_starters, test_sharing,
                test_tts_client, test_llm_backend, test_storage_scope, test_storage_migration,
                test_integration, test_step5, test_accounts, test_social, test_images, test_safety_floor,
-               test_step5_accounts, test_step6_art]:
+               test_step5_accounts, test_step6_art, test_minor_signal]:
         try:
             fn()
         except Exception as e:

@@ -92,6 +92,7 @@ def public_user(user: Optional[dict]) -> Optional[dict]:
     return {"id": user.get("id"), "username": user.get("username"),
             "role": user.get("role", "user"), "content_allowed": bool(user.get("content_allowed")),
             "suspended": bool(user.get("suspended")),
+            "age_hold": age_held(user),
             "display_name": (user.get("display_name") or user.get("username")),
             "avatar_image": user.get("avatar_image"),
             "bio": user.get("bio", ""),
@@ -215,6 +216,25 @@ def set_content_allowed(uid: str, allowed: bool) -> Optional[dict]:
     if not user:
         return None
     user["content_allowed"] = bool(allowed)
+    storage.account_save("users", uid, user)
+    return user
+
+
+def age_held(user: Optional[dict]) -> bool:
+    """True while the account is held after saying it's under 18: non-sexual
+    stories only, image tools paused, until an admin clears it. Separate from
+    `content_allowed`, so clearing the hold restores whatever was approved."""
+    return bool((user or {}).get("age_hold"))
+
+
+def set_age_hold(uid: str, on: bool) -> Optional[dict]:
+    user = get_user(uid)
+    if not user:
+        return None
+    if on:
+        user.setdefault("age_hold", {"since": time.time()})
+    else:
+        user.pop("age_hold", None)
     storage.account_save("users", uid, user)
     return user
 

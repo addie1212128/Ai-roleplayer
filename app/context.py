@@ -855,6 +855,8 @@ INTENSITY_RULES = {
                    "detail are fine, but no graphic sexual content; if a scene turns sexual, cut "
                    "away: write " + SCENE_BREAK + " alone on its own line and pick the story up "
                    "afterwards.]"),
+    # Not a choice: an account held after saying it's under 18 (safety floor).
+    "nonsexual": safety.NONSEXUAL_RULE,
 }
 
 PACING_RULES = {
@@ -867,11 +869,13 @@ PACING_RULES = {
 
 def content_rules(story: dict, settings: dict) -> tuple[str, str]:
     """The effective (intensity, pacing) for this story: its own choice, else the
-    account's default, with intensity always capped by the account's approval."""
+    account's default, with intensity always capped by the account's approval —
+    and forced to non-sexual while the account is held for saying it's under 18."""
     from .userprefs import effective_intensity   # local: userprefs imports storage
     acct = settings.get("account_prefs") or {}
     chosen = story.get("intensity") or acct.get("intensity") or "explicit"
-    level = effective_intensity(chosen, settings.get("content_allowed", True))
+    level = effective_intensity(chosen, settings.get("content_allowed", True),
+                                held=bool(settings.get("age_hold")))
     pacing = story.get("pacing") or acct.get("pacing") or "natural"
     return level, pacing
 

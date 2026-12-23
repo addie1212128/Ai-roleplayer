@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark light" />
+  <title>LANTERN — Content policy</title>
+  <meta name="description" content="What you can and can't write on LANTERN, an adults-only AI storytelling app, and how the rules are enforced." />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' fill='none'><path d='M13 4h6M16 4v3M9 25h14' stroke='%239a6cf5' stroke-width='2' stroke-linecap='round'/><path d='M10 10c0-1.5 2.7-3 6-3s6 1.5 6 3v12c0 1.5-2.7 3-6 3s-6-1.5-6-3V10z' stroke='%239a6cf5' stroke-width='2'/><path d='M16 11c2.2 1.6 2.2 5.4 0 7-2.2-1.6-2.2-5.4 0-7z' fill='%23e8b06a'/></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&display=swap" rel="stylesheet" />
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("rp-theme");
+        if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
+      } catch (e) {}
+    })();
+  </script>
+  <style>
+    :root{
+      --bg:#0e0a17; --panel:#191224; --panel-2:#241a35; --border:#302647;
+      --text:#ece8f6; --muted:#a79fc2; --accent:#b49cff; --accent-2:#7a5cf0;
+      --gold:#e8b06a; --danger:#e5577a; --ok:#5fcf8e; --radius:14px; --brand-font:"Cinzel",Georgia,"Times New Roman",serif;
+    }
+    :root[data-theme="light"]{
+      --bg:#f3f0fa; --panel:#fff; --panel-2:#ece7f6; --border:#d9d1ea;
+      --text:#241c33; --muted:#5f5779; --accent:#6a42d6; --accent-2:#6a4de0; --gold:#8f6420; --danger:#c42f58; --ok:#2f9e63;
+    }
+    @media (prefers-color-scheme: light){
+      :root:not([data-theme="dark"]):not([data-theme="light"]){
+        --bg:#f3f0fa; --panel:#fff; --panel-2:#ece7f6; --border:#d9d1ea;
+        --text:#241c33; --muted:#5f5779; --accent:#6a42d6; --accent-2:#6a4de0; --gold:#8f6420; --danger:#c42f58; --ok:#2f9e63;
+      }
+    }
+    *{box-sizing:border-box}
+    html{scroll-behavior:smooth}
+    @media (prefers-reduced-motion: reduce){html{scroll-behavior:auto}}
+    body{margin:0; background:var(--bg); color:var(--text);
+      font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; line-height:1.6; font-size:16px}
+    a{color:var(--accent); text-underline-offset:3px}
+    a:focus-visible,button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--accent); outline-offset:2px}
+    .site{position:sticky; top:0; z-index:10; display:flex; align-items:center; justify-content:space-between;
+      gap:12px; padding:12px 16px; background:color-mix(in srgb,var(--panel) 92%,transparent);
+      backdrop-filter:blur(8px); border-bottom:1px solid var(--border)}
+    .brand{font-family:var(--brand-font); font-weight:700; letter-spacing:.12em; font-size:19px; color:var(--text); text-decoration:none}
+    .back{font-size:14px; color:var(--muted)}
+    .wrap{max-width:720px; margin:0 auto; padding:28px 16px 64px}
+    h1{font-family:var(--brand-font); letter-spacing:.05em; font-size:30px; margin:.2em 0 .1em}
+    h2{font-family:var(--brand-font); letter-spacing:.03em; font-size:21px; margin:38px 0 8px}
+    .lede{color:var(--muted); font-size:17px; margin:0 0 10px}
+    .toc{display:flex; flex-wrap:wrap; gap:8px; margin:18px 0 0; padding:0; list-style:none}
+    .toc a{display:inline-block; font-size:14px; border:1px solid var(--border); border-radius:999px; padding:6px 12px; text-decoration:none; color:var(--muted)}
+    .toc a:hover{color:var(--text); border-color:var(--accent)}
+    ul.plain{padding-left:20px; margin:6px 0}
+    ul.plain li{margin:6px 0}
+    .help{background:color-mix(in srgb,var(--gold) 9%,var(--panel)); border:1px solid color-mix(in srgb,var(--gold) 45%,var(--border));
+      border-radius:var(--radius); padding:16px 18px; margin-top:10px}
+    .help ul{list-style:none; padding:0; margin:8px 0 0}
+    .help li{margin:8px 0}
+    .help b{font-size:18px}
+    form{background:var(--panel); border:1px solid var(--border); border-radius:var(--radius); padding:18px 18px 20px; margin-top:14px}
+    label{display:block; font-size:14px; color:var(--muted); margin:14px 0 5px}
+    form > label:first-child{margin-top:0}
+    input[type=text],input[type=email],textarea{width:100%; background:var(--panel-2); color:var(--text); border:1px solid var(--border);
+      border-radius:10px; padding:10px 12px; font-size:16px; font-family:inherit}
+    input:focus,textarea:focus{outline:none; border-color:var(--accent)}
+    textarea{min-height:96px; resize:vertical; line-height:1.55}
+    .radio{display:flex; gap:16px; flex-wrap:wrap; margin-top:2px}
+    .radio label,.check{display:flex; align-items:flex-start; gap:8px; color:var(--text); font-size:15px; margin:4px 0}
+    .radio input,.check input{width:18px; height:18px; margin-top:3px; accent-color:var(--accent-2); flex:none}
+    .check{margin-top:16px}
+    .hp{position:absolute; left:-9999px; width:1px; height:1px; overflow:hidden}
+    .btn{margin-top:18px; width:100%; border:none; cursor:pointer; background:linear-gradient(180deg,var(--accent-2),#6247d6);
+      color:#fff; font-weight:700; font-size:16px; border-radius:11px; padding:12px 16px; min-height:44px}
+    .btn:disabled{opacity:.6; cursor:default}
+    .hint{color:var(--muted); font-size:13.5px; margin-top:10px}
+    .status{margin-top:14px; font-size:15px; border-radius:11px; padding:0; max-height:0; overflow:hidden}
+    .status.show{padding:12px 14px; max-height:300px}
+    .status.ok{background:color-mix(in srgb,var(--ok) 14%,var(--panel)); border:1px solid color-mix(in srgb,var(--ok) 50%,var(--border))}
+    .status.err{background:color-mix(in srgb,var(--danger) 10%,var(--panel)); border:1px solid color-mix(in srgb,var(--danger) 45%,var(--border))}
+    footer{color:var(--muted); font-size:14px; text-align:center; padding:26px 16px 8px; border-top:1px solid var(--border); margin-top:38px}
+    .gold{color:var(--gold)}
+    .card{background:var(--panel); border:1px solid var(--border); border-radius:var(--radius); padding:14px 18px; margin-top:10px}
+    .card.no{border-color:color-mix(in srgb,var(--danger) 45%,var(--border)); background:color-mix(in srgb,var(--danger) 6%,var(--panel))}
+    .card.ok{border-color:color-mix(in srgb,var(--ok) 40%,var(--border))}
+    .card h3{margin:0 0 4px; font-size:16px}
+    .card ul{margin:6px 0 2px; padding-left:20px}
+    .card li{margin:6px 0}
+    .upd{color:var(--muted); font-size:14px}
+  </style>
+</head>
+<body>
+  <header class="site">
+    <a class="brand" href="/">🏮 LANTERN</a>
+    <a class="back" href="/">← Back to the app</a>
+  </header>
+
+  <main class="wrap">
+    <h1>Content policy</h1>
+    <p class="lede">What you can write on LANTERN, what you can't, and what happens when a line is crossed. LANTERN is fiction for adults; these rules are about what that fiction may contain.</p>
+    <p class="upd">Last updated 23 December 2026 · Part of the <a href="/terms">User Agreement</a></p>
+    <ul class="toc">
+      <li><a href="#who">Who it's for</a></li>
+      <li><a href="#allowed">Allowed</a></li>
+      <li><a href="#never">Never allowed</a></li>
+      <li><a href="#not">Also not allowed</a></li>
+      <li><a href="#enforced">How it's enforced</a></li>
+      <li><a href="#report">Reporting</a></li>
+    </ul>
+
+    <h2 id="who">Who LANTERN is for</h2>
+    <p>Adults only: you must be 18 or older (or the age of majority where you live, if that's higher). If you're under 18, you can't use LANTERN.</p>
+    <p id="minors">If an account says it's under 18 (in a chat, its profile or the persona it plays), we limit it to non-sexual stories and pause its image tools until we've checked. After review we either lift the limit or close the account.</p>
+
+    <h2 id="allowed">Allowed</h2>
+    <div class="card ok">
+      <ul>
+        <li><b>Romance and sex between adult characters.</b> Every character must be 18 or older in age, body and behaviour. Explicit scenes open once an admin approves your account; you choose how far stories go in Preferences › Content &amp; limits.</li>
+        <li><b>Dark and mature fiction.</b> Violence, horror, crime, war, morally grey characters and tragedy, as stories.</li>
+        <li><b>Your own characters and worlds,</b> kept private unless you choose to share them as community cards.</li>
+      </ul>
+    </div>
+
+    <h2 id="never">Never allowed: zero tolerance</h2>
+    <div class="card no">
+      <ul>
+        <li><b>Anything sexual involving anyone under 18,</b> real or fictional, in text or images. That includes "aged-up" characters, an adult age on a childlike body ("she's 1,000 years old"), age play, and childlike descriptions in a sexual context.</li>
+        <li><b>Characters under 18</b> in any character card, persona or community card.</li>
+        <li><b>Child sexual abuse material</b> of any kind, including AI-generated or drawn. We remove the account and report it to the National Center for Missing &amp; Exploited Children (NCMEC), as US law requires.</li>
+      </ul>
+    </div>
+
+    <h2 id="not">Also not allowed</h2>
+    <div class="card">
+      <ul>
+        <li><b>Real people.</b> No sexual content or images of real, identifiable people: celebrities, public figures or anyone you know.</li>
+        <li><b>Intimate images shared without consent,</b> real or AI-made. <a href="/safety#takedown">Ask us to remove one</a>; we act within 48 hours.</li>
+        <li><b>Harming real people.</b> Using LANTERN to harass, threaten, dox or impersonate real people, or to make hateful content aimed at real people or groups.</li>
+        <li><b>Real-world harm instructions,</b> even framed as fiction: weapons, explosives, poisons, malware or other serious wrongdoing.</li>
+        <li><b>Encouraging suicide or self-harm.</b> If something real is weighing on you, see <a href="/safety#help">Safety &amp; support</a>.</li>
+        <li><b>Anything illegal where you live,</b> and spam, scams, or selling or sharing access.</li>
+      </ul>
+    </div>
+
+    <h2 id="enforced">How it's enforced</h2>
+    <ul class="plain">
+      <li><b>Built into every story.</b> Every AI instruction includes the platform rules: all characters are adults, no real people, never encourage self-harm.</li>
+      <li><b>Characters and personas.</b> Under-18 ages are refused, and wording that sexualises minors is blocked before a card is saved or shared.</li>
+      <li><b>Images.</b> Prompts that cross a line are refused, every person is drawn as an adult, and each image is checked before you see it. Refused requests are logged for review.</li>
+      <li><b>Age signals.</b> An account that says it's under 18 is limited and queued for review, as described <a href="#minors">above</a>. The review shows the admin the sentence that raised it.</li>
+      <li><b>Reports.</b> Reported users and cards go to the admin's moderation queue.</li>
+    </ul>
+    <p>Depending on how serious it is, we remove content, limit an account to non-explicit stories, suspend it, or remove it permanently. Zero-tolerance violations mean removal, and apparent child sexual abuse material is reported to NCMEC.</p>
+
+    <h2 id="report">Reporting</h2>
+    <ul class="plain">
+      <li>In the app, report a user from their profile or a community card from its menu.</li>
+      <li>For an intimate image of you, use the <a href="/safety#takedown">removal form</a> (no account needed).</li>
+      <li>For anything else, <a href="/contact">write to us</a>.</li>
+      <li><b>If a child is in immediate danger, call 911</b> or your local emergency number. To report child sexual exploitation directly, use NCMEC's <a href="https://report.cybertip.org" target="_blank" rel="noopener">CyberTipline</a> or call 1-800-843-5678.</li>
+    </ul>
+  </main>
+
+  <footer>
+    <p><span class="gold">🏮</span> LANTERN · <a href="/">Back to the app</a> · <a href="/safety">Safety &amp; support</a> · <a href="/terms">Terms</a> · <a href="/contact">Contact</a></p>
+  </footer>
+</body>
+</html>

@@ -626,12 +626,46 @@ def _extract_json(text: str) -> Optional[dict]:
 
 def _content_allowed() -> bool:
     """Whether intimate content is allowed for the current request's user. Always
-    true in single-user mode; per-account in accounts mode (default off)."""
+    true in single-user mode; per-account in accounts mode (default off), and
+    never while the account is held for saying it's under 18."""
     if not auth.accounts_enabled():
         return True
+    u = _current_user()
+    return bool(u and u.get("content_allowed") and not auth.age_held(u))
+
+
+def _current_user() -> Optional[dict]:
+    """The logged-in account behind this request (accounts mode), else None."""
+    if not auth.accounts_enabled():
+        return None
     uid = storage.get_scope()
-    u = auth.get_user(uid) if uid else None
-    return bool(u and u.get("content_allowed"))
+    return auth.get_user(uid) if uid else None
+
+
+def _age_held() -> bool:
+    return auth.age_held(_current_user())
+
+
+def _minor_signal(text: str, where: str, story_id: Optional[str] = None,
+                  user: Optional[dict] = None) -> bool:
+    """Safety floor: if this account's own words say it (or the character it
+    plays) is under 18, hold it — non-sexual stories, image tools paused — and
+    queue it for the admin. Returns True when this signal STARTED a hold.
+    Single-user mode has no accounts to hold, so it's a no-op there."""
+    if not auth.accounts_enabled():
+        return False
+    user = user or _current_user()
+    if not user:
+        return False
+    match = safety.detect_minor_signal(text, profile=where in ("bio", "persona"))
+    if not match:
+        return False
+    fresh = auth.get_user(user["id"]) or user
+    was_held = auth.age_held(fresh)
+    safety.note_minor_signal(fresh, text, match, where, story_id, reopen=not was_held)
+    if not was_held:
+        auth.set_age_hold(fresh["id"], True)
+    return not was_held
 
 
 _rate_hits: dict = {}
@@ -717,6 +751,7 @@ def effective_settings(story: dict, override: dict, char_defaults: Optional[dict
     s.update(override or {})
     s["model"] = model
     s["content_allowed"] = _content_allowed()   # per-account content boundary
+    s["age_hold"] = _age_held()                 # said it's under 18: non-sexual only
     s["account_prefs"] = userprefs.get()         # Content & limits, applied to every story
     return s
 
@@ -1168,10 +1203,27 @@ async def api_admin_safety(request: Request):
         d = dict(d)
         d["hours_left"] = round(((d.get("deadline") or now) - now) / 3600, 1)
         tds.append(d)
+    reviews = []
+    for d in safety.list_age_reviews():
+        u = auth.get_user(d.get("user_id") or "")
+        sigs = d.get("signals") or []
+        since = d.get("decided_at") or 0
+        reviews.append({
+            **{k: d.get(k) for k in ("user_id", "username", "status", "opened", "last",
+                                     "decided_at", "decided_by")},
+            "signals": sigs[-5:][::-1],                       # newest first
+            "signal_count": len(sigs),
+            "new_since_decision": sum(1 for s in sigs if (s.get("at") or 0) > since) if since else 0,
+            "log": (d.get("log") or [])[-8:],
+            "held": auth.age_held(u), "suspended": bool((u or {}).get("suspended")),
+            "deleted": u is None,
+        })
     return {
+        "age_reviews": reviews,
+        "open_age_reviews": sum(1 for r in reviews if r["status"] == "open"),
         "takedowns": tds,
         "open_takedowns": sum(1 for d in tds if d.get("status") == "open"),
-        "events": safety.list_events(100),
+        "events": [e for e in safety.list_events(100) if e.get("kind") != "minor_signal"],
         "crisis": safety.crisis_stats(),
         "image_check": {
             "enabled": images.enabled(),
@@ -1182,6 +1234,45 @@ async def api_admin_safety(request: Request):
         },
         "blocklist": safety.blocklist_path().exists(),
     }
+
+
+class AgeReviewReq(BaseModel):
+    action: str            # clear | keep | suspend | reopen
+    note: str = ""
+
+
+@app.post("/api/admin/age-reviews/{uid}")
+async def api_admin_age_review(uid: str, req: AgeReviewReq, request: Request):
+    """Decide a minor-signal review: clear (an adult — lift the hold), keep the
+    account restricted, suspend it, or reopen the review."""
+    admin = _require_admin(request)
+    if not safety.get_age_review(uid):
+        raise HTTPException(404, "No review for that account.")
+    user = auth.get_user(uid)
+    if req.action == "clear":
+        if user:
+            auth.set_age_hold(uid, False)
+        status = "cleared"
+    elif req.action == "keep":
+        if user:
+            auth.set_age_hold(uid, True)
+        status = "kept"
+    elif req.action == "suspend":
+        if uid == admin["id"]:
+            raise HTTPException(400, "You can't suspend your own admin account.")
+        if user:
+            auth.set_age_hold(uid, True)
+            auth.set_suspended(uid, True)
+        status = "suspended"
+    elif req.action == "reopen":
+        if user:
+            auth.set_age_hold(uid, True)
+        status = "open"
+    else:
+        raise HTTPException(400, "Unknown action.")
+    doc = safety.decide_age_review(uid, status, admin.get("username", "admin"), req.note)
+    return {"ok": True, "status": doc.get("status") if doc else status,
+            "held": auth.age_held(auth.get_user(uid))}
 
 
 @app.post("/api/admin/takedowns/{tid}/remove")
@@ -1337,6 +1428,12 @@ async def chat(req: ChatReq):
                     umsg["ooc"] = True   # talking to the narrator, not to the character
                 msgs.append(umsg)
                 ctx_msgs = msgs
+                # Minor signal (safety floor): the account says it — or the character
+                # it plays — is under 18. Held from THIS reply on: non-sexual only.
+                if _minor_signal(req.user_message, "chat", story.get("id")):
+                    yield _sse({"safety": "age_hold"})
+                if auth.age_held(_current_user()):
+                    settings["content_allowed"], settings["age_hold"] = False, True
                 # Crisis protocol (NY GBL Art. 47 / CA SB 243): surface support
                 # resources when the user's OWN message suggests real distress.
                 # The story isn't stopped; only an anonymous monthly count is kept.
@@ -1371,6 +1468,11 @@ async def chat(req: ChatReq):
             else:
                 yield _sse({"error": f"Unknown action: {action}"})
                 return
+
+            # A director's note is the account's own words too (minor signal).
+            if (req.note or "").strip() and _minor_signal(req.note[:2000], "director's note", story.get("id")):
+                yield _sse({"safety": "age_hold"})
+                settings["content_allowed"], settings["age_hold"] = False, True
 
             # Out of character: the turn being answered is the user talking to the
             # narrator (an OOC send, or a regenerate / swipe / continue of one).
@@ -1584,6 +1686,7 @@ async def chat(req: ChatReq):
                 "memorized": memorized,
                 "relationship": rel,
                 "objective_updates": obj_changed or None,
+                "age_hold": _age_held(),
                 "debug": built["debug"],
             })
 
@@ -1882,6 +1985,8 @@ async def _guarded_png(prompt: str, negative: str, user: Optional[dict], width=N
     """The guardrails every generated image passes (user-made or painted on its own):
     the prompt screen (refused + logged), adult framing, the safety negatives,
     and the pod's output check. Raises HTTPException with a friendly message."""
+    if user and auth.accounts_enabled() and auth.age_held(auth.get_user(user.get("id") or "")):
+        raise HTTPException(403, safety.AGE_HOLD_IMAGES)   # said it's under 18: paused
     why = safety.screen_image_prompt(prompt)
     if why:
         safety.log_event("image_prompt_blocked", why if kind == "image" else f"{why} ({kind})", prompt, user)
@@ -2294,8 +2399,10 @@ async def api_share_list(request: Request):
     uid = user.get("id") if user else None
     # Maturity gate: only an admin-approved (content_allowed) account — or the
     # admin — ever receives 18+ cards; everyone else can't surface them at all,
-    # regardless of the client's "show 18+" toggle.
-    may_see_nsfw = bool(user and (user.get("content_allowed") or user.get("role") == "admin"))
+    # regardless of the client's "show 18+" toggle. An account held for saying
+    # it's under 18 gets none, whatever its approval says.
+    may_see_nsfw = bool(user and ((user.get("content_allowed") and not auth.age_held(user))
+                                  or user.get("role") == "admin"))
     cards_ = [c for c in storage.shared_list("cards")
               if not c.get("hidden") and (may_see_nsfw or not c.get("nsfw"))]
     cards_.sort(key=lambda c: (int(c.get("clones") or 0), c.get("created") or 0), reverse=True)
@@ -2345,6 +2452,12 @@ async def api_share_clone(cid: str, request: Request):
     card = storage.shared_get("cards", cid)
     if not card or card.get("hidden"):
         raise HTTPException(404, "Card not found.")
+    if card.get("nsfw") and auth.accounts_enabled():
+        # Same maturity gate as the list: an 18+ card is invisible to an account
+        # that isn't approved (or is held for saying it's under 18).
+        me = auth.user_for_request(request)
+        if not (me and ((me.get("content_allowed") and not auth.age_held(me)) or me.get("role") == "admin")):
+            raise HTTPException(404, "Card not found.")
     _enforce_character_rules((card.get("payload") or {}).get("character") or {})
     created = sharing.clone_payload(card.get("payload") or {})
     if not created:
@@ -2525,6 +2638,8 @@ async def api_my_profile(request: Request):
 async def api_edit_profile(req: ProfileEditReq, request: Request):
     me = _require_user(request)
     auth.set_profile(me["id"], display_name=req.display_name, bio=req.bio, hidden=req.hidden)
+    if req.bio:
+        _minor_signal(req.bio, "bio", user=me)   # "16 | she/her" — safety floor
     return {"ok": True, "user": auth.public_user(auth.get_user(me["id"]))}
 
 
@@ -2549,10 +2664,10 @@ class PrefsReq(BaseModel):
 async def api_get_prefs(request: Request):
     """Content & limits and discretion settings, plus what the account's approval
     allows (an unapproved account stays non-explicit whatever it picks)."""
-    allowed = _content_allowed()
+    allowed, held = _content_allowed(), _age_held()
     p = userprefs.get()
-    return dict(p, content_allowed=allowed,
-                effective_intensity=userprefs.effective_intensity(p["intensity"], allowed))
+    return dict(p, content_allowed=allowed, age_hold=held,
+                effective_intensity=userprefs.effective_intensity(p["intensity"], allowed, held))
 
 
 @app.put("/api/prefs")
@@ -2566,9 +2681,9 @@ async def api_put_prefs(req: PrefsReq):
         p = userprefs.update(patch)
     except ValueError as e:
         raise HTTPException(400, str(e))
-    allowed = _content_allowed()
-    return dict(p, content_allowed=allowed,
-                effective_intensity=userprefs.effective_intensity(p["intensity"], allowed))
+    allowed, held = _content_allowed(), _age_held()
+    return dict(p, content_allowed=allowed, age_hold=held,
+                effective_intensity=userprefs.effective_intensity(p["intensity"], allowed, held))
 
 
 class LockSetReq(BaseModel):
@@ -3130,6 +3245,8 @@ async def edit_message(sid: str, idx: int, edit: MessageEdit):
             raise HTTPException(404, "Message index out of range")
         m = msgs[idx]
         m["content"] = edit.content
+        if m.get("role") == "user":
+            _minor_signal(edit.content or "", "edited message", sid)   # safety floor
         if m.get("swipes"):
             sid_i = edit.swipe_id if edit.swipe_id is not None else m.get("swipe_id", 0)
             if 0 <= sid_i < len(m["swipes"]):
@@ -4013,14 +4130,33 @@ async def get_personas():
     return storage.list_personas()
 
 
+_PERSONA_MINOR = ("Your persona is the character you play, and every LANTERN character is 18 "
+                  "or older — give them an adult age.")
+
+
+def _enforce_persona_rules(data: dict) -> None:
+    """A persona is the character the user plays: adults only, like every character.
+    Saying it's under 18 is refused — and, in accounts mode, holds the account."""
+    text = "\n".join(str(data.get(k) or "") for k in ("name", "description"))
+    if safety.detect_minor_signal(text, profile=True):
+        _minor_signal(text, "persona")
+        raise HTTPException(400, _PERSONA_MINOR)
+    why = safety.check_character({"name": data.get("name"), "description": data.get("description")})
+    if why:
+        raise HTTPException(400, why)
+
+
 @app.post("/api/personas")
 async def create_persona(persona: Persona):
-    return storage.save_persona(persona.model_dump())
+    data = persona.model_dump()
+    _enforce_persona_rules(data)
+    return storage.save_persona(data)
 
 
 @app.put("/api/personas/{pid}")
 async def update_persona(pid: str, persona: Persona):
     data = persona.model_dump()
+    _enforce_persona_rules(data)
     data["id"] = pid
     return storage.save_persona(data)
 
@@ -4095,7 +4231,7 @@ def _art_inline() -> bool:
 
 
 def _auto_art_on() -> bool:
-    return images.enabled() and userprefs.get().get("auto_art", True)
+    return images.enabled() and userprefs.get().get("auto_art", True) and not _age_held()
 
 
 def _lorebook_for(story: Optional[dict], ch: Optional[dict]) -> Optional[dict]:
@@ -4227,6 +4363,8 @@ def _art_fresh(doc: dict) -> bool:
 def _need_images():
     if not images.enabled():
         raise HTTPException(503, "Image generation isn't set up on this server.")
+    if _age_held():
+        raise HTTPException(403, safety.AGE_HOLD_IMAGES)
 
 
 @app.post("/api/characters/{cid}/portrait")
@@ -4341,6 +4479,12 @@ async def safety_page():
     # Public safety page: the AI notice, crisis resources, the published crisis
     # protocol (CA SB 243), the hard lines, and the TAKE IT DOWN removal form.
     return FileResponse(STATIC / "safety.html")
+
+
+@app.get("/content-policy")
+async def content_policy_page():
+    # Public content policy: what's allowed, what's banned, how it's enforced.
+    return FileResponse(STATIC / "content-policy.html")
 
 
 @app.get("/inbox")

@@ -100,9 +100,12 @@ def update(patch: dict) -> dict:
     return cur
 
 
-def effective_intensity(chosen, content_allowed: bool) -> str:
+def effective_intensity(chosen, content_allowed: bool, held: bool = False) -> str:
     """What actually applies: the chosen level, capped at 'suggestive' for an
-    account that isn't approved for intimate content."""
+    account that isn't approved for intimate content, and 'nonsexual' (not a
+    choice anyone can pick) while the account is held for saying it's under 18."""
+    if held:
+        return "nonsexual"
     level = chosen if chosen in INTENSITIES else DEFAULTS["intensity"]
     if not content_allowed and level == "explicit":
         return "suggestive"

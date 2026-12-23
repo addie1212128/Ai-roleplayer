@@ -308,8 +308,8 @@
               <div class="set-row set-col" data-keys="ask first check in consent"><div class="set-lab"><b>Ask first</b><span>The story checks in before going there</span></div><div class="chip-edit" id="prefs-ask_first" data-key="ask_first" role="group" aria-label="Ask first"><span class="chips"></span><form class="chip-add"><input type="text" maxlength="120" placeholder="Add one, like “jealousy”" aria-label="Add to ask first" /><button type="submit" class="ghost sm"><svg class="ic" aria-hidden="true"><use href="#ic-plus"/></svg>Add</button></form></div></div>
               <div class="set-row" data-keys="slow burn pacing romance speed"><div class="set-lab"><b>Pacing</b><span>How fast relationships move</span></div><div class="set-ctl"><div class="seg" id="prefs-pacing" role="radiogroup" aria-label="Pacing"><button type="button" role="radio" aria-checked="false" data-pacing="slow">Slow burn</button><button type="button" role="radio" aria-checked="false" data-pacing="natural">Natural</button><button type="button" role="radio" aria-checked="false" data-pacing="fast">Fast</button></div></div></div>
               <div class="set-row" data-keys="blur hide nsfw art images discreet"><div class="set-lab"><b>Blur 18+ art until tapped</b><span>18+ community cards, and portraits and covers of characters with an Intimate section</span></div><div class="set-ctl"><button type="button" id="prefs-blur" class="switch" role="switch" aria-checked="false" aria-label="Blur 18+ art until tapped"><span></span></button></div></div>
-              <div class="set-row rule-row" data-keys="rules minors real people safety"><div class="set-lab"><b>Platform rules</b><span>Always on: no minors, no real people. <a href="/safety" target="_blank" rel="noopener">Read the rules</a></span></div><div class="set-ctl"><span class="rule-lock"><svg class="ic" aria-hidden="true"><use href="#ic-lock"/></svg>Always on</span></div></div>
-              <p class="prefs-foot">A story can add its own lines, veils and ask-first in its settings (the sliders in chat) — never fewer than these. Your intensity works inside your account's approval: an account an admin hasn't approved stays non-explicit, whatever it picks.</p>
+              <div class="set-row rule-row" data-keys="rules minors real people safety"><div class="set-lab"><b>Platform rules</b><span>Always on: no minors, no real people. <a href="/content-policy" target="_blank" rel="noopener">Read the content policy</a></span></div><div class="set-ctl"><span class="rule-lock"><svg class="ic" aria-hidden="true"><use href="#ic-lock"/></svg>Always on</span></div></div>
+              <p class="prefs-foot">A story can add its own lines, veils and ask-first in its settings (the sliders in chat) — never fewer than these. Your intensity works inside your account's approval: an account an admin hasn't approved stays non-explicit, whatever it picks, and an account that says it's under 18 is limited to non-sexual stories until an admin checks it.</p>
             </section>
             <section class="prefs-group" id="prefs-privacy" data-group="privacy"><h2>Privacy &amp; lock</h2><p class="prefs-lede">Discretion on this device, and plain answers about your data.</p>
               <div class="set-row accounts-only" data-keys="pin lock passcode password security idle"><div class="set-lab"><b>App lock</b><span><span id="prefs-lock-sub">Off</span></span></div><div class="set-ctl"><span id="prefs-lock-off-ctl"><button type="button" id="prefs-lock-setup" class="ghost">Set a PIN</button></span><span id="prefs-lock-on-ctl" class="hidden"><select id="prefs-lock-idle" aria-label="Lock after"><option value="1">After 1 minute</option><option value="5">After 5 minutes</option><option value="15">After 15 minutes</option><option value="60">After 1 hour</option></select><button type="button" id="prefs-lock-now" class="ghost">Lock now</button><button type="button" id="prefs-lock-change" class="ghost">Change PIN</button><button type="button" id="prefs-lock-disable" class="ghost">Turn off</button></span></div></div>
@@ -358,6 +358,7 @@
               <div class="set-row" data-keys="safety support crisis help rules takedown"><div class="set-lab"><b>Safety &amp; support</b><span>Crisis lines, our rules, and image removal requests</span></div><div class="set-ctl"><a class="btn ghost" href="/safety" target="_blank" rel="noopener">Open</a></div></div>
               <div class="set-row" data-keys="donate support money"><div class="set-lab"><b>Support LANTERN</b><span>Help keep the servers running</span></div><div class="set-ctl"><a class="btn ghost" href="/donate" target="_blank" rel="noopener">Support</a></div></div>
               <div class="set-row" data-keys="contact bug feedback email"><div class="set-lab"><b>Contact</b><span>Bugs, ideas or questions</span></div><div class="set-ctl"><a class="btn ghost" href="/contact" target="_blank" rel="noopener">Write to us</a></div></div>
+              <div class="set-row" data-keys="content policy rules allowed banned minors"><div class="set-lab"><b>Content policy</b><span>What's allowed, what isn't, and how it's enforced</span></div><div class="set-ctl"><a class="btn ghost" href="/content-policy" target="_blank" rel="noopener">Read</a></div></div>
               <div class="set-row" data-keys="terms agreement legal"><div class="set-lab"><b>Terms</b><span>The LANTERN user agreement</span></div><div class="set-ctl"><a class="btn ghost" href="/terms" target="_blank" rel="noopener">Read</a></div></div>
             </section>
             </div>
@@ -443,6 +444,13 @@
           <div class="sc-acts">
             <a class="sc-help" href="https://findahelpline.com" target="_blank" rel="noopener">Find support now</a>
             <button id="safety-card-ok" type="button" class="ghost">I’m okay — back to the story</button>
+          </div>
+        </div>
+        <div id="age-hold-card" class="safety-card age-hold-card hidden" role="status" aria-live="polite">
+          <div class="sc-body"><b>This account is now limited to non-sexual stories.</b> A message here said you're under 18, or that the character you play is. LANTERN is for adults only, so stories stay non-sexual and image tools are paused until an admin checks. Think we got it wrong? <a href="/contact" target="_blank" rel="noopener">Write to us</a>.</div>
+          <div class="sc-acts">
+            <a class="ghost sc-link" href="/content-policy#minors" target="_blank" rel="noopener">Read the content policy</a>
+            <button id="age-hold-ok" type="button" class="ghost">Got it</button>
           </div>
         </div>
         <div id="ai-reminder" class="ai-reminder hidden" role="status" aria-live="polite">
@@ -1069,6 +1077,19 @@
           <button class="ghost" title="Open the public Safety &amp; support page" onclick="window.open('/safety','_blank','noopener')">🛡️ Public page ↗</button>
         </div>
         <div id="admin-safety-status" class="admin-safety-status"></div>
+        <h5 class="admin-sub-h" id="admin-age-head">Age reviews: accounts that said they're under 18</h5>
+        <div id="admin-age" class="admin-list"></div>
+        <details class="admin-blocked admin-csam">
+          <summary>If you find child sexual abuse material</summary>
+          <ol class="admin-steps">
+            <li><b>Don't copy, download, screenshot or forward it,</b> not even to yourself.</li>
+            <li><b>Suspend the account. Delete nothing:</b> the law asks you to keep what you report.</li>
+            <li><b>Report it the same day</b> to NCMEC's <a href="https://report.cybertip.org" target="_blank" rel="noopener">CyberTipline</a>. Register first at <a href="https://esp.ncmec.org/registration" target="_blank" rel="noopener">esp.ncmec.org</a>, ideally before you ever need it.</li>
+            <li><b>Keep what you reported for 1 year,</b> locked away (root-only), then delete it.</li>
+            <li><b>A child in danger right now? Call 911 first.</b> Don't tell the user you reported them.</li>
+          </ol>
+          <p class="admin-steps-foot">Full steps: <code>docs/CSAM_REPORTING.md</code> in the repo.</p>
+        </details>
         <h5 class="admin-sub-h">Removal requests (TAKE IT DOWN Act · 48-hour clock)</h5>
         <div id="admin-takedowns" class="admin-list"></div>
         <details class="admin-blocked">

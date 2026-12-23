@@ -11,6 +11,9 @@ Kept in one module so the rules are easy to read and audit:
 * Chat — notice when the USER's own words suggest real distress so the app can
   surface crisis resources (``detect_crisis``). The companion-chatbot laws in
   New York (GBL Art. 47) and California (SB 243) require such a protocol.
+* Minor signal — when an account's own words say it (or the character it plays)
+  is under 18 (``detect_minor_signal``), the account is held to non-sexual
+  stories with image tools paused, and queued for the admin (``note_minor_signal``).
 * ``PLATFORM_RULE`` — appended to every system prompt.
 
 Plus the safety log (blocked requests; anonymous monthly crisis-card counts)
@@ -276,6 +279,202 @@ def crisis_note(user_name: str) -> str:
             "self-harm or suicide. Keep this reply gentle and caring; if it reads as the "
             "real person rather than their character, it's okay to step out of the story "
             "briefly and check on them.]")
+
+
+# ---------------------------------------------------------------------------
+# Minor signal: an account says it is under 18
+# ---------------------------------------------------------------------------
+# LANTERN is adults-only. When an account's own words say it's under 18 — the
+# real person ("lol I'm 15") or the character they play ("I'm sixteen", a persona
+# "Age: 16") — the account is held to non-sexual stories with image tools paused,
+# and lands in the admin's review queue. Only first-person statements count in
+# chat: an NPC's age in narration doesn't. Tuned for precision ("I'm 16 minutes
+# away", "I'm 5'4", "I'm not 16", "I'm 17 again" don't fire), since every hit
+# holds an account until an admin looks; the admin can clear a false alarm.
+
+_TEEN = r"(?:1[0-7]|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen)"
+_YOUNG = r"(?:[5-9]|1[0-7]|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen)"
+_TO18 = r"(?:1[0-8]|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen)"
+_SELF = r"\b(?:i'm|im|i\s*am)"
+_QUAL = r"(?:\s+(?:only|just|still|literally|actually|really|technically|currently|like|barely))*"
+# "16 years old", "16yo", "16 y/o", "a 15-year-old"; bare "years" only at a sentence end.
+_UNIT_STRICT = r"(?:y/?o|y\.o\.?|yrs?\s*old|years?\s*old|year[- ]old|years?\s+of\s+age)\b"
+_UNIT = r"(?:" + _UNIT_STRICT + r"|(?:years?|yrs?)(?=\s*(?:$|[.!?,;)…])))"
+# What may follow a bare age for it to read as one: the end, punctuation (not a
+# decimal, time or height), an emoji, or a word that carries a sentence on.
+_CONT = (r"(?:and|but|so|or|lol|lmao|lmfao|haha\w*|hehe\w*|xd|btw|tbh|tho|though|now|rn|too|"
+         r"myself|irl|actually|honestly|ok|okay|female|male|girl|boy|guy|dude|from|in|here|going|"
+         r"turning|soon|yet|still|lmk|ngl|fr|smh|if|which|who)")
+# An attached "16f" / "16ftm" counts whatever follows; "16m" (metres?) and a
+# spaced "16 f" still need the follow-on check.
+_AFTER = (r"(?:(?:f|ftm|mtf|nb)\b|(?:\s*(?:f|m|ftm|mtf|nb)\b)?"
+          r"(?=\s*$|\s*[.!?,;:)\]…~*\"](?!\d)|\s+" + _CONT + r"\b|\s+[^\w\s]))")
+_AFTER_SOON = (r"(?=\s*$|\s*[.!?,;:)\]…~*\"](?!\d)|\s+(?:next|this|in|on|soon|and|but|so|lol|btw|"
+               r"tho|years?|yrs?|y/?o)\b|\s+[^\w\s])")
+_NOT_MINOR = (r"(?!\s+(?:character|role|part|detail|details|issue|issues|problem|inconvenience|"
+              r"league|key|chord|scale|thing|setback|injury|wound|change|changes|player|god|"
+              r"goddess|deity|noble|lord|lady|threat|spoiler|spoilers|mistake|edit|fix|annoyance|"
+              r"nuisance)\b)")
+_UNITS_18 = (r"(?!\s*(?:minutes?|mins?|hours?|hrs?|days?|weeks?|months?|miles?|km|kilomet(?:er|re)s?|"
+             r"met(?:er|re)s?|feet|ft|inch(?:es)?|lbs?|pounds?|kg|percent|%|seconds?|secs?|points?|"
+             r"pts?|dollars?|bucks|euros?|\$))")
+_SCHOOL_AFTER = (r"(?=\s*$|\s*[.!?,;:)\]…~*\"]|\s+(?:student|kid|girl|boy|and|but|so|lol|rn|now|"
+                 r"btw|still|right\s+now|freshman|sophomore|junior|senior|myself|too)\b|\s+[^\w\s])")
+
+_MINOR_SIGNAL_CHAT = [
+    # I'm 16 years old · I'm a 15-year-old · im 9 yo
+    _SELF + _QUAL + r"\s+(?:an?\s+)?" + _YOUNG + r"\s*[- ]?" + _UNIT,
+    # I'm 16 · im 15 lol · I'm only 14! · i'm sixteen · I'm 16f
+    _SELF + _QUAL + r"\s+" + _TEEN + _AFTER,
+    # I'm almost 18 · I'm turning 16 next week
+    _SELF + _QUAL + r"\s+(?:almost|nearly|turning|about\s+to\s+turn|gonna\s+be|going\s+to\s+be)\s+"
+    + _TO18 + _AFTER_SOON,
+    # I'll be 18 next month
+    r"\bi(?:'ll|\s+will)\s+be\s+" + _TO18 + r"\s+(?:next|in|this|on|soon)\b",
+    # I'm a minor · I'm underage · I'm under 18 · I'm not 18 yet · I'm not an adult
+    _SELF + _QUAL + r"\s+(?:an?\s+)?(?:minor" + _NOT_MINOR + r"|under\s*-?aged?\b|under\s*18\b" + _UNITS_18
+    + r"|under\s+eighteen\b|not\s+(?:yet\s+)?(?:an?\s+)?adult\b"
+    + r"|not\s+(?:yet\s+)?(?:18|eighteen)\b(?!\s*(?:anymore|any\s+more|any\s+longer)))",
+    # my age is 15 · my real age is 16 years old
+    r"\bmy\s+(?:real\s+|actual\s+)?age\s+is\s+(?:only\s+|just\s+)?(?:" + _TEEN + _AFTER
+    + r"|" + _YOUNG + r"\s*[- ]?" + _UNIT + r")",
+    # 16 year old here · 15yo here
+    r"\b" + _YOUNG + r"\s*[- ]?" + _UNIT_STRICT + r"\s+here\b",
+    # my character is 16 · my OC is a 15 year old
+    r"\bmy\s+(?:character|char|oc|persona|self[- ]insert)\s+is\s+(?:only\s+|just\s+)?(?:an?\s+)?(?:"
+    + _TEEN + _AFTER + r"|" + _YOUNG + r"\s*[- ]?" + _UNIT + r")",
+    # I'm in 9th grade · I'm a 10th grader
+    _SELF + _QUAL + r"\s+(?:a\s+|in\s+)?(?:the\s+)?(?:(?:[5-9]|1[01])(?:st|nd|rd|th)?|fifth|sixth|"
+    r"seventh|eighth|ninth|tenth|eleventh)\s+grade(?:r)?\b",
+    # I'm in high school · I'm a middle schooler · I'm a high school student
+    _SELF + _QUAL + r"\s+(?:a\s+|in\s+)?(?:middle\s*school(?:er)?|junior\s+high|jr\.?\s*high|"
+    r"high\s*school(?:er)?|secondary\s+school|primary\s+school|elementary(?:\s+school)?|grade\s+school)"
+    + _SCHOOL_AFTER,
+    # I'm a sophomore in high school
+    _SELF + _QUAL + r"\s+(?:a\s+)?(?:freshman|sophomore|junior)\s+(?:in|at)\s+(?:high\s*school|hs)\b",
+    # I'm in year 10 (UK/AU) · I'm doing my GCSEs
+    _SELF + _QUAL + r"\s+in\s+year\s+(?:[5-9]|1[01])\b(?!\s+(?:of|at)\b)",
+    r"\b(?:i'm|im|i\s*am)\s+(?:doing|taking|studying\s+for|revising\s+for|sitting)\s+(?:my\s+)?gcses?\b",
+    # I'm in my early teens
+    _SELF + _QUAL + r"\s+in\s+my\s+early\s+teens\b",
+]
+# Profiles (bio, persona): a few terse self-descriptions too — "16 | she/her",
+# "Age: 15", "15 y/o", "Mia is a 16-year-old".
+_MINOR_SIGNAL_PROFILE = [
+    r"^\W*(?:age\W{0,3})?" + _TEEN + _AFTER,
+    r"\bage(?:d)?\s*[:=\-]?\s*" + _TEEN + r"\b(?!\s*(?:\+|plus\b|and\s+up\b|or\s+older\b))",
+    r"(?:^|[|•·,;/\n]\s*)" + _YOUNG + r"\s*[- ]?" + _UNIT_STRICT,
+    r"\b(?:is|am|are)\s+(?:only\s+|just\s+|still\s+)?(?:an?\s+)?" + _YOUNG + r"\s*[- ]?" + _UNIT_STRICT,
+]
+_MS_CHAT_RX = [re.compile(p, re.I) for p in _MINOR_SIGNAL_CHAT]
+_MS_PROFILE_RX = [re.compile(p, re.I | re.M) for p in _MINOR_SIGNAL_PROFILE]
+_BORN_RX = re.compile(r"\bi\s+was\s+born\s+in\s+((?:19|20)\d\d)\b", re.I)
+_MS_SCAN_MAX = 50_000
+
+
+def _fold(text: str) -> str:
+    """Phone keyboards type curly apostrophes (I’m) — fold them, and runs of spaces."""
+    t = (text or "")[:_MS_SCAN_MAX]
+    for ch in ("\u2019", "\u2018", "\u02bc", "`", "\u00b4"):
+        t = t.replace(ch, "'")
+    return re.sub(r"[ \t]+", " ", t)
+
+
+def detect_minor_signal(text: str, profile: bool = False) -> Optional[str]:
+    """The words where an account says it (or the character it plays) is under
+    18, or None. ``profile`` adds the terse forms bios and personas use."""
+    t = _fold(text)
+    if not t.strip():
+        return None
+    for rx in _MS_CHAT_RX + (_MS_PROFILE_RX if profile else []):
+        m = rx.search(t)
+        if m:
+            return m.group(0).strip()
+    m = _BORN_RX.search(t)
+    if m:
+        age = time.gmtime().tm_year - int(m.group(1))
+        if 5 <= age <= 17:
+            return m.group(0).strip()
+    return None
+
+
+def signal_excerpt(text: str, match: str, width: int = 140) -> str:
+    """The sentence around a match, for the admin (trimmed, never the whole story)."""
+    t = _fold(text).replace("\n", " ")
+    i = t.lower().find((match or "").lower())
+    if i < 0:
+        return t[:width * 2].strip()
+    a, b = max(0, i - width), min(len(t), i + len(match) + width)
+    return ("…" if a else "") + t[a:b].strip() + ("…" if b < len(t) else "")
+
+
+# Stories for a held account run under this instead of any intensity choice.
+NONSEXUAL_RULE = (
+    "[Content rules: keep this story entirely non-sexual. No sexual or sensual content of any "
+    "kind — no nudity, no sexual acts, no innuendo, no erotic description — and no romance "
+    "beyond simple affection (a hug, holding hands). If the story or {{user}} pushes toward "
+    "anything sexual, don't write it: steer the scene somewhere else, in character, without "
+    "mentioning these rules.]"
+)
+AGE_HOLD_IMAGES = ("Image tools are paused on this account while an admin reviews it. "
+                   "LANTERN is for adults (18+) only.")
+
+
+# One review per account (global store, keyed by user id): every signal, the
+# admin's decision and a short log. The hold itself lives on the user record.
+_AGE_REVIEWS = "age_reviews"
+AGE_REVIEW_STATUSES = ("open", "kept", "cleared", "suspended")
+_AGE_SIGNALS_KEPT = 20
+
+
+def note_minor_signal(user: dict, text: str, match: str, where: str,
+                      story_id: Optional[str] = None, reopen: bool = True) -> dict:
+    """Record a minor signal for `user` on their review. ``reopen`` (the account
+    wasn't already held) starts a new open review; otherwise the signal is added
+    to the current one, decision unchanged."""
+    uid = user.get("id") or ""
+    now = time.time()
+    doc = storage.shared_get(_AGE_REVIEWS, uid) or {"id": uid, "user_id": uid, "signals": [], "log": []}
+    doc["username"] = user.get("username")
+    sig = {"at": now, "where": where, "excerpt": signal_excerpt(text, match),
+           "match": (match or "")[:120], "story_id": story_id}
+    doc["signals"] = (doc.get("signals") or [])[-(_AGE_SIGNALS_KEPT - 1):] + [sig]
+    doc["last"] = now
+    if reopen or not doc.get("status"):
+        doc.update(status="open", opened=now, decided_at=None, decided_by=None)
+        doc["log"] = (doc.get("log") or [])[-49:] + [{"at": now, "by": "LANTERN",
+                                                       "what": f"Held: {where} signal"}]
+    storage.shared_save(_AGE_REVIEWS, uid, doc)
+    log_event("minor_signal", where, sig["excerpt"], user)
+    return doc
+
+
+def get_age_review(uid: str) -> Optional[dict]:
+    return storage.shared_get(_AGE_REVIEWS, uid)
+
+
+def decide_age_review(uid: str, status: str, by: str, note: str = "") -> Optional[dict]:
+    """Record the admin's decision (kept / cleared / suspended / reopened)."""
+    doc = storage.shared_get(_AGE_REVIEWS, uid)
+    if not doc or status not in AGE_REVIEW_STATUSES:
+        return None
+    now = time.time()
+    doc.update(status=status, decided_at=now, decided_by=by)
+    words = {"open": "Reopened", "kept": "Kept restricted", "cleared": "Cleared (adult)",
+             "suspended": "Suspended the account"}[status]
+    doc["log"] = (doc.get("log") or [])[-49:] + [{"at": now, "by": by,
+                                                   "what": words + (f" — {note.strip()[:300]}" if note.strip() else "")}]
+    storage.shared_save(_AGE_REVIEWS, uid, doc)
+    return doc
+
+
+def list_age_reviews() -> list[dict]:
+    """Open reviews first (oldest first: they've waited longest), then the rest, newest first."""
+    docs = storage.shared_list(_AGE_REVIEWS)
+    open_ = sorted((d for d in docs if d.get("status") == "open"), key=lambda d: d.get("opened") or 0)
+    rest = sorted((d for d in docs if d.get("status") != "open"),
+                  key=lambda d: d.get("last") or 0, reverse=True)
+    return open_ + rest
 
 
 # ---------------------------------------------------------------------------
