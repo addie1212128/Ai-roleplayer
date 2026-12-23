@@ -3,7 +3,7 @@
 LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod via the
 SSH tunnel, built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
-## Shipped 2026-12-23 — ONE-SENTENCE CHARACTER CREATOR (NOT deployed yet — VPS pull + restart)
+## Shipped 2026-12-23 — ONE-SENTENCE CHARACTER CREATOR (LIVE 2026-12-23; CI all 5 jobs green on 938dec0)
 The spec's "Create a character" screen, replacing the long modal for new characters: `#/create`
 (static/index.html `#page-create`; app.js `renderCreator` / `bindCreator` / `creatorDraft` /
 `creatorWrite` / `creatorPaint` / `creatorSave`; style.css "one-sentence character creator").
