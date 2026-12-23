@@ -188,6 +188,122 @@
         <div class="page-wrap profile-wrap" id="char-profile"></div>
       </section>
 
+      <section class="page hidden" data-page="create" id="page-create" aria-labelledby="h-create">
+        <div class="page-wrap creator-wrap">
+          <a class="profile-back" href="#/characters"><svg class="ic" aria-hidden="true"><use href="#ic-back"/></svg>Characters</a>
+          <header class="page-head creator-head"><h1 id="h-create">New character</h1><span class="page-head-sp"></span>
+            <ol class="creator-steps" aria-label="Steps">
+              <li><button type="button" data-step="describe">Describe</button></li>
+              <li><button type="button" data-step="review">Review</button></li>
+              <li><button type="button" data-step="polish">Polish</button></li>
+            </ol>
+          </header>
+          <div class="creator-grid">
+            <div class="creator-form">
+              <div class="cr-field cr-concept" data-field="concept">
+                <label for="cr-concept">Describe them in a sentence</label>
+                <textarea id="cr-concept" rows="3" maxlength="1000" placeholder="A displaced prince with a sharp mind, protective of me, secretly fond of old poetry."></textarea>
+              </div>
+              <div class="cr-try" id="cr-try" aria-label="Ideas to try"></div>
+              <div class="cr-draft-row">
+                <button type="button" id="cr-draft" class="primary"><svg class="ic" aria-hidden="true"><use href="#ic-spark"/></svg><span>Write everything for me</span></button>
+                <span class="cr-hint" id="cr-draft-hint">Ctrl + Enter</span>
+              </div>
+
+              <div class="cr-field" data-field="name">
+                <div class="cr-label"><label for="cr-name">Name</label><button type="button" class="cr-wand" data-write="name" aria-label="Write the name for me"><svg class="ic" aria-hidden="true"><use href="#ic-spark"/></svg><span>Write for me</span></button></div>
+                <input type="text" id="cr-name" maxlength="60" autocomplete="off" spellcheck="false" />
+              </div>
+              <div class="cr-field" data-field="tagline">
+                <div class="cr-label"><label for="cr-tagline">Tagline</label><span class="cr-sub">the line on their card</span><button type="button" class="cr-wand" data-write="tagline" aria-label="Write the tagline for me"><svg class="ic" aria-hidden="true"><use href="#ic-spark"/></svg><span>Write for me</span></button></div>
+                <input type="text" id="cr-tagline" maxlength="140" autocomplete="off" placeholder="Your devoted knight · protective, thoughtful, a little possessive" />
+              </div>
+              <div class="cr-field" data-field="greeting">
+                <div class="cr-label"><label for="cr-greeting" id="cr-greet-label">Greeting</label>
+                  <span class="greet-nav cr-greet-nav hidden"><button type="button" class="ghost" data-gnav="-1" aria-label="Previous greeting">‹</button><button type="button" class="ghost" data-gnav="1" aria-label="Next greeting">›</button></span>
+                  <button type="button" class="cr-wand" data-write="greeting" aria-label="Write this greeting for me"><svg class="ic" aria-hidden="true"><use href="#ic-spark"/></svg><span>Write for me</span></button></div>
+                <textarea id="cr-greeting" class="cr-story" rows="4" maxlength="1500" placeholder="*He steps in from the rain, shaking water from his cloak.* &quot;There you are.&quot;"></textarea>
+                <div class="cr-greet-acts"><button type="button" class="link-btn" id="cr-greet-add">Add another greeting</button><button type="button" class="link-btn hidden" id="cr-greet-del">Remove this one</button></div>
+              </div>
+
+              <details class="cr-more" id="cr-more">
+                <summary><span>Personality · Voice · World · Tags · Advanced</span> <span class="cr-sub">(example dialogue, private notes)</span><svg class="ic cr-chev" aria-hidden="true"><use href="#ic-chevron"/></svg></summary>
+                <div class="cr-more-body">
+                  <div class="cr-field" data-field="description">
+                    <div class="cr-label"><label for="cr-description">Profile</label><span class="cr-sub">the pitch on their page</span><button type="button" class="cr-wand" data-write="description" aria-label="Write the profile for me"><svg class="ic" aria-hidden="true"><use href="#ic-spark"/></svg><span>Write for me</span></button></div>
+                    <textarea id="cr-description" rows="3" maxlength="1200"></textarea>
+                  </div>
+                  <div class="cr-field" data-field="personality">
+                    <div class="cr-label"><label for="cr-personality">Personality</label><button type="button" class="cr-wand" data-write="personality" aria-label="Write the personality for me"><svg class="ic" aria-hidden="true"><use href="#ic-spark"/></svg><span>Write for me</span></button></div>
+                    <textarea id="cr-personality" rows="4" maxlength="1200"></textarea>
+                  </div>
+                  <div class="cr-field" data-field="scenario">
+                    <div class="cr-label"><label for="cr-scenario">Where stories start</label><button type="button" class="cr-wand" data-write="scenario" aria-label="Write the scenario for me"><svg class="ic" aria-hidden="true"><use href="#ic-spark"/></svg><span>Write for me</span></button></div>
+                    <textarea id="cr-scenario" rows="2" maxlength="600"></textarea>
+                  </div>
+                  <div class="cr-row3">
+                    <div class="cr-field"><label for="cr-age">Age <span class="cr-sub">18+</span></label><input type="text" id="cr-age" maxlength="20" inputmode="numeric" autocomplete="off" placeholder="e.g. 27" /></div>
+                    <div class="cr-field"><label for="cr-gender">Gender</label><input type="text" id="cr-gender" maxlength="30" autocomplete="off" /></div>
+                    <div class="cr-field"><label for="cr-pronouns">Pronouns</label><input type="text" id="cr-pronouns" maxlength="30" autocomplete="off" placeholder="he/him" /></div>
+                  </div>
+                  <div class="cr-field" data-field="appearance">
+                    <div class="cr-label"><label for="cr-appearance">Looks</label><span class="cr-sub">portraits paint this</span><button type="button" class="cr-wand" data-write="appearance" aria-label="Write their looks for me"><svg class="ic" aria-hidden="true"><use href="#ic-spark"/></svg><span>Write for me</span></button></div>
+                    <textarea id="cr-appearance" rows="2" maxlength="400" placeholder="tall and lean, dark hair tied back, a scar through one brow, a travel-worn blue cloak"></textarea>
+                  </div>
+                  <div class="cr-field" data-field="voice_hint">
+                    <div class="cr-label"><label for="cr-voice-hint">Voice</label><span class="cr-sub">how they sound</span><button type="button" class="cr-wand" data-write="voice_hint" aria-label="Write their voice for me"><svg class="ic" aria-hidden="true"><use href="#ic-spark"/></svg><span>Write for me</span></button></div>
+                    <input type="text" id="cr-voice-hint" maxlength="80" autocomplete="off" placeholder="low, warm baritone with a slight rasp" />
+                    <div class="cr-voice-pick hidden" id="cr-voice-pick"><label for="cr-voice" class="sr-only">Read-aloud voice</label><select id="cr-voice"></select><button type="button" class="ghost" id="cr-voice-play">Hear it</button></div>
+                  </div>
+                  <div class="cr-field">
+                    <label for="cr-world">World</label>
+                    <select id="cr-world"></select>
+                  </div>
+                  <div class="cr-field" data-field="tags">
+                    <div class="cr-label"><label for="cr-tags">Tags</label><span class="cr-sub">separate with commas</span><button type="button" class="cr-wand" data-write="tags" aria-label="Write tags for me"><svg class="ic" aria-hidden="true"><use href="#ic-spark"/></svg><span>Write for me</span></button></div>
+                    <input type="text" id="cr-tags" maxlength="120" autocomplete="off" placeholder="fantasy, slow burn, protective" />
+                  </div>
+                  <h3 class="cr-adv-h">Advanced</h3>
+                  <div class="cr-field" data-field="example_dialogue">
+                    <div class="cr-label"><label for="cr-example">Example dialogue</label><button type="button" class="cr-wand" data-write="example_dialogue" aria-label="Write example dialogue for me"><svg class="ic" aria-hidden="true"><use href="#ic-spark"/></svg><span>Write for me</span></button></div>
+                    <textarea id="cr-example" class="cr-mono" rows="4" maxlength="1500" placeholder="{{user}}: ...&#10;{{char}}: ..."></textarea>
+                  </div>
+                  <div class="cr-field" data-field="extra_notes">
+                    <div class="cr-label"><label for="cr-notes">Private notes</label><span class="cr-sub">only the storyteller sees these</span><button type="button" class="cr-wand" data-write="extra_notes" aria-label="Write private notes for me"><svg class="ic" aria-hidden="true"><use href="#ic-spark"/></svg><span>Write for me</span></button></div>
+                    <textarea id="cr-notes" rows="3" maxlength="800"></textarea>
+                  </div>
+                </div>
+              </details>
+            </div>
+
+            <aside class="creator-preview" aria-labelledby="cr-pv-h">
+              <h2 id="cr-pv-h">Live preview</h2>
+              <div class="cr-portrait" id="cr-portrait"></div>
+              <div class="cr-portrait-acts">
+                <button type="button" class="link-btn" id="cr-paint"><svg class="ic" aria-hidden="true"><use href="#ic-refresh"/></svg><span>Generate another portrait</span></button>
+                <button type="button" class="link-btn" id="cr-upload" aria-label="Upload your own picture">Upload</button>
+              </div>
+              <p class="cr-portrait-msg" id="cr-portrait-msg" role="status"></p>
+              <h3 class="cr-pv-name" id="cr-pv-name"></h3>
+              <p class="cr-pv-tag" id="cr-pv-tag"></p>
+              <div class="cr-pv-tags" id="cr-pv-tags"></div>
+              <div class="cr-pv-greet" id="cr-pv-greet"></div>
+            </aside>
+          </div>
+          <div class="creator-bar">
+            <button type="button" class="link-btn" id="cr-reset">Start over</button>
+            <span class="cr-msg">
+              <span class="cr-error hidden" id="cr-error" role="alert"></span>
+              <span class="cr-status" id="cr-status" role="status" aria-live="polite"></span>
+            </span>
+            <span class="page-head-sp"></span>
+            <button type="button" class="ghost" id="cr-full" title="Creates them now, then opens every field">Open full editor</button>
+            <button type="button" class="primary" id="cr-save">Create character</button>
+          </div>
+          <input type="file" id="cr-file" accept="image/png,image/jpeg,image/webp" hidden />
+        </div>
+      </section>
+
       <section class="page hidden" data-page="characters" id="page-characters" aria-labelledby="h-characters">
         <div class="page-wrap">
           <header class="page-head"><h1 id="h-characters">Characters</h1><span class="page-head-sp"></span>
@@ -531,6 +647,10 @@
         </label>
       </div>
       <label class="field">
+        <span>Tagline <em>(the one line on their card)</em></span>
+        <input id="c-tagline" type="text" maxlength="140" placeholder="e.g. Your devoted knight · protective, thoughtful" />
+      </label>
+      <label class="field">
         <span>World <em>(optional — group this character into one of your worlds)</em></span>
         <input id="c-world" type="text" list="world-options" placeholder="e.g. The Reach" />
       </label>
@@ -589,6 +709,8 @@
           <label class="field" style="flex:1"><span>Age</span><input id="c-age" type="text" /></label>
           <label class="field" style="flex:1"><span>Gender</span><input id="c-gender" type="text" /></label>
         </div>
+        <label class="field"><span>Looks <em>(what they look like — portraits paint this)</em></span><input id="c-appearance" type="text" maxlength="400" /></label>
+        <label class="field"><span>Tags <em>(comma-separated — genre, mood)</em></span><input id="c-tags" type="text" maxlength="160" /></label>
         <div class="row">
           <label class="field" style="flex:1">
             <span>Character type <em>(how much to feature them)</em></span>

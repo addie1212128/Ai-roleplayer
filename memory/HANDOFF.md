@@ -3,6 +3,39 @@
 LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod via the
 SSH tunnel, built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## Shipped 2026-12-23 — ONE-SENTENCE CHARACTER CREATOR (NOT deployed yet — VPS pull + restart)
+The spec's "Create a character" screen, replacing the long modal for new characters: `#/create`
+(static/index.html `#page-create`; app.js `renderCreator` / `bindCreator` / `creatorDraft` /
+`creatorWrite` / `creatorPaint` / `creatorSave`; style.css "one-sentence character creator").
+- **Describe › Review › Polish.** One sentence (+ "Try:" idea chips, Ctrl+Enter) → "Write everything for
+  me" drafts name, tagline, looks, age/gender/pronouns, profile, personality, scenario, 3 greetings,
+  tags, a voice description and an emoji; then a preview portrait is painted if images are on. Every
+  field has "Write for me" (+ Undo until edited); greetings page ‹ › with add/remove (max 6). The
+  folded details hold Profile, Personality, Where stories start, Age/Gender/Pronouns, Looks, Voice
+  (+ library voice picker when the TTS server has voices), World, Tags, Advanced (example dialogue,
+  private notes). Live preview = the card (portrait, name, tagline, tags) + the greeting bubble;
+  sticky on desktop, a compact card on top under 1040px. Sticky bottom bar: Start over (Undo),
+  messages, Open full editor (creates, then opens the modal), Create character → their profile.
+- **Draft kept** in localStorage `rp-creator:<user id>` (text only; the portrait stays in memory).
+- **Entry points** now all open the creator: Characters › Create, Home › Add New Character, ⌘K "New
+  character", the empty-state + new-story-picker CTAs (`openCreator()`). Editing still uses the modal.
+- **Backend** app/creator.py (prompts, `clean_draft`/`clean_field`, `concept_problem`) + main.py
+  `POST /api/creator/draft`, `/api/creator/field` (fields: name, tagline, greeting, appearance,
+  description, personality, scenario, example_dialogue, tags, voice_hint, extra_notes),
+  `/api/creator/portrait` (house style via `_guarded_png`, image rate limit; 503 without images, 403
+  while held). Adults only, three layers: concepts describing a minor are refused before the model
+  sees them; every prompt carries the adult rule; drafts/fields failing `safety.check_character` are
+  withheld (502). An under-18 age from the model is dropped. "I'm 15" in the sentence → `_minor_signal`
+  (where "creator"), once — not again on every field write; response `age_hold` → `showAgeHold()`.
+- **Saves keep unsent fields** (`update_character`): a PUT that doesn't send a field keeps the stored
+  value (sending it empty still clears). Before, the full editor wiped anything it didn't know
+  (imported tags, avatar_v, art bookkeeping) — and would have wiped the creator's tagline/tags/looks.
+- **New character fields**: `tagline` (cards + profile already read it), `appearance` (now in the
+  prompt as "Appearance:", portraits paint it), `tags` (list), voice description → `speech_style`.
+  Full editor gained Tagline, Looks and Tags inputs. `safety._CHAR_TEXT_FIELDS` + appearance,
+  speech_style; `_char_text` also scans tags.
+- Tests: selftest `test_creator` (49 checks; 877 total), browser suite creator section (131 total).
+
 ## Shipped 2026-12-23 — BROWSER TESTS PORTED TO THE REDESIGN (LIVE; CI all 5 jobs green on 2fec5ab)
 tests/browser_test.py had failed since redesign step 1 (it drove the old sidebar), so the CI "Headless
 browser test" job was red for steps 1-6. Ported to the new pages: 114 checks (was 111), every old

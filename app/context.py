@@ -151,7 +151,7 @@ def _pov_line(pov: str) -> str:
 # Structured, three-tier profile fields (SimsChat-style). Only non-empty ones
 # are rendered, so characters stay simple unless the author fills them in.
 _PROFILE_FIELDS = [
-    ("Age", "age"), ("Gender", "gender"), ("Pronouns", "pronouns"),
+    ("Age", "age"), ("Gender", "gender"), ("Pronouns", "pronouns"), ("Appearance", "appearance"),
     ("Role", "role"), ("Character type", "character_type"), ("Also known as", "aliases"),
     ("Career", "career"), ("Aspiration", "aspiration"),
     ("Traits", "traits"), ("Skills", "skills"),

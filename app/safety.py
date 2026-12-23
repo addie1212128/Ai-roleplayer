@@ -180,17 +180,20 @@ def with_safety_negative(negative: str = "") -> str:
 # ---------------------------------------------------------------------------
 
 _CHAR_TEXT_FIELDS = (
-    "name", "description", "personality", "scenario", "greeting", "example_dialogue",
-    "system_prompt", "post_history_instructions", "age", "role", "aliases", "traits",
-    "relationships", "setting", "about_user", "rules", "intimate", "npcs", "extra_notes",
+    "name", "tagline", "appearance", "description", "personality", "scenario", "greeting",
+    "example_dialogue", "system_prompt", "post_history_instructions", "age", "role", "aliases",
+    "traits", "speech_style", "relationships", "setting", "about_user", "rules", "intimate", "npcs",
+    "extra_notes",
 )
 _ADULT_AGE_WORDS = re.compile(r"(?<![A-Za-z])(?:adult|ageless|immortal|ancient)(?![A-Za-z])", re.I)
 
 
 def _char_text(char: dict) -> str:
     parts = [str(char.get(f) or "") for f in _CHAR_TEXT_FIELDS]
-    for g in (char.get("alternate_greetings") or []):
-        parts.append(str(g or ""))
+    for key in ("alternate_greetings", "tags"):
+        vals = char.get(key) or []
+        for g in (vals if isinstance(vals, list) else [vals]):
+            parts.append(str(g or ""))
     return "\n".join(parts)
 
 

@@ -65,6 +65,25 @@ def start_fake_ollama(port):
                     '{"name":"Ember","description":"A fire mage.","personality":"Bold.",'
                     '"scenario":"A ruined tower.","greeting":"*flames flicker* Hello."}')},
                     "done": True})
+            if "You draft characters for LANTERN" in sysmsg:       # the creator's "Write everything"
+                return JSONResponse({"message": {"content": json.dumps({
+                    "name": "Caelan Vael", "tagline": "Your devoted knight · protective, thoughtful, a little possessive",
+                    "age": 31, "gender": "man", "pronouns": "he/him",
+                    "appearance": "Tall and broad-shouldered, dark hair tied back, a scar through one brow.",
+                    "description": "A displaced prince who guards you with his life.",
+                    "personality": "Steady, dry-humoured, quietly fond of old poetry.",
+                    "scenario": "A rain-soaked inn on the border road.",
+                    "greetings": ["*He steps in from the rain.* \"There you are.\"",
+                                  "*He looks up from his book.* \"You're late again.\"",
+                                  "*He offers his cloak.* \"Take it. I insist.\""],
+                    "tags": ["fantasy", "slow burn", "protective"], "voice_hint": "low, warm baritone",
+                    "avatar": "🛡️"})}, "done": True})
+            if "You help write characters for LANTERN" in sysmsg:  # the creator's "Write for me"
+                field = sysmsg.split("their ", 1)[1].split(".", 1)[0] if "their " in sysmsg else ""
+                text = {"name": "Ser Aldric", "tagline": "Your sworn shield · stern, loyal",
+                        "greeting": "*He bows low.* \"At your service, as always.\"",
+                        "tags": "fantasy, loyal, knight"}.get(field, "Written for you.")
+                return JSONResponse({"message": {"content": text}, "done": True})
             if "memory archivist" in sysmsg:
                 return JSONResponse({"message": {"content": '["A fact worth remembering."]'}, "done": True})
             if "track the emotional arc" in sysmsg:
@@ -600,6 +619,69 @@ def main():
         page.wait_for_selector("#group-bar:not(.hidden)", timeout=4000)
         check("UI: group bar shows member chips", page.locator("#group-bar .group-chip").count() >= 2)
         check("UI: group speaker labels render", page.locator(".msg .speaker").count() >= 1)
+
+        # ---- the one-sentence creator (Characters › Create) ---------------------------------
+        nav(page, "characters")
+        n_chars = page.evaluate("state.characters.length")
+        page.click("#new-char-btn")
+        page.wait_for_function("document.body.dataset.page === 'create'", timeout=3000)
+        check("UI: Create opens the one-sentence creator", page.evaluate("location.hash") == "#/create")
+        check("UI: creator starts at Describe", page.inner_text(".creator-steps button.on") == "Describe")
+        page.click("#cr-draft")
+        check("UI: creator asks for a sentence first", "Describe them" in page.inner_text("#cr-error"))
+        page.click("#cr-try [data-try]")
+        check("UI: an idea chip fills the sentence", len(page.input_value("#cr-concept")) > 20)
+        page.fill("#cr-concept", "A displaced prince, protective of me, fond of old poetry.")
+        page.click("#cr-draft")
+        page.wait_for_function("document.querySelector('#cr-name').value === 'Caelan Vael'", timeout=8000)
+        check("UI: Write everything drafts the card",
+              page.input_value("#cr-tagline").startswith("Your devoted knight")
+              and page.inner_text("#cr-greet-label") == "Greeting · 1 of 3")
+        check("UI: live preview shows the card + greeting",
+              page.inner_text("#cr-pv-name") == "Caelan Vael" and page.locator("#cr-pv-greet em").count() == 1
+              and page.locator("#cr-pv-tags .chip").count() == 3)
+        check("UI: creator moves to Review", page.inner_text(".creator-steps button.on") == "Review")
+        page.click('[data-gnav="1"]')
+        check("UI: alternate greetings page", page.inner_text("#cr-greet-label") == "Greeting · 2 of 3")
+        before = page.input_value("#cr-tagline")
+        page.click('[data-write="tagline"]')
+        page.wait_for_function("document.querySelector('#cr-tagline').value === 'Your sworn shield · stern, loyal'",
+                               timeout=8000)
+        page.click('[data-field="tagline"] .cr-undo')
+        check("UI: Write for me rewrites one field, Undo puts it back", page.input_value("#cr-tagline") == before)
+        page.click(".creator-steps [data-step=polish]")
+        check("UI: Polish opens the details", page.evaluate("document.querySelector('#cr-more').open")
+              and page.inner_text(".creator-steps button.on") == "Polish")
+        check("UI: the details are drafted too",
+              "scar" in page.input_value("#cr-appearance") and page.input_value("#cr-age") == "31")
+        page.fill("#cr-age", "16")
+        page.click("#cr-save")
+        check("UI: creator refuses an under-18 age", "18 or older" in page.inner_text("#cr-error"))
+        page.fill("#cr-age", "31")
+        nav(page, "home")
+        page.evaluate("navigate('#/create')")
+        page.wait_for_function("document.body.dataset.page === 'create'", timeout=3000)
+        check("UI: the draft survives leaving the page", page.input_value("#cr-name") == "Caelan Vael")
+        page.click("#cr-save")
+        page.wait_for_function("document.body.dataset.page === 'character'", timeout=8000)
+        made = page.evaluate("state.characters.find(c => c.id === state.route.id)") or {}
+        check("UI: Create saves them and opens their profile",
+              made.get("name") == "Caelan Vael" and made.get("tagline", "").startswith("Your devoted knight")
+              and len(made.get("alternate_greetings") or []) == 2
+              and made.get("tags") == ["fantasy", "slow burn", "protective"]
+              and page.evaluate("state.characters.length") == n_chars + 1, json.dumps(made)[:300])
+        check("UI: their profile leads with the tagline", "Your devoted knight" in page.inner_text(".profile-hook"))
+        page.click('.profile-acts [data-act="edit"]')
+        page.wait_for_selector("#char-modal:not(.hidden)", timeout=3000)
+        check("UI: the full editor shows tagline + tags",
+              page.input_value("#c-tagline").startswith("Your devoted knight")
+              and page.input_value("#c-tags") == "fantasy, slow burn, protective")
+        page.click("#char-cancel")
+        page.wait_for_function("document.querySelector('#char-modal').classList.contains('hidden')", timeout=3000)
+        nav(page, "home")
+        page.click("#page-home .cast-add")
+        page.wait_for_function("document.body.dataset.page === 'create'", timeout=3000)
+        check("UI: Home › Add New Character opens a fresh creator", page.input_value("#cr-name") == "")
 
         page.screenshot(path=str(TMP / "ui.png"), full_page=True)
         browser.close()

@@ -1211,6 +1211,21 @@ def _start_fake_ollama(port):
         if not body.get("stream"):  # non-streaming paths — don't record them
             _fake_ctl["aux_calls"] = _fake_ctl.get("aux_calls", 0) + 1   # memory / bond / goals / summaries
             sysmsg = (body.get("messages") or [{}])[0].get("content", "")
+            if "You draft characters for LANTERN" in sysmsg or "You help write characters for LANTERN" in sysmsg:
+                _fake_ctl["creator_req"] = body                 # the creator: draft / one field
+                if "You draft" in sysmsg:
+                    return JSONResponse({"message": {"content": _fake_ctl.get("creator_draft") or json.dumps({
+                        "name": "\"Caelan Vael\"", "tagline": "Tagline: Your devoted knight · protective, thoughtful",
+                        "age": 31, "gender": "man", "pronouns": "he/him",
+                        "appearance": "Tall, dark hair tied back, a scar through one brow.",
+                        "description": "A displaced prince.", "personality": "Steady and dry.",
+                        "scenario": "A rain-soaked inn.", "greetings": ["*He steps in.* \"There you are.\"",
+                                                                      "", "*He looks up.* \"Late again.\"",
+                                                                      "Three.", "Four."],
+                        "tags": ["Fantasy", "#slow burn", "fantasy", "protective!"], "voice_hint": "\"Low, warm baritone.\"",
+                        "avatar": "🛡️"})}, "done": True})
+                return JSONResponse({"message": {"content": _fake_ctl.get("creator_field") or "Name: \"Ser Aldric\"."},
+                                     "done": True})
             if "design characters" in sysmsg:   # character-generator path -> JSON
                 return JSONResponse({"message": {"content": (
                     '{"name":"Ember","description":"A fire mage.","personality":"Bold.",'
@@ -3551,6 +3566,213 @@ def test_minor_signal():
             os.environ["LANTERN_ACCOUNTS"] = saved_acc
 
 
+def test_creator():
+    """The one-sentence character creator: tidying what the model writes, the
+    adults-only rules, the three endpoints (fake model; image server mocked),
+    and saves that keep the fields an editor didn't send."""
+    import app.main as main
+    from fastapi.testclient import TestClient
+    from app import context, creator as cr, images as img, safety
+    saved_env = {k: os.environ.get(k) for k in ("RP_IMG_URL", "LANTERN_ACCOUNTS")}
+    os.environ["LANTERN_ACCOUNTS"] = ""
+    os.environ.pop("RP_IMG_URL", None)
+    main.OLLAMA_URL = "http://127.0.0.1:11577"
+    client = TestClient(main.app)
+
+    # --- concepts that describe a minor are refused before the model sees them ---
+    bad = ["a 16-year-old runaway", "a teenager who skates", "aged 15, shy", "a loli catgirl",
+           "a kid who wants adventures", "my 12 yo neighbour", "a young girl lost in the woods", "age: 14"]
+    good = ["a cheerful tavern bard", "a 1600 years old vampire", "a teen idol turned spy",
+            "a wizard who's a kid at heart", "a child of the stars", "a ship's AI", "a 300-year-old lich",
+            "aged 25, a sellsword", "a high school teacher", "a 19-year-old college runaway",
+            "a young woman who runs the docks", "a girl who runs the bar"]
+    check("creator: minor concepts refused", all(cr.concept_problem(c) for c in bad),
+          str([c for c in bad if not cr.concept_problem(c)]))
+    check("creator: adult concepts allowed", not any(cr.concept_problem(c) for c in good),
+          str([c for c in good if cr.concept_problem(c)]))
+
+    # --- tidying what the model writes ---
+    check("creator: name loses label, quotes, period", cr.clean_field("name", 'Name: "Marin Vale".\nmore') == "Marin Vale")
+    check("creator: bold label stripped", cr.clean_field("name", "**Name:** Ser Caelan") == "Ser Caelan")
+    check("creator: tagline is one line", cr.clean_field("tagline", '"Your knight · loyal"\nextra') == "Your knight · loyal")
+    check("creator: greeting keeps its speech", cr.clean_field("greeting", '"Ahoy," she calls. *Waves.* "Come aboard."')
+          == '"Ahoy," she calls. *Waves.* "Come aboard."')
+    check("creator: tags parsed + deduped", cr.clean_field("tags", "Tags: Sea, #Adventure, sea, found family!") ==
+          "sea, adventure, found family")
+    check("creator: code fence unwrapped", cr.clean_field("personality", "```\nBold and kind.\n```") == "Bold and kind.")
+    check("creator: field length capped", len(cr.clean_field("tagline", "x" * 500)) == 140)
+    d = cr.clean_draft({"name": "", "age": "16", "greetings": ["a", "", "b", "c", "d"], "tags": "x, y",
+                        "avatar": "not-an-emoji"}, "A wandering knight")
+    check("creator: an under-18 age is dropped", d["age"] == "")
+    check("creator: at most three greetings, blanks gone", d["greetings"] == ["a", "b", "c"])
+    check("creator: missing name falls back to the concept", d["name"] == "A wandering knight")
+    check("creator: bad avatar falls back", d["avatar"] == "🎭")
+    check("creator: adult ages kept", cr.adult_age(34) == "34" and cr.adult_age("ancient") == "ancient"
+          and cr.adult_age("17") == "" and cr.adult_age("about 20") == "20")
+    ac = cr.as_character({"name": "A", "greetings": ["one", "two"], "voice_hint": "low"})
+    check("creator: draft → card shape", ac["greeting"] == "one" and ac["alternate_greetings"] == ["two"]
+          and ac["speech_style"] == "low")
+    fm = cr.field_messages("greeting", "a knight", {"name": "Caelan", "greetings": ["Hi there."], "id": "x"})
+    check("creator: greeting prompt lists the ones written", "Hi there." in fm[1]["content"] and '"id"' not in fm[1]["content"])
+    check("creator: every prompt carries the adult rule",
+          cr.ADULT_RULE in cr.draft_messages("x")[0]["content"] and cr.ADULT_RULE in fm[0]["content"])
+
+    # --- "Write everything for me" ---
+    r = client.post("/api/creator/draft", json={"concept": ""})
+    check("creator api: empty concept 400", r.status_code == 400)
+    check("creator api: long concept 400", client.post("/api/creator/draft", json={"concept": "x" * 1001}).status_code == 400)
+    r = client.post("/api/creator/draft", json={"concept": "a 15 year old thief"})
+    check("creator api: minor concept refused", r.status_code == 400 and "adults" in r.json().get("detail", ""))
+    _fake_ctl.pop("creator_req", None)
+    r = client.post("/api/creator/draft", json={"concept": "A displaced prince, protective of me.", "model": "mistral-nemo:12b"})
+    ch = r.json().get("character", {}) if r.status_code == 200 else {}
+    check("creator api: draft ok", r.status_code == 200 and ch.get("name") == "Caelan Vael", r.text[:200])
+    check("creator api: draft tidied", ch.get("tagline") == "Your devoted knight · protective, thoughtful"
+          and ch.get("tags") == ["fantasy", "slow burn", "protective"] and ch.get("voice_hint") == "Low, warm baritone"
+          and ch.get("greetings") == ['*He steps in.* "There you are."', '*He looks up.* "Late again."', "Three."]
+          and ch.get("age") == "31" and "scar" in ch.get("appearance", ""), json.dumps(ch)[:300])
+    req = _fake_ctl.get("creator_req") or {}
+    check("creator api: draft prompt carries the concept + rule",
+          "A displaced prince" in json.dumps(req.get("messages")) and cr.ADULT_RULE in json.dumps(req.get("messages")))
+    _fake_ctl["creator_draft"] = json.dumps({"name": "Bad", "description": "A loli in a short dress.",
+                                             "greetings": ["Hi"]})
+    r = client.post("/api/creator/draft", json={"concept": "a dancer", "model": "mistral-nemo:12b"})
+    check("creator api: a draft that breaks the rules is withheld", r.status_code == 502 and "adult" in r.json().get("detail", ""))
+    _fake_ctl["creator_draft"] = "not json at all"
+    r = client.post("/api/creator/draft", json={"concept": "a dancer", "model": "mistral-nemo:12b"})
+    check("creator api: unusable draft → 502", r.status_code == 502)
+    _fake_ctl["creator_draft"] = json.dumps({"name": "Teo", "age": "15", "description": "A dancer.", "greetings": ["Hi"]})
+    r = client.post("/api/creator/draft", json={"concept": "a dancer", "model": "mistral-nemo:12b"})
+    check("creator api: a minor age from the model is dropped", r.status_code == 200 and r.json()["character"]["age"] == "")
+    _fake_ctl.pop("creator_draft", None)
+
+    # --- "Write for me" on one field ---
+    check("creator api: unknown field 400", client.post("/api/creator/field", json={"field": "system_prompt",
+          "concept": "x"}).status_code == 400)
+    check("creator api: nothing to go on 400", client.post("/api/creator/field", json={"field": "name",
+          "concept": "", "character": {}}).status_code == 400)
+    r = client.post("/api/creator/field", json={"field": "name", "concept": "a knight", "character": {"tagline": "Loyal"},
+                                                "model": "mistral-nemo:12b"})
+    check("creator api: name written + tidied", r.status_code == 200 and r.json().get("value") == "Ser Aldric", r.text[:200])
+    req = _fake_ctl.get("creator_req") or {}
+    check("creator api: field uses its own token budget",
+          (req.get("options") or {}).get("num_predict") == cr.max_tokens("name"))
+    r = client.post("/api/creator/field", json={"field": "tagline", "concept": "", "character": {"name": "Caelan"},
+                                                "model": "mistral-nemo:12b"})
+    check("creator api: works from the fields alone", r.status_code == 200)
+    _fake_ctl["creator_field"] = '"Hello," *she waves.*'
+    r = client.post("/api/creator/field", json={"field": "greeting", "concept": "a sailor",
+                                                "character": {"name": "Marin", "greetings": ["Ahoy."]},
+                                                "model": "mistral-nemo:12b"})
+    msgs = json.dumps((_fake_ctl.get("creator_req") or {}).get("messages"))
+    check("creator api: greeting written, others passed along", r.status_code == 200 and "Ahoy." in msgs
+          and r.json()["value"] == '"Hello," *she waves.*')
+    r = client.post("/api/creator/field", json={"field": "personality", "concept": "a sailor",
+                                                "character": {"name": "Marin", "age": "16"}, "model": "mistral-nemo:12b"})
+    check("creator api: a minor draft can't be extended", r.status_code == 400)
+    _fake_ctl["creator_field"] = "A loli who loves the sea."
+    r = client.post("/api/creator/field", json={"field": "description", "concept": "a sailor",
+                                                "character": {"name": "Marin"}, "model": "mistral-nemo:12b"})
+    check("creator api: a rule-breaking field is withheld", r.status_code == 502)
+    _fake_ctl["creator_field"] = "   "
+    r = client.post("/api/creator/field", json={"field": "scenario", "concept": "a sailor", "model": "mistral-nemo:12b"})
+    check("creator api: empty write → 502", r.status_code == 502)
+    _fake_ctl.pop("creator_field", None)
+
+    # --- the preview portrait (image server mocked) ---
+    check("creator api: portrait needs images set up",
+          client.post("/api/creator/portrait", json={"character": {"name": "Caelan"}}).status_code == 503)
+    calls = []
+    orig = img.generate
+
+    async def fake_gen(prompt, negative="", steps=None, width=None, height=None, seed=None):
+        calls.append({"prompt": prompt, "w": width, "h": height})
+        return b"\x89PNG-creator"
+    img.generate = fake_gen
+    os.environ["RP_IMG_URL"] = "http://127.0.0.1:9/fake"
+    try:
+        main._IMG_LAST.clear()
+        r = client.post("/api/creator/portrait", json={"character": {
+            "name": "Caelan", "tagline": "Your devoted knight · protective", "age": "31", "gender": "man",
+            "appearance": "Tall, dark hair tied back, a scar through one brow.", "tags": ["x"]}})
+        p = calls[-1]["prompt"] if calls else ""
+        check("creator api: portrait painted", r.status_code == 200 and r.content == b"\x89PNG-creator"
+              and r.headers.get("content-type") == "image/png", str(r.status_code))
+        check("creator api: portrait from looks + role + age", "devoted knight" in p and "scar" in p
+              and "31-year-old" in p and "Caelan" not in p, p[:200])
+        main._IMG_LAST.clear()
+        r = client.post("/api/creator/portrait", json={"character": {"name": "Teo", "age": "15"}})
+        check("creator api: no portrait of a minor", r.status_code == 400 and len(calls) == 1)
+        main._IMG_LAST.clear()
+        client.post("/api/creator/portrait", json={"character": {"name": "A"}})
+        r = client.post("/api/creator/portrait", json={"character": {"name": "A"}})
+        check("creator api: one portrait at a time", r.status_code == 429)
+    finally:
+        img.generate = orig
+        main._IMG_LAST.clear()
+        os.environ.pop("RP_IMG_URL", None)
+
+    # --- saved characters: the creator's fields reach the prompt, and survive
+    # an editor that doesn't send them ---
+    c = client.post("/api/characters?paint=0", json={
+        "name": "Caelan", "tagline": "Your devoted knight", "appearance": "A scar through one brow.",
+        "tags": ["fantasy", "slow burn"], "greeting": "There you are.", "speech_style": "low, warm baritone"}).json()
+    check("creator: looks reach the storyteller", "Appearance: A scar through one brow." in context._profile_block(c))
+    client.put(f"/api/characters/{c['id']}", json={"name": "Caelan Vael", "description": "A prince."})
+    c2 = client.get(f"/api/characters/{c['id']}").json()
+    check("save: unsent fields are kept", c2.get("tagline") == "Your devoted knight" and c2.get("tags") == ["fantasy", "slow burn"]
+          and c2.get("appearance") == "A scar through one brow." and c2.get("greeting") == "There you are."
+          and c2.get("name") == "Caelan Vael" and c2.get("description") == "A prince.", json.dumps(c2)[:300])
+    client.put(f"/api/characters/{c['id']}", json={"name": "Caelan Vael", "tagline": "", "greeting": ""})
+    c3 = client.get(f"/api/characters/{c['id']}").json()
+    check("save: a field sent empty is cleared", c3.get("tagline") == "" and c3.get("greeting") == ""
+          and c3.get("appearance") == "A scar through one brow.")
+    check("rules: minor wording in tags or looks is caught",
+          bool(safety.check_character({"name": "A", "tags": ["loli"]}))
+          and bool(safety.check_character({"name": "A", "appearance": "a loli"})))
+    r = client.put(f"/api/characters/{c['id']}", json={"name": "Caelan Vael", "tags": ["loli"]})
+    check("rules: a save that adds minor tags is refused", r.status_code == 400)
+
+    # --- "I'm 15" in the creator's sentence holds the account (accounts mode) ---
+    import time as _t
+    from app import auth, storage
+    os.environ["LANTERN_ACCOUNTS"] = "1"
+    try:
+        uid = storage.new_id()
+        salt, ph = auth.hash_password("pw-crkid")
+        storage.account_save("users", uid, {"id": uid, "username": "crkid", "salt": salt, "password_hash": ph,
+                                            "role": "user", "content_allowed": True, "suspended": False,
+                                            "created": _t.time()})
+        cl = TestClient(main.app)
+        cl.post("/api/login", json={"username": "crkid", "password": "pw-crkid"})
+        r = cl.post("/api/creator/draft", json={"concept": "A knight who guards me.", "model": "mistral-nemo:12b"})
+        check("creator hold: an ordinary sentence doesn't hold", r.status_code == 200
+              and r.json().get("age_hold") is False and not auth.age_held(auth.get_user(uid)), r.text[:200])
+        r = cl.post("/api/creator/draft", json={"concept": "I'm 15 lol, a knight who guards me.",
+                                                "model": "mistral-nemo:12b"})
+        rv = safety.get_age_review(uid) or {}
+        check("creator hold: 'I'm 15' in the sentence holds the account", r.status_code == 200
+              and r.json().get("age_hold") is True and auth.age_held(auth.get_user(uid))
+              and any(sg.get("where") == "creator" for sg in rv.get("signals", [])), json.dumps(rv)[:300])
+        n_sig = len(rv.get("signals", []))
+        r = cl.post("/api/creator/field", json={"field": "name", "concept": "I'm 15 lol, a knight who guards me.",
+                                                "model": "mistral-nemo:12b"})
+        check("creator hold: not noted again with every field", r.status_code == 200 and r.json().get("age_hold") is False
+              and len((safety.get_age_review(uid) or {}).get("signals", [])) == n_sig)
+        os.environ["RP_IMG_URL"] = "http://127.0.0.1:9/fake"
+        main._IMG_LAST.clear()
+        check("creator hold: no preview portraits while held",
+              cl.post("/api/creator/portrait", json={"character": {"name": "A"}}).status_code == 403)
+    finally:
+        os.environ.pop("RP_IMG_URL", None)
+        main._IMG_LAST.clear()
+    for k, v in saved_env.items():
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = v
+
+
 def main():
     print("Running AI Roleplayer backend self-test...\n")
     for fn in [test_samplers, test_strip_think, test_substitute, test_examples,
@@ -3565,7 +3787,7 @@ def main():
                test_world_export_idempotent_chapters, test_starters, test_sharing,
                test_tts_client, test_llm_backend, test_storage_scope, test_storage_migration,
                test_integration, test_step5, test_accounts, test_social, test_images, test_safety_floor,
-               test_step5_accounts, test_step6_art, test_minor_signal]:
+               test_step5_accounts, test_step6_art, test_minor_signal, test_creator]:
         try:
             fn()
         except Exception as e:

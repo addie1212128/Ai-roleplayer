@@ -28,7 +28,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 
-from . import auth, cards, chapters, context, houseart, images, llm, memory, objectives, rag, recall, relationship, safety, sharing, social, starters, storage, tts, userprefs, vault, worldvault
+from . import auth, cards, chapters, context, creator, houseart, images, llm, memory, objectives, rag, recall, relationship, safety, sharing, social, starters, storage, tts, userprefs, vault, worldvault
 from .samplers import DEFAULTS, build_options, pick_sampler_fields, preset_for
 
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
@@ -1357,6 +1357,120 @@ async def generate_character(req: GenCharReq):
     return {"ok": True, "character": fields}
 
 
+
+# --- the one-sentence character creator (Describe › Review › Polish) ------------
+
+class CreatorDraftReq(BaseModel):
+    concept: str
+    model: str = ""
+
+
+class CreatorFieldReq(BaseModel):
+    field: str
+    concept: str = ""
+    character: dict = {}
+    model: str = ""
+
+
+class CreatorPortraitReq(BaseModel):
+    character: dict = {}
+
+
+_CREATOR_RULES = ("That draft didn't follow LANTERN's rules (every character is an adult) — "
+                  "try again, or describe them differently.")
+
+
+def _creator_signal(concept: str) -> bool:
+    """The creator's sentence is the user's own words: an "I'm 15" there holds the
+    account just as it would in a chat. Once: not again with every field written."""
+    return bool(concept) and not _age_held() and _minor_signal(concept[:2000], "creator")
+
+
+def _creator_model(req_model: str) -> str:
+    model = locked_model() or (req_model or "").strip()
+    if not model:
+        raise HTTPException(400, "No model selected. Pick one first.")
+    return model
+
+
+@app.post("/api/creator/draft")
+async def creator_draft(req: CreatorDraftReq):
+    """'Write everything for me': a whole character from one sentence."""
+    if _rate_limited(storage.get_scope()):
+        raise HTTPException(429, "One moment — give it a few seconds.")
+    concept = (req.concept or "").strip()
+    if not concept:
+        raise HTTPException(400, "Describe them in a sentence first.")
+    if len(concept) > 1000:
+        raise HTTPException(400, "Keep it to a sentence or two (1,000 characters at most).")
+    held = _creator_signal(concept)
+    why = creator.concept_problem(concept)
+    if why:
+        raise HTTPException(400, why)
+    model = _creator_model(req.model)
+    options = {"temperature": 0.9, "num_predict": 1500, "num_ctx": 8192}
+    try:
+        out = await llm.complete_chat(creator.draft_messages(concept), options, model, OLLAMA_URL)
+    except Exception as e:
+        raise HTTPException(502, f"Could not reach the model backend ({e}).")
+    data = _extract_json(context.strip_think(out))
+    if not data:
+        raise HTTPException(502, "The model didn't return a usable character — try again.")
+    draft = creator.clean_draft(data, concept)
+    if safety.check_character(creator.as_character(draft)):
+        raise HTTPException(502, _CREATOR_RULES)
+    return {"ok": True, "character": draft, "age_hold": held}
+
+
+@app.post("/api/creator/field")
+async def creator_field(req: CreatorFieldReq):
+    """'Write for me' on one field, consistent with the rest of the draft."""
+    if _rate_limited(storage.get_scope()):
+        raise HTTPException(429, "One moment — give it a few seconds.")
+    field = (req.field or "").strip()
+    if field not in creator.FIELDS:
+        raise HTTPException(400, "That field can't be written for you.")
+    concept = (req.concept or "").strip()[:1000]
+    char = req.character if isinstance(req.character, dict) else {}
+    held = _creator_signal(concept)
+    why = creator.concept_problem(concept) or safety.check_character(
+        creator.as_character({**char, "greetings": char.get("greetings") or []}))
+    if why:
+        raise HTTPException(400, why)
+    if not concept and not any(str(v or "").strip() for v in char.values() if not isinstance(v, list)):
+        raise HTTPException(400, "Describe them in a sentence first, or fill in a field or two.")
+    model = _creator_model(req.model)
+    options = {"temperature": 0.9, "num_predict": creator.max_tokens(field), "num_ctx": 8192}
+    try:
+        out = await llm.complete_chat(creator.field_messages(field, concept, char), options, model, OLLAMA_URL)
+    except Exception as e:
+        raise HTTPException(502, f"Could not reach the model backend ({e}).")
+    value = creator.clean_field(field, context.strip_think(out))
+    if not value:
+        raise HTTPException(502, "The model came back empty — try again.")
+    probe = {"greetings": [value]} if field == "greeting" else {field: value}
+    if safety.check_character(creator.as_character(probe)):
+        raise HTTPException(502, _CREATOR_RULES)
+    return {"ok": True, "field": field, "value": value, "age_hold": held}
+
+
+@app.post("/api/creator/portrait")
+async def creator_portrait(req: CreatorPortraitReq, request: Request):
+    """A house-style portrait for a character that isn't saved yet (the creator's
+    live preview). The page uploads it as the avatar when the character is saved."""
+    _need_images()
+    uid, user = _image_user(request)
+    ch = {k: v for k, v in (req.character or {}).items() if isinstance(v, (str, int, float))}
+    if safety.check_character(creator.as_character({**ch, "greetings": []})):
+        raise HTTPException(400, creator.MINOR_CONCEPT)
+    if not ch.get("role") and ch.get("tagline"):
+        ch["role"] = str(ch["tagline"]).split("·")[0].strip()       # "Your devoted knight" → the subject
+    if _img_rate_limited(uid):
+        raise HTTPException(429, "One image at a time — give it a few seconds.")
+    w, h = houseart.PORTRAIT_SIZE
+    png = await _guarded_png(houseart.portrait_prompt(ch), houseart.NEGATIVE, user, w, h, kind="creator portrait")
+    return Response(content=png, media_type="image/png", headers={"Cache-Control": "no-store"})
+
 # --- chat ---------------------------------------------------------------------
 
 def _push_swipe_recall(m: dict, trace: Optional[dict], cap: int = 10) -> None:
@@ -1753,6 +1867,13 @@ async def update_character(cid: str, char: Character):
     # Preserve fields the profile form doesn't manage, so a profile/pin save can't
     # silently wipe the character's durable memories, pin, or avatar.
     existing = storage.get_character(cid) or {}
+    # A field this save didn't send at all keeps its stored value: an editor that
+    # doesn't know a field (the tagline, tags or looks the creator wrote, portrait
+    # and art bookkeeping) must not erase it. Sending a field empty still clears it.
+    sent = set(char.model_fields_set) | set((char.model_extra or {}).keys())
+    for k, v in existing.items():
+        if k not in sent and k not in ("id", "memories"):
+            data[k] = v
     # Memories are server-authoritative (owned by the memory endpoints + auto-capture).
     # The pin toggle re-sends the whole character it has loaded (extra="allow" keeps the
     # field), so a stale snapshot must never ride back over the stored bank.

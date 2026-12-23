@@ -2526,7 +2526,7 @@ function addCastCard() {
   b.className = "cast-card cast-add";
   b.innerHTML = `<span class="cast-plus">${_icon("plus")}</span><span class="cast-name">Add New Character</span>` +
     `<span class="cast-tag">Create a new companion for your stories.</span>`;
-  b.onclick = () => openCharModal(null);
+  b.onclick = () => openCreator();
   return b;
 }
 
@@ -2702,6 +2702,440 @@ async function renderProfileMemory(ch) {
     `<button type="button" class="ghost pm-open">${_icon("book")}Open memory${total ? ` · ${_fmtCount(total)}` : ""} ${_icon("arrow")}</button>`;
   body.querySelector(".pm-open").onclick = () => navigate("#/memory/" + encodeURIComponent(ch.id));
   sec.hidden = false;
+}
+
+// ---------- the one-sentence character creator (#/create) ----------
+// Describe › Review › Polish. One sentence drafts the whole character (name,
+// tagline, looks, three greetings, personality, tags, a voice) and a portrait
+// from the image server; every field has "Write for me"; the preview on the
+// right is their card and greeting as you type. The text of the draft survives
+// leaving the page (localStorage, per account); the portrait lives in memory.
+const CR_TRY = [
+  ["a cheerful tavern bard", "A cheerful tavern bard who knows every rumour in town and keeps writing songs about me."],
+  ["a rival who won't admit it", "A sharp-tongued rival from the academy who beats me at everything and won't admit they like me."],
+  ["a ship's AI", "The dry-witted AI of a long-haul starship, endlessly curious about its only human crew member: me."],
+  ["a grumpy dragon", "An ancient, grumpy dragon who lets me stay in their cave in exchange for stories."],
+  ["a night-shift detective", "A rumpled night-shift detective who drags me along on cases and hides a soft heart."],
+  ["a vampire noble", "A centuries-old vampire noble, impeccably polite, who has decided I'm interesting."],
+];
+// Text fields: draft key → input.
+const CR_INPUTS = {
+  concept: "#cr-concept", name: "#cr-name", tagline: "#cr-tagline", description: "#cr-description",
+  personality: "#cr-personality", scenario: "#cr-scenario", age: "#cr-age", gender: "#cr-gender",
+  pronouns: "#cr-pronouns", appearance: "#cr-appearance", voice_hint: "#cr-voice-hint", tags: "#cr-tags",
+  example_dialogue: "#cr-example", extra_notes: "#cr-notes",
+};
+const CR_DRAFTED = ["name", "tagline", "greeting", "appearance", "description", "personality", "scenario", "tags", "voice_hint"];
+let _cr = null, _crFor = "";      // the draft, and whose it is
+let _crPortrait = null;           // { url (data URL), b64, ext, source: "painted" | "upload" }
+let _crSaving = false;
+const _crBusy = new Set();        // fields being written; "all" while the whole draft is; "portrait"
+const _crUndo = {};               // field → value before its last "Write for me"
+let _crTry0 = Math.floor(Math.random() * CR_TRY.length);
+
+function _crBlank() {
+  return { concept: "", name: "", tagline: "", greetings: [""], gi: 0, description: "", personality: "", scenario: "",
+    age: "", gender: "", pronouns: "", appearance: "", voice_hint: "", voice_id: "", lorebook_id: "", tags: "",
+    example_dialogue: "", extra_notes: "", avatar: "🎭", seed: Math.random().toString(36).slice(2, 10) };
+}
+function _crKey() { return "rp-creator:" + ((state.me && (state.me.id || state.me.username)) || "local"); }
+function _crLoad() {
+  try {
+    const d = JSON.parse(localStorage.getItem(_crKey()) || "null");
+    if (d && typeof d === "object") {
+      const out = { ..._crBlank(), ...d };
+      for (const k of Object.keys(CR_INPUTS)) out[k] = String(out[k] == null ? "" : out[k]);
+      out.greetings = Array.isArray(d.greetings) && d.greetings.length ? d.greetings.slice(0, 6).map((g) => String(g || "")) : [""];
+      out.gi = Math.min(Math.max(0, d.gi | 0), out.greetings.length - 1);
+      return out;
+    }
+  } catch (e) { /* a corrupt draft starts fresh */ }
+  return _crBlank();
+}
+let _crSaveT = null;
+function _crPersist() {
+  clearTimeout(_crSaveT);
+  const key = _crKey(), snap = _cr;
+  _crSaveT = setTimeout(() => { try { localStorage.setItem(key, JSON.stringify(snap)); } catch (e) {} }, 250);
+}
+function _crForget() { clearTimeout(_crSaveT); try { localStorage.removeItem(_crKey()); } catch (e) {} }
+const _crGreeting = () => (_cr.greetings[_cr.gi] || "");
+function _crHasDraft(d = _cr) {
+  return !!(d && (d.name.trim() || d.tagline.trim() || d.greetings.some((g) => g.trim()) || d.description.trim() ||
+    d.personality.trim() || d.appearance.trim()));
+}
+function _crTags(d = _cr) { return String(d.tags || "").split(",").map((t) => t.trim()).filter(Boolean).slice(0, 8); }
+const _crCanPaint = () => !!state.imagesEnabled && !ageHeld();
+
+function renderCreator() {
+  const key = _crKey();
+  if (!_cr || _crFor !== key) { _cr = _crLoad(); _crFor = key; _crPortrait = null; for (const k in _crUndo) delete _crUndo[k]; }
+  const tryBox = $("#cr-try");
+  if (tryBox) {
+    const picks = [0, 1, 2].map((i) => CR_TRY[(_crTry0 + i) % CR_TRY.length]);
+    tryBox.innerHTML = `<span class="cr-try-lbl">Try:</span>` + picks.map(([label, full]) =>
+      `<button type="button" class="chip-btn" data-try="${escapeHtml(full)}">${escapeHtml(label)}</button>`).join("");
+    tryBox.querySelectorAll("[data-try]").forEach((b) => { b.onclick = () => {
+      const ta = $("#cr-concept"); ta.value = b.dataset.try; _cr.concept = ta.value; _crPersist(); ta.focus();
+      ta.setSelectionRange(ta.value.length, ta.value.length);
+    }; });
+  }
+  _crFillInputs();
+  _crFillWorlds();
+  _crFillVoices();
+  const more = $("#cr-more"); if (more) more.open = false;      // details stay folded
+  $("#cr-paint").classList.toggle("hidden", !_crCanPaint());
+  _crMsg("");
+  _crRenderPreview(); _crRenderPortrait(); _crRenderSteps(); _crRenderBusy();
+  for (const f of Object.keys(_crUndo)) _crRenderUndo(f);
+  // Ready to type, except on phones, where focus would throw the keyboard over the page.
+  if (!_crHasDraft() && !_cr.concept.trim() && !_isMobile()) setTimeout(() => { const c = $("#cr-concept"); if (c && document.body.dataset.page === "create") c.focus({ preventScroll: true }); }, 30);
+}
+function _crFillInputs() {
+  for (const [f, sel] of Object.entries(CR_INPUTS)) { const el = $(sel); if (el && el.value !== (_cr[f] || "")) el.value = _cr[f] || ""; }
+  _crRenderGreeting();
+}
+function _crFillWorlds() {
+  const sel = $("#cr-world"); if (!sel) return;
+  const books = state.lorebooks || [];
+  sel.innerHTML = `<option value="">${books.length ? "No world" : "No worlds yet — make one on the Worlds page"}</option>` +
+    books.map((b) => `<option value="${escapeHtml(b.id)}">${escapeHtml(b.name || "Untitled world")}</option>`).join("");
+  sel.value = books.some((b) => b.id === _cr.lorebook_id) ? _cr.lorebook_id : "";
+  sel.disabled = !books.length;
+}
+function _crFillVoices() {
+  const wrap = $("#cr-voice-pick"); if (!wrap) return;
+  const voices = state.voices || [];
+  const show = !!state.ttsServer && voices.length > 0;
+  wrap.classList.toggle("hidden", !show);
+  if (!show) return;
+  const sel = $("#cr-voice");
+  sel.innerHTML = `<option value="">Read aloud in the default voice</option>` +
+    voices.map((v) => `<option value="${escapeHtml(v.id)}">${escapeHtml(v.name)}${v.default ? " (default)" : ""}</option>`).join("");
+  sel.value = voices.some((v) => v.id === _cr.voice_id) ? _cr.voice_id : "";
+}
+function _crRenderGreeting() {
+  const n = _cr.greetings.length;
+  if (_cr.gi >= n) _cr.gi = n - 1;
+  $("#cr-greet-label").textContent = n > 1 ? `Greeting · ${_cr.gi + 1} of ${n}` : "Greeting";
+  const nav = $(".cr-greet-nav"); if (nav) nav.classList.toggle("hidden", n < 2);
+  $("#cr-greet-del").classList.toggle("hidden", n < 2);
+  $("#cr-greet-add").classList.toggle("hidden", n >= 6);
+  const ta = $("#cr-greeting"); if (ta.value !== _crGreeting()) ta.value = _crGreeting();
+}
+// The step you're on: nothing drafted yet → Describe; a draft → Review; the
+// folded details open → Polish. Earlier steps read as done.
+function _crStep() {
+  const more = $("#cr-more");
+  if (more && more.open) return "polish";
+  return (_cr.name.trim() || _crGreeting().trim() || _cr.tagline.trim()) ? "review" : "describe";
+}
+function _crRenderSteps() {
+  const order = ["describe", "review", "polish"], cur = order.indexOf(_crStep());
+  document.querySelectorAll(".creator-steps [data-step]").forEach((b) => {
+    const i = order.indexOf(b.dataset.step);
+    b.classList.toggle("on", i === cur); b.classList.toggle("done", i < cur);
+    if (i === cur) b.setAttribute("aria-current", "step"); else b.removeAttribute("aria-current");
+  });
+}
+function _crGoStep(step) {
+  if (step === "describe") { const c = $("#cr-concept"); c.scrollIntoView({ block: "center", behavior: "smooth" }); c.focus({ preventScroll: true }); }
+  else if (step === "review") { const n = $("#cr-name"); n.scrollIntoView({ block: "center", behavior: "smooth" }); n.focus({ preventScroll: true }); }
+  else { const m = $("#cr-more"); m.open = true; m.scrollIntoView({ block: "start", behavior: "smooth" }); const f = $("#cr-description"); if (f) f.focus({ preventScroll: true }); }
+  _crRenderSteps();
+}
+// What the portrait is painted from (and the placeholder keyed on, so it
+// doesn't change with every keystroke).
+function _crPortraitChar() {
+  return { id: "creator-" + _cr.seed, name: _cr.name.trim(), tagline: _cr.tagline.trim(),
+    role: (_cr.tagline.split("·")[0] || "").trim(), description: _cr.description.trim() || _cr.concept.trim(),
+    appearance: _cr.appearance.trim(), age: _cr.age.trim(), gender: _cr.gender.trim(), pronouns: _cr.pronouns.trim(),
+    tags: _crTags() };
+}
+function _crRenderPreview() {
+  const name = _cr.name.trim();
+  const nm = $("#cr-pv-name"); nm.textContent = name || "Their name"; nm.classList.toggle("is-empty", !name);
+  const tg = $("#cr-pv-tag"); const tl = _cr.tagline.trim();
+  tg.textContent = tl || "Their tagline shows here: one line, like a book jacket."; tg.classList.toggle("is-empty", !tl);
+  $("#cr-pv-tags").innerHTML = _crTags().slice(0, 5).map((t) => `<span class="chip">${escapeHtml(t)}</span>`).join("");
+  const g = _crGreeting().trim();
+  $("#cr-pv-greet").innerHTML = g ? formatContent(fillMacros(g, { name: name || "They" }))
+    : `<span class="is-empty">Their greeting appears here as you write it.</span>`;
+}
+function _crRenderPortrait() {
+  const box = $("#cr-portrait"); if (!box) return;
+  const busy = _crBusy.has("portrait");
+  const src = _crPortrait ? _crPortrait.url : portraitArtUrl(_crPortraitChar());
+  box.innerHTML = `<img class="av${_crPortrait ? "" : " av-art"}" src="${escapeHtml(src)}" alt="${_crPortrait ? escapeHtml(((_cr.name || "").trim() || "New character") + ", portrait") : ""}" />` +
+    (busy ? `<span class="art-painting" role="status"><span>Painting…</span></span>` : "");
+  box.classList.toggle("is-busy", busy);
+  const pb = $("#cr-paint");
+  pb.disabled = busy;
+  pb.querySelector("span").textContent = busy ? "Painting…" : _crPortrait ? "Generate another portrait" : "Paint a portrait";
+  $("#cr-upload").textContent = "Upload";
+}
+function _crRenderBusy() {
+  const all = _crBusy.has("all");
+  const db = $("#cr-draft");
+  db.disabled = all; db.setAttribute("aria-busy", all ? "true" : "false");
+  db.querySelector("span").textContent = all ? "Writing your character…" : (_crHasDraft() ? "Write everything again" : "Write everything for me");
+  document.querySelectorAll("#page-create [data-write]").forEach((b) => {
+    const on = _crBusy.has(b.dataset.write);
+    b.disabled = all || on; b.classList.toggle("busy", on);
+    b.querySelector("span").textContent = on ? "Writing…" : "Write for me";
+  });
+  document.querySelectorAll("#page-create .cr-field[data-field]").forEach((w) => {
+    const f = w.dataset.field;
+    const on = _crBusy.has(f) || (all && CR_DRAFTED.includes(f));
+    w.classList.toggle("is-writing", on);
+    const inp = w.querySelector("input, textarea"); if (inp) { inp.readOnly = on; if (on) inp.setAttribute("aria-busy", "true"); else inp.removeAttribute("aria-busy"); }
+  });
+  $("#cr-save").disabled = _crSaving || all;
+  $("#cr-full").disabled = _crSaving || all;
+}
+// Messages sit in the bar at the bottom, which is always in view.
+function _crMsg(text, opts = {}) {
+  const err = $("#cr-error"), st = $("#cr-status");
+  if (opts.error) { err.textContent = text; err.classList.remove("hidden"); st.textContent = ""; return; }
+  err.classList.add("hidden"); err.textContent = "";
+  st.textContent = text || "";
+  if (opts.undo) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "link-btn"; b.textContent = "Undo";
+    b.onclick = () => { opts.undo(); st.textContent = ""; };
+    st.append(" ", b);
+  }
+}
+// "Undo" beside a field's wand, until the field is edited by hand.
+function _crRenderUndo(field) {
+  const wand = document.querySelector(`#page-create [data-write="${field}"]`); if (!wand) return;
+  let u = wand.parentElement.querySelector(".cr-undo");
+  if (!(field in _crUndo)) { if (u) u.remove(); return; }
+  if (!u) {
+    u = document.createElement("button");
+    u.type = "button"; u.className = "cr-undo link-btn"; u.textContent = "Undo";
+    u.setAttribute("aria-label", "Undo the last write");
+    u.onclick = () => {
+      if (!(field in _crUndo)) return;
+      const prev = _crUndo[field]; delete _crUndo[field];
+      if (field === "greeting") { if (prev.gi < _cr.greetings.length) { _cr.greetings[prev.gi] = prev.text; _cr.gi = prev.gi; } }
+      else _cr[field] = prev;
+      _crPersist(); _crFillInputs(); _crRenderPreview(); _crRenderSteps(); _crRenderUndo(field);
+      if (field === "appearance" || field === "name") _crRenderPortrait();
+    };
+    wand.after(u);
+  }
+}
+function _crSnapshot() { return { cr: JSON.parse(JSON.stringify(_cr)), portrait: _crPortrait }; }
+function _crRestore(snap) {
+  _cr = snap.cr; _crPortrait = snap.portrait;
+  for (const k in _crUndo) delete _crUndo[k];
+  _crPersist(); renderCreator();
+}
+
+// "Write everything for me": the whole character from the sentence.
+async function creatorDraft() {
+  if (_crBusy.has("all")) return;
+  const concept = ($("#cr-concept").value || "").trim();
+  _cr.concept = $("#cr-concept").value;
+  if (!concept) { _crMsg("Describe them in a sentence first, or tap one of the ideas.", { error: true }); $("#cr-concept").focus(); return; }
+  const target = _cr;
+  _crBusy.add("all"); _crRenderBusy(); _crMsg("Writing your character…");
+  try {
+    const r = await jsend("/api/creator/draft", "POST", { concept, model: state.model || "" });
+    if (r.age_hold) showAgeHold();                    // "I'm 15" in their own words: paused for review
+    if (target !== _cr) return;                       // started over meanwhile
+    const d = r.character || {};
+    const before = _crHasDraft() ? _crSnapshot() : null;
+    Object.assign(_cr, {
+      name: d.name || "", tagline: d.tagline || "", appearance: d.appearance || "", description: d.description || "",
+      personality: d.personality || "", scenario: d.scenario || "", age: d.age || "", gender: d.gender || "",
+      pronouns: d.pronouns || "", voice_hint: d.voice_hint || "", tags: (d.tags || []).join(", "),
+      greetings: (d.greetings && d.greetings.length) ? d.greetings.slice(0, 6) : [""], gi: 0, avatar: d.avatar || "🎭",
+    });
+    for (const k in _crUndo) delete _crUndo[k];
+    _crPersist(); _crFillInputs(); _crRenderPreview(); _crRenderSteps();
+    document.querySelectorAll("#page-create .cr-undo").forEach((u) => u.remove());
+    _crMsg(`${_cr.name || "Your character"} is drafted. Change anything you like.`,
+      before ? { undo: () => _crRestore(before) } : {});
+    if (_crCanPaint() && (!_crPortrait || _crPortrait.source === "painted")) creatorPaint();
+    else _crRenderPortrait();
+  } catch (e) {
+    if (target === _cr) _crMsg(e.message || "Couldn't write a draft. Try again.", { error: true });
+  } finally {
+    _crBusy.delete("all"); _crRenderBusy();
+  }
+}
+// "Write for me" on one field, consistent with everything filled in so far.
+async function creatorWrite(field) {
+  if (_crBusy.has(field) || _crBusy.has("all")) return;
+  if (!_cr.concept.trim() && !_crHasDraft()) {
+    _crMsg("Describe them in a sentence first, or fill in a field or two.", { error: true }); $("#cr-concept").focus(); return;
+  }
+  const target = _cr, gi = _cr.gi;
+  const character = {
+    name: _cr.name.trim(), tagline: _cr.tagline.trim(), age: _cr.age.trim(), gender: _cr.gender.trim(),
+    pronouns: _cr.pronouns.trim(), appearance: _cr.appearance.trim(), description: _cr.description.trim(),
+    personality: _cr.personality.trim(), scenario: _cr.scenario.trim(), voice_hint: _cr.voice_hint.trim(),
+    tags: _crTags(), greetings: _cr.greetings.map((g) => g.trim()).filter(Boolean),
+  };
+  _crBusy.add(field); _crRenderBusy(); _crMsg("");
+  try {
+    const r = await jsend("/api/creator/field", "POST", { field, concept: _cr.concept.trim(), character, model: state.model || "" });
+    if (r.age_hold) showAgeHold();
+    if (target !== _cr) return;
+    const val = String(r.value || "");
+    if (field === "greeting") {
+      const at = Math.min(gi, _cr.greetings.length - 1);
+      _crUndo.greeting = { gi: at, text: _cr.greetings[at] };
+      _cr.greetings[at] = val; _cr.gi = at;
+    } else { _crUndo[field] = _cr[field]; _cr[field] = val; }
+    _crPersist(); _crFillInputs(); _crRenderPreview(); _crRenderSteps(); _crRenderUndo(field);
+    if (field === "appearance" && !_crPortrait) _crRenderPortrait();
+  } catch (e) {
+    if (target === _cr) _crMsg(e.message || "Couldn't write that. Try again.", { error: true });
+  } finally {
+    _crBusy.delete(field); _crRenderBusy();
+  }
+}
+function _blobToDataUrl(blob) {
+  return new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result)); fr.onerror = rej; fr.readAsDataURL(blob); });
+}
+// A portrait from the image server, painted from the looks (else the profile).
+async function creatorPaint() {
+  if (_crBusy.has("portrait")) return;
+  const pm = $("#cr-portrait-msg");
+  if (!_crCanPaint()) { pm.textContent = "Painting isn't available here. Upload a picture instead."; return; }
+  const ch = _crPortraitChar();
+  if (!ch.name && !ch.appearance && !ch.description && !ch.tagline) { pm.textContent = "Write a little about them first."; return; }
+  const target = _cr;
+  _crBusy.add("portrait"); pm.textContent = ""; _crRenderPortrait();
+  try {
+    const r = await fetch("/api/creator/portrait", { method: "POST", headers: authH({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ character: { ...ch, tags: undefined } }) });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+    const url = await _blobToDataUrl(await r.blob());
+    if (target !== _cr) return;
+    _crPortrait = { url, b64: url.split(",").pop(), ext: "png", source: "painted" };
+  } catch (e) {
+    if (target === _cr) pm.textContent = "Couldn't paint a portrait: " + (e.message || "try again.");
+  } finally {
+    _crBusy.delete("portrait"); _crRenderPortrait();
+  }
+}
+function _crUpload(file) {
+  const pm = $("#cr-portrait-msg");
+  if (!file) return;
+  const ext = ({ "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" })[file.type];
+  if (!ext) { pm.textContent = "Use a PNG, JPEG or WebP picture."; return; }
+  if (file.size > 8 * 1024 * 1024) { pm.textContent = "That picture is too big (8 MB at most)."; return; }
+  const target = _cr;
+  _blobToDataUrl(file).then((url) => {
+    if (target !== _cr) return;
+    _crPortrait = { url, b64: url.split(",").pop(), ext, source: "upload" };
+    pm.textContent = ""; _crRenderPortrait();
+  }).catch(() => { pm.textContent = "Couldn't read that picture."; });
+}
+async function creatorSave(openFull) {
+  if (_crSaving || _crBusy.has("all")) return;
+  const name = _cr.name.trim();
+  if (!name) { _crMsg("Give them a name first, or press Write for me.", { error: true }); $("#cr-name").focus(); return; }
+  const age = _cr.age.trim(), n = (age.match(/\d+/) || [])[0];
+  if (n && +n < 18) {
+    _crMsg("LANTERN characters are adults. Give an age of 18 or older.", { error: true });
+    $("#cr-more").open = true; _crRenderSteps(); $("#cr-age").focus(); return;
+  }
+  const greets = _cr.greetings.map((g) => g.trim()).filter(Boolean);
+  const char = {
+    name, avatar: _cr.avatar || "🎭", tagline: _cr.tagline.trim(), appearance: _cr.appearance.trim(),
+    description: _cr.description.trim(), personality: _cr.personality.trim(), scenario: _cr.scenario.trim(),
+    greeting: greets[0] || "", alternate_greetings: greets.length > 1 ? greets.slice(1) : null,
+    age, gender: _cr.gender.trim(), pronouns: _cr.pronouns.trim(), speech_style: _cr.voice_hint.trim(),
+    voice_id: _cr.voice_id || null, lorebook_id: _cr.lorebook_id || null, world: state.activeWorld || "",
+    tags: _crTags(), example_dialogue: _cr.example_dialogue, extra_notes: _cr.extra_notes.trim(),
+  };
+  const portrait = _crPortrait;
+  _crSaving = true; _crRenderBusy(); _crMsg("Creating " + name + "…");
+  try {
+    let saved = await jsend("/api/characters?paint=" + (portrait ? 0 : 1), "POST", char);
+    if (portrait) {
+      try { saved = await api.setAvatar(saved.id, portrait.b64, portrait.ext); }
+      catch (e) { showToast("⚠️ " + name + " is saved, but the portrait didn't upload: " + (e.message || "try again from their page")); }
+    }
+    _crForget();
+    _cr = _crBlank(); _crPortrait = null; for (const k in _crUndo) delete _crUndo[k];
+    _crTry0 = (_crTry0 + 3) % CR_TRY.length;
+    await refreshCharacters();
+    navigate("#/character/" + encodeURIComponent(saved.id));
+    showToast("✨ " + name + " is ready");
+    if (openFull) openCharModal((state.characters || []).find((c) => c.id === saved.id) || saved);
+  } catch (e) {
+    _crMsg(e.message || "Couldn't create them. Try again.", { error: true });
+  } finally {
+    _crSaving = false; _crRenderBusy();
+  }
+}
+function creatorReset() {
+  if (!_crHasDraft() && !_cr.concept.trim() && !_crPortrait) { $("#cr-concept").focus(); return; }
+  const before = _crSnapshot();
+  _cr = _crBlank(); _crPortrait = null; for (const k in _crUndo) delete _crUndo[k];
+  _crForget(); renderCreator();
+  document.querySelectorAll("#page-create .cr-undo").forEach((u) => u.remove());
+  _crMsg("Cleared.", { undo: () => _crRestore(before) });
+  $("#cr-concept").focus();
+}
+// Every way to make a character lands here.
+function openCreator() { navigate("#/create"); }
+function bindCreator() {
+  if (!$("#page-create")) return;
+  for (const [f, sel] of Object.entries(CR_INPUTS)) {
+    const el = $(sel); if (!el) continue;
+    el.addEventListener("input", () => {
+      _cr[f] = el.value;
+      if (f in _crUndo) { delete _crUndo[f]; _crRenderUndo(f); }
+      _crPersist(); _crRenderPreview(); _crRenderSteps();
+    });
+    if (["name", "tagline", "appearance", "description", "gender"].includes(f)) el.addEventListener("change", () => { if (!_crPortrait) _crRenderPortrait(); });
+  }
+  const gt = $("#cr-greeting");
+  gt.addEventListener("input", () => {
+    _cr.greetings[_cr.gi] = gt.value;
+    if ("greeting" in _crUndo) { delete _crUndo.greeting; _crRenderUndo("greeting"); }
+    _crPersist(); _crRenderPreview(); _crRenderSteps();
+  });
+  $("#cr-concept").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); creatorDraft(); } });
+  $("#cr-draft").onclick = creatorDraft;
+  document.querySelectorAll("#page-create [data-write]").forEach((b) => { b.onclick = () => creatorWrite(b.dataset.write); });
+  document.querySelectorAll("#page-create [data-gnav]").forEach((b) => { b.onclick = () => {
+    const n = _cr.greetings.length; _cr.gi = (_cr.gi + Number(b.dataset.gnav) + n) % n;
+    if ("greeting" in _crUndo) { delete _crUndo.greeting; _crRenderUndo("greeting"); }
+    _crPersist(); _crRenderGreeting(); _crRenderPreview();
+  }; });
+  $("#cr-greet-add").onclick = () => {
+    if (_cr.greetings.length >= 6) return;
+    _cr.greetings.push(""); _cr.gi = _cr.greetings.length - 1;
+    if ("greeting" in _crUndo) { delete _crUndo.greeting; _crRenderUndo("greeting"); }
+    _crPersist(); _crRenderGreeting(); _crRenderPreview(); $("#cr-greeting").focus();
+  };
+  $("#cr-greet-del").onclick = () => {
+    if (_cr.greetings.length < 2) return;
+    const before = _crSnapshot();
+    _cr.greetings.splice(_cr.gi, 1); _cr.gi = Math.max(0, _cr.gi - 1);
+    if ("greeting" in _crUndo) { delete _crUndo.greeting; _crRenderUndo("greeting"); }
+    _crPersist(); _crRenderGreeting(); _crRenderPreview(); _crRenderSteps();
+    _crMsg("Greeting removed.", { undo: () => _crRestore(before) });
+  };
+  $("#cr-more").addEventListener("toggle", _crRenderSteps);
+  document.querySelectorAll(".creator-steps [data-step]").forEach((b) => { b.onclick = () => _crGoStep(b.dataset.step); });
+  $("#cr-paint").onclick = creatorPaint;
+  $("#cr-upload").onclick = () => $("#cr-file").click();
+  $("#cr-file").onchange = (e) => { const f = e.target.files[0]; e.target.value = ""; _crUpload(f); };
+  $("#cr-world").onchange = (e) => { _cr.lorebook_id = e.target.value; _crPersist(); };
+  $("#cr-voice").onchange = (e) => { _cr.voice_id = e.target.value; _crPersist(); };
+  $("#cr-voice-play").onclick = () => previewVoice($("#cr-voice").value, $("#cr-voice-play"));
+  $("#cr-reset").onclick = creatorReset;
+  $("#cr-save").onclick = () => creatorSave(false);
+  $("#cr-full").onclick = () => creatorSave(true);
 }
 
 // ---------- the Memory page (#/memory/<characterId>) ----------
@@ -3323,7 +3757,7 @@ function renderNewStoryGrid(query) {
   g.innerHTML = "";
   if (!(state.characters || []).length) {
     g.appendChild(libEmpty("No characters yet", "Create one to start a story with — or try a quick-start.",
-      [["Create a character", () => { closeNewStory(); openCharModal(null); }, true]]));
+      [["Create a character", () => { closeNewStory(); openCreator(); }, true]]));
     return;
   }
   const q = (query || "").trim().toLowerCase();
@@ -3354,7 +3788,7 @@ function renderCharacters() {
   box.innerHTML = "";
   if (!all.length) {
     box.appendChild(libEmpty("No characters yet", "Create your first companion — or import a Tavern card you already have.",
-      [["Create a character", () => openCharModal(null), true], ["Import a card", () => $("#import-file").click()]]));
+      [["Create a character", () => openCreator(), true], ["Import a card", () => $("#import-file").click()]]));
     return;
   }
   const q = castQuery();
@@ -3866,8 +4300,8 @@ function renderCharLinks() {
 
 // ---------- character modal ----------
 function openCharModal(char) {
-  state.editingCharId = char ? char.id : null;
-  $("#char-modal-title").textContent = char ? `Edit ${char.name}` : "New Character";
+  state.editingCharId = (char && char.id) || null;
+  $("#char-modal-title").textContent = char && char.id ? `Edit ${char.name}` : "New Character";
   const g = (k, d = "") => (char && char[k] != null ? char[k] : d);
   $("#c-avatar").value = g("avatar", "🎭");
   state.editingCharImage = (char && char.avatar_image) || null;
@@ -3891,17 +4325,18 @@ function openCharModal(char) {
     "c-pronouns": "pronouns", "c-role": "role", "c-ctype": "character_type", "c-aliases": "aliases",
     "c-abilities": "abilities", "c-weaknesses": "weaknesses", "c-motives": "motives", "c-fears": "fears", "c-tone": "tone",
     "c-about-user": "about_user", "c-intimate": "intimate", "c-extra-notes": "extra_notes", "c-world": "world",
-    "c-hard-limits": "hard_limits" };
+    "c-hard-limits": "hard_limits", "c-tagline": "tagline", "c-appearance": "appearance" };
   for (const [id, key] of Object.entries(pf)) $("#" + id).value = g(key);
+  $("#c-tags").value = (Array.isArray(g("tags", [])) ? g("tags", []) : String(g("tags")).split(",")).map((t) => String(t).trim()).filter(Boolean).join(", ");
   if (!char && state.activeWorld) $("#c-world").value = state.activeWorld;   // new character inherits the active world
   state.charLinksDraft = (char && Array.isArray(char.links)) ? char.links.map((l) => ({ ...l })) : [];
   renderCharLinks();
   const ds = (char && char.default_settings) || {};
   $("#c-def-temp").value = ds.temperature != null ? ds.temperature : "";
   $("#c-def-pred").value = ds.num_predict != null ? ds.num_predict : "";
-  $("#char-delete").classList.toggle("hidden", !char);
-  $("#char-export").classList.toggle("hidden", !char);
-  $("#char-share").classList.toggle("hidden", !char);
+  $("#char-delete").classList.toggle("hidden", !state.editingCharId);
+  $("#char-export").classList.toggle("hidden", !state.editingCharId);
+  $("#char-share").classList.toggle("hidden", !state.editingCharId);
   updatePermTokens();
   $("#char-modal").classList.remove("hidden");
   $("#c-name").focus();
@@ -3962,6 +4397,8 @@ async function saveCharFromModal() {
     extra_notes: $("#c-extra-notes").value.trim(),
     world: $("#c-world").value.trim(),
     hard_limits: $("#c-hard-limits").value.trim(),
+    tagline: $("#c-tagline").value.trim(), appearance: $("#c-appearance").value.trim(),
+    tags: $("#c-tags").value.split(",").map((t) => t.trim()).filter(Boolean).slice(0, 8),
     links: (state.charLinksDraft || []).filter((l) => l.target_id && l.target_type)
       .map((l) => ({ target_id: l.target_id, target_type: l.target_type, relation: (l.relation || "").trim() })),
     default_settings: Object.keys(ds).length ? ds : null,
@@ -4338,9 +4775,9 @@ function wireContext() {
 // #/worlds[/items|/places]  #/images  #/community  #/preferences[/<group>]
 // #/story/<id>. Links in the nav/tabs just change the hash; code paths that open
 // a story (cards, ⌘K, imports) push #/story/<id> via syncStoryRoute().
-const PAGES = ["home", "stories", "characters", "worlds", "images", "community", "preferences", "story", "character", "memory"];
+const PAGES = ["home", "stories", "characters", "worlds", "images", "community", "preferences", "story", "character", "memory", "create"];
 const PAGE_TITLES = { home: "Home", stories: "Stories", characters: "Characters", worlds: "Worlds",
-  images: "Images", community: "Community", preferences: "Preferences" };
+  images: "Images", community: "Community", preferences: "Preferences", create: "New character" };
 const PAGE_TABS = { characters: ["characters", "personas", "groups"], worlds: ["worlds", "places", "items"] };
 
 function parseRoute(hash) {
@@ -4359,7 +4796,7 @@ function navigate(hash, opts = {}) {
 }
 function showPage(page) {
   document.querySelectorAll("#main > .page").forEach((p) => p.classList.toggle("hidden", p.dataset.page !== page));
-  const navKey = page === "story" ? "stories" : (page === "character" || page === "memory") ? "characters" : page;   // a story lives under Stories; profiles and memory under Characters
+  const navKey = page === "story" ? "stories" : (page === "character" || page === "memory" || page === "create") ? "characters" : page;   // a story lives under Stories; profiles, memory and the creator under Characters
   document.querySelectorAll("#nav [data-nav]").forEach((a) => {
     const on = a.dataset.nav === navKey;
     a.classList.toggle("on", on);
@@ -4423,6 +4860,7 @@ function onPageShown(page, tab) {
   if (page === "home") renderHub();
   else if (page === "character") renderCharProfile(state.route && state.route.id);
   else if (page === "memory") renderMemoryPage(state.route && state.route.id);
+  else if (page === "create") renderCreator();
   else if (PAGE_TABS[page]) setPageTab(page, tab);
   else if (page === "images") {
     renderGallery();
@@ -4468,7 +4906,7 @@ function closeMoreSheet() {
 }
 function updateMobileTabs() {
   const page = (state.route && state.route.page) || "home";
-  const key = page === "story" ? "stories" : (page === "character" || page === "memory") ? "characters" : page;
+  const key = page === "story" ? "stories" : (page === "character" || page === "memory" || page === "create") ? "characters" : page;
   const sheetOpen = !$("#more-sheet").classList.contains("hidden");
   document.querySelectorAll("#mobile-tabs .mtab").forEach((t) => {
     const k = t.dataset.mtab;
@@ -5002,7 +5440,7 @@ function _cmdkActions() {
     { icon: "🌗", title: "Switch theme (system / dark / light)", sub: "Action", run: () => cycleTheme() },
     { icon: state.tts ? "🔇" : "🔈", title: state.tts ? "Stop reading replies aloud" : "Read replies aloud", sub: "Action", run: () => setTts(!state.tts) },
     { icon: "📖", title: "New story…", sub: "Action", run: () => openNewStory() },
-    { icon: "➕", title: "New character", sub: "Action", run: () => openCharModal(null) },
+    { icon: "➕", title: "New character", sub: "Action", run: () => openCreator() },
     { icon: "👥", title: "New group scene", sub: "Action", run: () => openGroupModal() },
     { icon: "🙂", title: "New persona", sub: "Action", run: () => openPersonaModal(null) },
     { icon: "🏰", title: "New world", sub: "Action", run: () => openLoreModal(null) },
@@ -6091,7 +6529,7 @@ function init() {
   const nsb = $("#new-story-btn"); if (nsb) nsb.onclick = () => openNewStory();
   const nss = $("#ns-search"); if (nss) nss.addEventListener("input", () => renderNewStoryGrid(nss.value));
   const nsg = $("#ns-group"); if (nsg) nsg.onclick = () => { closeNewStory(); openGroupModal(); };
-  const nsc = $("#ns-create"); if (nsc) nsc.onclick = () => { closeNewStory(); openCharModal(null); };
+  const nsc = $("#ns-create"); if (nsc) nsc.onclick = () => { closeNewStory(); openCreator(); };
   const nsq = $("#ns-quick"); if (nsq) nsq.onclick = () => {
     closeNewStory(); navigate("#/stories");
     setTimeout(() => { const st = $("#stories-starters"); if (st && !st.classList.contains("hidden")) st.scrollIntoView({ behavior: "smooth" }); }, 60);
@@ -6120,8 +6558,9 @@ function init() {
   bindModal("#group-modal", []);
 
   // character modal
-  $("#new-char-btn").onclick = () => openCharModal(null);
-  { const enc = $("#empty-new-char"); if (enc) enc.onclick = () => openCharModal(null); }  // first-run CTA
+  $("#new-char-btn").onclick = () => openCreator();
+  bindCreator();
+  { const enc = $("#empty-new-char"); if (enc) enc.onclick = () => openCreator(); }  // first-run CTA
   $("#edit-active-char").onclick = () => { const c = currentCharacter(); if (c) openCharModal(c); };
   $("#char-cancel").onclick = closeCharModal;
   $("#char-save").onclick = saveCharFromModal;
@@ -6781,7 +7220,7 @@ async function renderAdminSafety() {
 // 18. Held (non-sexual, image tools paused) until the admin decides.
 const _AGE_LABEL = { open: "needs review", kept: "kept restricted", cleared: "cleared", suspended: "suspended" };
 const _AGE_WHERE = { chat: "in a chat", "edited message": "in an edited message", "director's note": "in a director's note",
-  bio: "in their profile bio", persona: "in a persona" };
+  bio: "in their profile bio", persona: "in a persona", creator: "in the character creator" };
 function _markMatch(text, match) {
   const t = String(text || ""); const m = String(match || "");
   const i = m ? t.toLowerCase().indexOf(m.toLowerCase()) : -1;
