@@ -1595,6 +1595,29 @@ async def update_character(cid: str, char: Character):
     return storage.save_character(data)
 
 
+@app.post("/api/characters/{cid}/duplicate")
+async def duplicate_character(cid: str):
+    """A copy of a character card to make a variant from: a fresh id and its own
+    copy of the portrait file (clearing or replacing one portrait must never
+    touch the other). Memories, pins and a legacy voice clip don't come along;
+    a voice from the shared library does."""
+    src = storage.get_character(cid)
+    if not src:
+        raise HTTPException(404, "Character not found")
+    skip = ("id", "created", "updated", "memories", "pinned", "avatar_image", "voice_sample")
+    copy_ = {k: v for k, v in src.items() if k not in skip}
+    copy_["name"] = ((src.get("name") or "Character").strip() + " (copy)")[:120]
+    _enforce_character_rules(copy_)
+    saved = storage.save_character(copy_)
+    m = re.match(r"^/avatars/([A-Za-z0-9_-]{1,64})\.([A-Za-z0-9]{2,5})$", src.get("avatar_image") or "")
+    if m:
+        f = storage.scoped_dir(storage.AVATAR_DIR) / f"{m.group(1)}.{m.group(2)}"
+        if f.is_file():
+            saved["avatar_image"] = _save_avatar(saved["id"], f.read_bytes(), m.group(2).lower())
+            saved = storage.save_character(saved)
+    return saved
+
+
 @app.delete("/api/characters/{cid}")
 async def remove_character(cid: str):
     if not storage.delete_character(cid):

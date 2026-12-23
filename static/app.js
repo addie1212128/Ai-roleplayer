@@ -85,6 +85,7 @@ const api = {
   characters: () => jget("/api/characters"),
   saveCharacter: (c) => jsend(c.id ? `/api/characters/${c.id}` : "/api/characters", c.id ? "PUT" : "POST", c),
   deleteCharacter: (id) => fetch(`/api/characters/${id}`, { method: "DELETE", headers: authH() }),
+  duplicateCharacter: (id) => jsend(`/api/characters/${id}/duplicate`, "POST", {}),
   importCharacter: (filename, data_b64) => jsend("/api/characters/import", "POST", { filename, data_b64 }),
   setAvatar: (cid, data_b64, ext) => jsend(`/api/characters/${cid}/avatar`, "POST", { data_b64, ext }),
   clearAvatarImg: (cid) => fetch(`/api/characters/${cid}/avatar`, { method: "DELETE", headers: authH() }),
@@ -547,32 +548,13 @@ function buildControls(m, i, isLast, bubble) {
 
 // The ⋯ on a message: one shared floating menu, filled for that message.
 function openMsgMenu(trigger, m, i, isLast, bubble) {
-  const menu = $("#msg-menu");
-  if (!menu) return;
-  if (_openMenu && _openMenu.menu === menu && _openMenu.trigger === trigger) { closeMenu(); return; }
-  menu.innerHTML = "";
-  const add = (label, icon, fn, cls) => {
-    const b = document.createElement("button");
-    b.type = "button"; b.setAttribute("role", "menuitem");
-    if (cls) b.className = cls;
-    b.innerHTML = `${_icon(icon)}${escapeHtml(label)}`;
-    b.onclick = fn;
-    menu.appendChild(b);
-  };
+  const entries = [];
   if (m.role === "assistant" && isLast) {
-    add("Continue this reply", "arrow", () => chatAction("continue"));
-    add("Rewrite with a note…", "quill", () => startGuide(i, bubble));
+    entries.push({ label: "Continue this reply", icon: "arrow", fn: () => chatAction("continue") });
+    entries.push({ label: "Rewrite with a note…", icon: "quill", fn: () => startGuide(i, bubble) });
   }
-  add("Delete from here…", "trash", () => deleteFrom(i), "danger-item");
-  menu.classList.remove("hidden");
-  const r = trigger.getBoundingClientRect();
-  const mw = menu.offsetWidth, mh = menu.offsetHeight;
-  let top = r.bottom + 6;
-  if (top + mh > window.innerHeight - 8) top = Math.max(8, r.top - mh - 6);
-  menu.style.left = Math.max(8, Math.min(r.left, window.innerWidth - mw - 8)) + "px";
-  menu.style.top = top + "px";
-  menu.classList.add("hidden");
-  openMenu(trigger, menu, true);
+  entries.push({ label: "Delete from here…", icon: "trash", fn: () => deleteFrom(i), cls: "danger-item" });
+  openFloatMenu($("#msg-menu"), trigger, entries);
 }
 
 async function pinToMemory(m) {
@@ -924,6 +906,60 @@ function wireMenu(trigger, menu, onOpen) {
   wireMenuKeys(menu);
 }
 
+// A floating menu (a card's or a message's ⋯, or a right-click): entries are
+// { label, icon, fn, cls, disabled } or { sep: true }; it opens by the trigger,
+// or at a point for a right-click.
+function openFloatMenu(menu, trigger, entries, at) {
+  if (!menu) return;
+  if (_openMenu && _openMenu.menu === menu && _openMenu.trigger === trigger && !at) { closeMenu(); return; }
+  menu.innerHTML = "";
+  for (const e of entries) {
+    if (!e) continue;
+    if (e.sep) {
+      if (menu.lastElementChild && !menu.lastElementChild.classList.contains("menu-sep")) {
+        const x = document.createElement("span"); x.className = "menu-sep"; x.setAttribute("role", "separator"); menu.appendChild(x);
+      }
+      continue;
+    }
+    const b = document.createElement("button");
+    b.type = "button"; b.setAttribute("role", "menuitem");
+    if (e.cls) b.className = e.cls;
+    b.innerHTML = `${e.icon ? _icon(e.icon) : ""}${escapeHtml(e.label)}`;
+    if (e.disabled) b.disabled = true;
+    b.onclick = e.fn;
+    menu.appendChild(b);
+  }
+  menu.classList.remove("hidden");
+  const mw = menu.offsetWidth, mh = menu.offsetHeight, r = trigger.getBoundingClientRect();
+  let x = at ? at.x : r.right - mw;
+  let y = at ? at.y : r.bottom + 6;
+  if (y + mh > window.innerHeight - 8) y = Math.max(8, (at ? at.y : r.top) - mh - 6);
+  menu.style.left = Math.max(8, Math.min(x, window.innerWidth - mw - 8)) + "px";
+  menu.style.top = y + "px";
+  menu.classList.add("hidden");
+  openMenu(trigger, menu, true);
+}
+// Wrap a library card with its ⋯ button (and the same menu on right-click).
+function withCardMenu(card, entriesFn, label) {
+  const wrap = document.createElement("div");
+  wrap.className = "card-wrap";
+  const more = document.createElement("button");
+  more.type = "button";
+  more.className = "card-more";
+  more.innerHTML = _icon("dots");
+  more.setAttribute("aria-label", label || "More actions");
+  more.title = label || "More actions";
+  more.setAttribute("aria-haspopup", "menu");
+  more.setAttribute("aria-expanded", "false");
+  more.onclick = (e) => { e.stopPropagation(); openFloatMenu($("#card-menu"), more, entriesFn()); };
+  card.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    openFloatMenu($("#card-menu"), more, entriesFn(), { x: e.clientX, y: e.clientY });
+  });
+  wrap.append(card, more);
+  return wrap;
+}
+
 // ---------- the composer: OOC, the director's note (quill), the ＋ menu ----------
 let _ooc = false;
 function setOoc(on) {
@@ -994,16 +1030,7 @@ function renderPlusMenu() {
 }
 
 async function deleteCurrentStory() {
-  const st = state.story; if (!st) return;
-  if (!confirm(`Delete “${st.title || "this story"}”? This can't be undone.`)) return;
-  try {
-    const r = await api.deleteStory(st.id);
-    if (!r.ok) throw new Error("server " + r.status);
-  } catch (e) { showToast("⚠️ Couldn't delete — " + e.message); return; }
-  state.story = null;
-  renderMessages(); updateHeader();
-  await refreshStories();
-  showToast("🗑 Story deleted");
+  if (state.story) await deleteStoryById(state.story);
 }
 
 function wireChatChrome() {
@@ -1018,6 +1045,7 @@ function wireChatChrome() {
   wireMenu($("#story-more-btn"), $("#story-more-menu"));
   wireMenu($("#plus-btn"), $("#plus-menu"), renderPlusMenu);
   wireMenuKeys($("#msg-menu"));
+  wireMenuKeys($("#card-menu"));
   document.addEventListener("click", (e) => {
     if (_openMenu && !_openMenu.menu.contains(e.target) && !_openMenu.trigger.contains(e.target)) closeMenu();
     const qp = $("#quill-pop");
@@ -2027,6 +2055,7 @@ function castCard(ch) {
   c.className = "cast-card";
   c.setAttribute("aria-label", `${ch.name} — open profile`);
   c.innerHTML =
+    (ch.pinned ? `<span class="cast-pin" title="Pinned">${_icon("pin")}</span>` : "") +
     `<div class="cast-portrait${ch.avatar_image ? "" : " is-emoji"}">${avatarHtml(ch)}</div>` +
     `<h3 class="cast-name">${escapeHtml(ch.name)}</h3>` +
     `<p class="cast-tag">${escapeHtml(characterTagline(ch))}</p>`;
@@ -2159,6 +2188,7 @@ function renderCharProfile(id) {
           (latest ? `<button type="button" class="ghost" data-act="continue">Continue “${escapeHtml(latest.title || "Untitled")}”</button>` : "") +
           `<button type="button" class="ghost" data-act="edit">${_icon("edit")}Edit</button>` +
           (greets.length && ttsAvailable() ? `<button type="button" class="ghost" data-act="voice">${_icon("sound")}Hear their voice</button>` : "") +
+          `<button type="button" class="ghost profile-more" data-act="more" aria-label="More for ${escapeHtml(ch.name)}" aria-haspopup="menu" aria-expanded="false">${_icon("dots")}</button>` +
         `</div>` +
       `</div>` +
     `</header>` +
@@ -2167,6 +2197,7 @@ function renderCharProfile(id) {
       (greets.length > 1 ? ` <span class="greet-nav"><button type="button" class="ghost" data-greet="-1" aria-label="Previous greeting">‹</button>` +
         `<span>${_profileGreet + 1} of ${greets.length}</span><button type="button" class="ghost" data-greet="1" aria-label="Next greeting">›</button></span>` : "") +
       `</h2><div class="profile-greet">${formatContent(fillMacros(greets[_profileGreet], ch))}</div></section>` : "") +
+    `<section class="profile-sec" id="profile-memory" hidden><h2>What ${escapeHtml(ch.name)} remembers</h2><div class="pm-body"></div></section>` +
     `<section class="profile-sec"><h2>Your stories with ${escapeHtml(ch.name)}</h2>` +
       (stories.length ? `<div class="profile-stories">${stories.map((s) =>
         `<a class="profile-story" href="#/story/${encodeURIComponent(s.id)}"><b>${escapeHtml(s.title || "Untitled")}</b>` +
@@ -2178,11 +2209,43 @@ function renderCharProfile(id) {
   const cont = box.querySelector('[data-act="continue"]');
   if (cont) cont.onclick = () => navigate("#/story/" + encodeURIComponent(latest.id));
   box.querySelector('[data-act="edit"]').onclick = () => openCharModal(ch);
+  const pm = box.querySelector('[data-act="more"]');
+  if (pm) pm.onclick = (e) => { e.stopPropagation(); openFloatMenu($("#card-menu"), pm, characterMenuEntries(ch, true)); };
+  renderProfileMemory(ch, latest);
   const vb = box.querySelector('[data-act="voice"]');
   if (vb) vb.onclick = () => speak(cleanForTTS(fillMacros(greets[_profileGreet], ch)), vb, ch.id);
   box.querySelectorAll("[data-greet]").forEach((b) => {
     b.onclick = () => { _profileGreet = (_profileGreet + Number(b.dataset.greet) + greets.length) % greets.length; renderCharProfile(ch.id); };
   });
+}
+
+// "What they remember": the bond from your latest story, and a few memories —
+// pinned first, then the newest — with a way into the full list in that story.
+async function renderProfileMemory(ch, latest) {
+  const box = $("#char-profile");
+  const sec = box && box.querySelector("#profile-memory");
+  if (!sec) return;
+  let mems = [...(ch.memories || [])];
+  let rel = null;
+  if (latest) {
+    try { const m = await api.memories(latest.id); mems = [...(m.story || []), ...(m.character || [])]; } catch (e) { /* keep the card's own */ }
+    try { rel = await api.relationship(latest.id); } catch (e) { rel = null; }
+  }
+  if (box.dataset.id !== ch.id || !box.contains(sec)) return;    // the profile changed meanwhile
+  const seen = new Set();
+  mems = mems.filter((m) => m && m.text && !seen.has(m.text) && seen.add(m.text))
+    .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || (b.created || 0) - (a.created || 0)).slice(0, 3);
+  const aff = rel ? (+rel.affinity || 0) : null;
+  if (!mems.length && aff === null) return;
+  const body = sec.querySelector(".pm-body");
+  body.innerHTML =
+    (aff !== null ? `<div class="pm-bond"><span>Bond</span><b>${escapeHtml((rel.status && rel.status.trim()) || rel.band || affinityBand(aff))}</b>` +
+      `<span class="pm-bar"><span style="width:${Math.round((aff + 100) / 2)}%"></span></span><span class="pm-n">${aff}</span></div>` : "") +
+    (mems.length ? `<ul class="pm-list">${mems.map((m) => `<li>${m.pinned ? _icon("pin") : ""}<span>${escapeHtml(m.text)}</span></li>`).join("")}</ul>` : "") +
+    (latest ? `<button type="button" class="ghost pm-open">${_icon("book")}Open their memory in “${escapeHtml(latest.title || "your story")}”</button>` : "");
+  const open = body.querySelector(".pm-open");
+  if (open) open.onclick = () => { state.afterOpen = "memory"; navigate("#/story/" + encodeURIComponent(latest.id)); };
+  sec.hidden = false;
 }
 
 // Refreshes repaint whichever of these is on screen (the rest paint on arrival).
@@ -2223,22 +2286,30 @@ function listItem({ emoji, emojiHtml, title, sub, onClick, actions }) {
 
 // A filter bar of every tag in use across saved stories; click one to narrow
 // the list, click it (or "All") again to clear. Hidden when nothing is tagged.
+// Chips above the grid: All · ★ Favorites (signed in) · each tag.
 function renderTagBar() {
   const bar = $("#story-tags");
   if (!bar) return;
-  const tags = [...new Set(state.stories.flatMap((s) => s.tags || []))].sort((a, b) => a.localeCompare(b));
+  const tags = [...new Set((state.stories || []).flatMap((s) => s.tags || []))].sort((a, b) => a.localeCompare(b));
+  const favs = !!(state.accounts && state.me) && (state.stories || []).some((s) => isFaved("story", s.id));
+  if (state.storyTag && state.storyTag !== "__fav" && !tags.includes(state.storyTag)) state.storyTag = "";
+  if (state.storyTag === "__fav" && !favs) state.storyTag = "";
   bar.innerHTML = "";
-  if (!tags.length) { bar.classList.add("hidden"); state.storyTag = ""; return; }
-  bar.classList.remove("hidden");
-  const mk = (label, value, active) => {
+  bar.classList.toggle("hidden", !tags.length && !favs);
+  if (!tags.length && !favs) return;
+  const mk = (label, value) => {
+    const on = (state.storyTag || "") === value;
     const chip = document.createElement("button");
-    chip.className = "tag-chip" + (active ? " active" : "");
-    chip.textContent = label;
-    chip.onclick = () => { state.storyTag = active ? "" : value; renderStories(); };
+    chip.type = "button";
+    chip.className = "chip-btn" + (on ? " on" : "");
+    chip.setAttribute("aria-pressed", on ? "true" : "false");
+    chip.innerHTML = label;
+    chip.onclick = () => { state.storyTag = on && value ? "" : value; renderStories(); };
     return chip;
   };
-  bar.appendChild(mk("All", "", !state.storyTag));
-  for (const t of tags) bar.appendChild(mk(t, t, state.storyTag === t));
+  bar.appendChild(mk("All", ""));
+  if (favs) bar.appendChild(mk(`${_icon("star")}Favorites`, "__fav"));
+  for (const t of tags) bar.appendChild(mk(escapeHtml(t), t));
 }
 
 // The "world" picker: a light grouping where stories/characters carry an
@@ -2265,94 +2336,329 @@ function renderWorldPicker() {
   document.querySelectorAll(".world-select").forEach((sel) => { sel.innerHTML = opts; sel.value = state.activeWorld || ""; });
 }
 
+function _storySort() { try { return localStorage.getItem("rp-story-sort") || "recent"; } catch (e) { return "recent"; } }
+const _matchQ = (q, ...fields) => fields.some((f) => String(f || "").toLowerCase().includes(q));
+function filterStories(all) {
+  const q = (state.storyQuery || "").trim().toLowerCase();
+  const list = all.filter((s) => {
+    if (q && !_matchQ(q, s.title, s.character_name, (s.tags || []).join(" "))) return false;
+    if (state.storyTag === "__fav") { if (!isFaved("story", s.id)) return false; }
+    else if (state.storyTag && !(s.tags || []).includes(state.storyTag)) return false;
+    if (state.activeWorld && (s.world || "") !== state.activeWorld) return false;
+    if (state.storyChar && s.character_id !== state.storyChar && !(s.member_ids || []).includes(state.storyChar)) return false;
+    return true;
+  });
+  const cmp = {
+    recent: (a, b) => (b.updated || 0) - (a.updated || 0),
+    oldest: (a, b) => (a.updated || 0) - (b.updated || 0),
+    title: (a, b) => String(a.title || "").localeCompare(String(b.title || "")),
+    longest: (a, b) => (b.turns || 0) - (a.turns || 0),
+  }[_storySort()] || ((a, b) => (b.updated || 0) - (a.updated || 0));
+  return list.sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || cmp(a, b));   // pinned stay on top
+}
+function renderStoryCharFilter() {
+  const sel = $("#story-char-filter");
+  if (!sel) return;
+  const ids = new Set((state.stories || []).flatMap((s) => [s.character_id, ...(s.member_ids || [])]).filter(Boolean));
+  const chars = (state.characters || []).filter((c) => ids.has(c.id)).sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  if (state.storyChar && !chars.some((c) => c.id === state.storyChar)) state.storyChar = "";
+  sel.innerHTML = `<option value="">All</option>` + chars.map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`).join("");
+  sel.value = state.storyChar || "";
+}
+function clearStoryFilters() {
+  state.storyQuery = ""; state.storyTag = ""; state.storyChar = ""; state.activeWorld = "";
+  const q = $("#story-search"); if (q) q.value = "";
+  renderStories(); renderCharacters(); renderLorebooks(); renderLocations(); renderItems(); renderPersonas(); renderGroups();
+}
+// A small "nothing here" card: says why, offers one way forward.
+function libEmpty(title, text, actions) {
+  const d = document.createElement("div");
+  d.className = "lib-empty";
+  d.innerHTML = `<h3>${escapeHtml(title)}</h3><p>${escapeHtml(text)}</p>`;
+  const row = document.createElement("div");
+  row.className = "lib-empty-acts";
+  for (const [label, fn, primary] of actions || []) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = primary ? "primary" : "ghost"; b.textContent = label; b.onclick = fn;
+    row.appendChild(b);
+  }
+  d.appendChild(row);
+  return d;
+}
+function setTabCount(id, n) { const el = $("#n-" + id); if (el) el.textContent = n ? String(n) : ""; }
+// The quick-starts sit above the grid while you have only a few stories.
+function placeStarters(top) {
+  const sec = $("#stories-starters"), list = $("#story-list");
+  if (!sec || !list) return;
+  if (top && sec.nextElementSibling !== list) list.before(sec);
+  else if (!top && list.nextElementSibling !== sec) list.after(sec);
+}
 function renderStories() {
   renderTagBar();
   renderWorldPicker();
+  renderStoryCharFilter();
+  const all = state.stories || [];
+  const list = filterStories(all);
   const cnt = $("#stories-count");
-  if (cnt) { const n = state.stories.length; cnt.textContent = n ? `${n} ${n === 1 ? "story" : "stories"}` : ""; }
-  const box = $("#story-list"); box.innerHTML = "";
-  if (!state.stories.length) { box.innerHTML = `<div class="hint">No saved stories yet.</div>`; return; }
-  const q = (state.storyQuery || "").trim().toLowerCase();
-  const tag = state.storyTag || "";
-  let list = state.stories;
-  if (q) list = list.filter((s) =>
-    (s.title || "").toLowerCase().includes(q) || (s.character_name || "").toLowerCase().includes(q));
-  if (tag) list = list.filter((s) => (s.tags || []).includes(tag));
-  if (state.activeWorld) list = list.filter((s) => (s.world || "") === state.activeWorld);
-  if (!list.length) {
-    const why = state.activeWorld ? `in “${escapeHtml(state.activeWorld)}”` : tag ? `tagged “${escapeHtml(tag)}”` : `match “${escapeHtml(q)}”`;
-    box.innerHTML = `<div class="hint">No stories ${why}.</div>`; return;
+  if (cnt) cnt.textContent = !all.length ? "" : list.length === all.length
+    ? `${all.length} ${all.length === 1 ? "story" : "stories"}` : `${list.length} of ${all.length}`;
+  const sortSel = $("#story-sort"); if (sortSel) sortSel.value = _storySort();
+  placeStarters(all.length < 4);
+  const box = $("#story-list");
+  box.innerHTML = "";
+  if (!all.length) {
+    box.appendChild(libEmpty("No stories yet", (state.starters || []).length
+      ? "Start one with any of your characters — or jump into a quick-start above."
+      : "Start one with any of your characters.", [["Start a story", () => openNewStory(), true]]));
+    return;
   }
-  for (const s of list) {
-    const tagsSub = (s.tags && s.tags.length) ? " · " + s.tags.map((t) => "#" + t).join(" ") : "";
-    box.appendChild(listItem({
-      emoji: s.pinned ? "📌" : "📖", title: s.title,
-      sub: `${s.character_name || ""} · ${s.turns} msgs${tagsSub}`,
-      onClick: () => openStory(s.id),
-      actions: [
-        { label: s.pinned ? "★" : "☆", title: s.pinned ? "Unpin" : "Pin to top", cls: s.pinned ? "pin on" : "pin",
-          fn: async () => { await api.storyMeta(s.id, { pinned: !s.pinned }); await refreshStories(); } },
-        ...(state.accounts && state.me ? [{ label: isFaved("story", s.id) ? "⭐" : "☆",
-          title: isFaved("story", s.id) ? "Unfavorite" : "Favorite", cls: isFaved("story", s.id) ? "fav on" : "fav",
-          fn: async () => { await toggleFavorite("story", s.id); renderStories(); } }] : []),
-        { label: "⤓", title: "Export JSON", fn: () => window.open(`/api/stories/${s.id}/export${tokenQ()}`, "_blank") },
-        { label: "📝", title: "Export transcript (.md)", fn: () => window.open(`/api/stories/${s.id}/transcript${tokenQ()}`, "_blank") },
-        { label: "🗑", title: "Delete", cls: "del", fn: async () => {
-          if (!confirm(`Delete "${s.title}"?`)) return;
-          await api.deleteStory(s.id);
-          if (state.story && state.story.id === s.id) { state.story = null; renderMessages(); updateHeader(); }
-          await refreshStories();
-        } },
-      ],
-    }));
-    if (state.story && s.id === state.story.id) box.lastChild.classList.add("active");
+  if (!list.length) {
+    box.appendChild(libEmpty("No stories match", "Nothing matches these filters — clear them to see every story.",
+      [["Clear filters", () => clearStoryFilters(), true]]));
+    return;
+  }
+  for (const s of list) box.appendChild(withCardMenu(coverCard(s, false), () => storyMenuEntries(s), `More for “${s.title || "Untitled"}”`));
+}
+
+function storyMenuEntries(s) {
+  const signedIn = !!(state.accounts && state.me);
+  return [
+    { label: "Continue", icon: "play", fn: () => navigate("#/story/" + encodeURIComponent(s.id)) },
+    { label: s.pinned ? "Unpin" : "Pin to top", icon: "pin", fn: async () => {
+      try { await api.storyMeta(s.id, { pinned: !s.pinned }); await refreshStories(); } catch (e) { showToast("⚠️ " + e.message); } } },
+    signedIn ? { label: isFaved("story", s.id) ? "Remove from favorites" : "Add to favorites", icon: "star",
+      fn: async () => { await toggleFavorite("story", s.id); renderStories(); } } : null,
+    { label: "Rename…", icon: "edit", fn: () => renameStory(s) },
+    { label: "Edit tags…", icon: "tag", fn: () => editStoryTags(s) },
+    { sep: true },
+    { label: "Export (.json)", icon: "download", fn: () => window.open(`/api/stories/${s.id}/export${tokenQ()}`, "_blank") },
+    { label: "Download transcript (.md)", icon: "download", fn: () => window.open(`/api/stories/${s.id}/transcript${tokenQ()}`, "_blank") },
+    { sep: true },
+    { label: "Delete…", icon: "trash", cls: "danger-item", fn: () => deleteStoryById(s) },
+  ];
+}
+async function renameStory(s) {
+  const t = prompt("Rename this story:", s.title || "");
+  if (t == null || !t.trim() || t.trim() === s.title) return;
+  try {
+    await api.storyMeta(s.id, { title: t.trim() });
+    if (state.story && state.story.id === s.id) { state.story.title = t.trim(); updateHeader(); }
+    await refreshStories();
+  } catch (e) { showToast("⚠️ " + e.message); }
+}
+async function editStoryTags(s) {
+  const t = prompt("Tags for this story (comma-separated):", (s.tags || []).join(", "));
+  if (t == null) return;
+  const tags = [...new Set(t.split(",").map((x) => x.trim()).filter(Boolean))].slice(0, 20);
+  try { await api.storyMeta(s.id, { tags }); await refreshStories(); } catch (e) { showToast("⚠️ " + e.message); }
+}
+async function deleteStoryById(s) {
+  if (!s || !confirm(`Delete “${s.title || "this story"}”? This can't be undone.`)) return;
+  try {
+    const r = await api.deleteStory(s.id);
+    if (!r.ok) throw new Error("server " + r.status);
+  } catch (e) { showToast("⚠️ Couldn't delete — " + e.message); return; }
+  if (state.story && state.story.id === s.id) { state.story = null; renderMessages(); updateHeader(); }
+  await refreshStories();
+  showToast("🗑 Story deleted");
+}
+
+// ---------- New story: pick who it's with ----------
+function openNewStory() {
+  const m = $("#newstory-modal");
+  if (!m) return;
+  const q = $("#ns-search"); if (q) q.value = "";
+  renderNewStoryGrid("");
+  m.classList.remove("hidden");
+  setTimeout(() => { const i = $("#ns-search"); if (i) i.focus(); }, 0);
+}
+function closeNewStory() { const m = $("#newstory-modal"); if (m) m.classList.add("hidden"); }
+function renderNewStoryGrid(query) {
+  const g = $("#ns-grid");
+  if (!g) return;
+  g.innerHTML = "";
+  if (!(state.characters || []).length) {
+    g.appendChild(libEmpty("No characters yet", "Create one to start a story with — or try a quick-start.",
+      [["Create a character", () => { closeNewStory(); openCharModal(null); }, true]]));
+    return;
+  }
+  const q = (query || "").trim().toLowerCase();
+  const list = charactersByRecent().filter((c) => !q || _matchQ(q, c.name, c.description, c.role, c.tagline));
+  if (!list.length) { g.innerHTML = `<p class="hint">No one matches “${escapeHtml(query)}”.</p>`; return; }
+  for (const c of list) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "ns-pick";
+    b.innerHTML = `<span class="ns-av${c.avatar_image ? "" : " is-emoji"}">${avatarHtml(c)}</span>` +
+      `<span class="ns-name">${escapeHtml(c.name)}</span><span class="ns-tag">${escapeHtml(characterTagline(c))}</span>`;
+    b.onclick = () => { closeNewStory(); startStoryWith(c); };
+    g.appendChild(b);
   }
 }
 
+function castQuery() { return (state.castQuery || "").trim().toLowerCase(); }
+function clearCastFilters() {
+  state.castQuery = ""; state.activeWorld = "";
+  const q = $("#cast-search"); if (q) q.value = "";
+  renderCharacters(); renderPersonas(); renderGroups(); renderStories(); renderLorebooks(); renderLocations(); renderItems();
+}
 function renderCharacters() {
   renderWorldPicker();
-  const box = $("#character-list"); box.innerHTML = "";
-  if (!state.characters.length) { box.innerHTML = `<div class="hint">No characters yet.</div>`; return; }
-  let list = state.characters;
+  const all = state.characters || [];
+  setTabCount("characters", all.length);
+  const box = $("#character-list");
+  box.innerHTML = "";
+  if (!all.length) {
+    box.appendChild(libEmpty("No characters yet", "Create your first companion — or import a Tavern card you already have.",
+      [["Create a character", () => openCharModal(null), true], ["Import a card", () => $("#import-file").click()]]));
+    return;
+  }
+  const q = castQuery();
+  let list = charactersByRecent();
   // A world-scoped character shows in its world; a blank-world (global) one everywhere.
   if (state.activeWorld) list = list.filter((c) => !c.world || c.world === state.activeWorld);
-  if (!list.length) { box.innerHTML = `<div class="hint">No characters in “${escapeHtml(state.activeWorld)}”.</div>`; return; }
-  for (const c of list) {
-    box.appendChild(listItem({
-      emojiHtml: avatarHtml(c), title: c.name, sub: c.description || "",
-      onClick: () => startStoryWith(c),
-      actions: [
-        { label: c.pinned ? "★" : "☆", title: c.pinned ? "Unpin" : "Pin to top", cls: c.pinned ? "pin on" : "pin",
-          fn: async () => {
-            // A character saved before the adults-only rule may need an age first — say so.
-            try { await api.saveCharacter({ ...c, pinned: !c.pinned }); }
-            catch (e) { showToast("⚠️ " + (e.message || "Couldn't pin")); }
-            await refreshCharacters();
-          } },
-        { label: "✎", title: "Edit", fn: () => openCharModal(c) },
-      ],
-    }));
+  if (q) list = list.filter((c) => _matchQ(q, c.name, c.description, c.role, c.traits, c.tagline));
+  list.sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0));   // stable: pinned first, then most recent
+  if (!list.length) {
+    box.appendChild(libEmpty("No one matches", "Nothing in your cast matches these filters.", [["Clear filters", () => clearCastFilters(), true]]));
+    return;
   }
+  for (const c of list) box.appendChild(withCardMenu(castCard(c), () => characterMenuEntries(c), `More for ${c.name}`));
 }
+
+function characterMenuEntries(c, onProfile) {
+  return [
+    { label: "Start new chat", icon: "play", fn: () => startStoryWith(c) },
+    onProfile ? null : { label: "Open profile", icon: "user", fn: () => navigate("#/character/" + encodeURIComponent(c.id)) },
+    { label: "Edit", icon: "edit", fn: () => openCharModal(c) },
+    { label: "Duplicate", icon: "copy", fn: () => duplicateCharacter(c) },
+    { sep: true },
+    { label: "Export card (.json)", icon: "download", fn: () => window.open(`/api/characters/${c.id}/export${tokenQ()}`, "_blank") },
+    { label: "Share to Community…", icon: "globe", fn: () => { state.editingCharId = c.id; openPublishModal(); } },
+    { label: c.pinned ? "Unpin" : "Pin to top", icon: "pin", fn: () => togglePinCharacter(c) },
+    { sep: true },
+    { label: "Delete…", icon: "trash", cls: "danger-item", fn: () => deleteCharacterById(c) },
+  ];
+}
+async function togglePinCharacter(c) {
+  // A character saved before the adults-only rule may need an age first — say so.
+  try { await api.saveCharacter({ ...c, pinned: !c.pinned }); }
+  catch (e) { showToast("⚠️ " + (e.message || "Couldn't pin")); }
+  await refreshCharacters();
+}
+async function duplicateCharacter(c) {
+  try {
+    const d = await api.duplicateCharacter(c.id);
+    await refreshCharacters();
+    showToast(`📄 Duplicated — now editing “${d.name}”`);
+    openCharModal(d);
+  } catch (e) { showToast("⚠️ Couldn't duplicate — " + e.message); }
+}
+async function deleteCharacterById(c) {
+  if (!confirm(`Delete ${c.name}? Your stories with them stay, but their card and portrait go.`)) return;
+  try {
+    const r = await api.deleteCharacter(c.id);
+    if (!r.ok) throw new Error("server " + r.status);
+  } catch (e) { showToast("⚠️ Couldn't delete — " + e.message); return; }
+  await refreshCharacters();
+  if (state.route && state.route.page === "character" && state.route.id === c.id) navigate("#/characters", { replace: true });
+  showToast(`🗑 ${c.name} deleted`);
+}
+
+// A simple library card (personas, groups, places): avatar, name, a line or two, chips.
+function libCard({ av, title, text, chips, label, onOpen }) {
+  const card = document.createElement("article");
+  card.className = "lib-card";
+  card.setAttribute("aria-label", label || title);
+  card.innerHTML = `<div class="lc-av" aria-hidden="true">${av}</div><div class="lc-body"><h3>${escapeHtml(title)}</h3>` +
+    (text ? `<p>${escapeHtml(text)}</p>` : "") +
+    ((chips || []).filter(Boolean).length ? `<div class="lc-chips">${chips.filter(Boolean).map((c) => `<span class="chip">${escapeHtml(String(c))}</span>`).join("")}</div>` : "") +
+    `</div>`;
+  _cardAction(card, onOpen);
+  return card;
+}
+const _initial = (name) => escapeHtml(((name || "?").trim()[0] || "?").toUpperCase());
 
 function renderPersonas() {
-  const box = $("#persona-list"); box.innerHTML = "";
-  if (!state.personas.length) { box.innerHTML = `<div class="hint">None. Create one to tell the AI who you are.</div>`; return; }
-  let list = state.personas;
+  const box = $("#persona-list");
+  box.innerHTML = "";
+  const all = state.personas || [];
+  setTabCount("personas", all.length);
+  if (!all.length) {
+    box.appendChild(libEmpty("No personas yet", "A persona tells the AI who you are in a story — your name, look and role.",
+      [["New persona", () => openPersonaModal(null), true]]));
+    return;
+  }
+  const q = castQuery();
+  let list = all;
   if (state.activeWorld) list = list.filter((p) => !p.world || p.world === state.activeWorld);
-  if (!list.length) { box.innerHTML = `<div class="hint">No personas in “${escapeHtml(state.activeWorld)}”.</div>`; return; }
-  for (const p of list) {
-    const sub = [p.description, p.world].filter(Boolean).join(" · ");
-    box.appendChild(listItem({ emoji: "🧑", title: p.name, sub, onClick: () => openPersonaModal(p) }));
+  if (q) list = list.filter((p) => _matchQ(q, p.name, p.description));
+  if (!list.length) { box.appendChild(libEmpty("No personas match", "Nothing matches these filters.", [["Clear filters", () => clearCastFilters(), true]])); return; }
+  for (const pr of list) {
+    const av = (pr.avatar_image || pr.avatar) ? avatarHtml(pr) : _initial(pr.name);
+    const card = libCard({ av, title: pr.name, text: pr.description || "", chips: [pr.world], label: `${pr.name} — edit persona`,
+                           onOpen: () => openPersonaModal(pr) });
+    box.appendChild(withCardMenu(card, () => [
+      { label: "Edit", icon: "edit", fn: () => openPersonaModal(pr) },
+      { sep: true },
+      { label: "Delete…", icon: "trash", cls: "danger-item", fn: async () => {
+        if (!confirm(`Delete the persona “${pr.name}”?`)) return;
+        try { const r = await api.deletePersona(pr.id); if (!r.ok) throw new Error("server " + r.status); await refreshPersonas(); showToast("🗑 Persona deleted"); }
+        catch (e) { showToast("⚠️ " + e.message); } } },
+    ], `More for ${pr.name}`));
   }
 }
 
+function worldQuery() { return (state.worldQuery || "").trim().toLowerCase(); }
+function clearWorldFilters() {
+  state.worldQuery = ""; state.activeWorld = "";
+  const q = $("#world-search"); if (q) q.value = "";
+  renderLorebooks(); renderLocations(); renderItems(); renderStories(); renderCharacters(); renderPersonas(); renderGroups();
+}
+// A world as a cover card: its illustrated scene, entries, who and what's in it.
+function worldCard(b) {
+  const c = document.createElement("article");
+  c.className = "cover-card world-cover";
+  c.setAttribute("aria-label", `${b.name} — open world`);
+  const art = document.createElement("div");
+  art.className = "cover-art";
+  const words = (b.description || "") + " " + (b.entries || []).map((e) => (e.keys || []).join(" ") + " " + (e.comment || "")).join(" ");
+  art.style.backgroundImage = sceneArtUrl("world:" + (b.id || b.name), b.name || "", words.slice(0, 600));
+  const inWorld = (x) => (x.world || "") === b.name || x.lorebook_id === b.id;
+  const nS = (state.stories || []).filter(inWorld).length;
+  const nC = (state.characters || []).filter(inWorld).length;
+  const nE = (b.entries || []).length;
+  const body = document.createElement("div");
+  body.className = "cover-body";
+  body.innerHTML = `<h3 class="cover-title">${escapeHtml(b.name || "Untitled world")}</h3>` +
+    `<div class="cover-meta"><span>${_icon("book")}${nE} ${_plural(nE, "entry", "entries")}</span>` +
+    `<span>${_icon("users")}${nC} ${_plural(nC, "character", "characters")} · ${nS} ${_plural(nS, "story", "stories")}</span></div>`;
+  c.append(art, body);              // the whole card opens the world; ⋯ has the rest
+  _cardAction(c, () => openLoreModal(b));
+  return c;
+}
 function renderLorebooks() {
-  const box = $("#lore-list"); box.innerHTML = "";
-  if (!state.lorebooks.length) { box.innerHTML = `<div class="hint">No worlds yet. A world holds the setting, rules &amp; NPCs your characters share.</div>`; return; }
-  for (const b of state.lorebooks) {
-    box.appendChild(listItem({ emoji: "📚", title: b.name, sub: `${(b.entries || []).length} entries`, onClick: () => openLoreModal(b) }));
+  const box = $("#lore-list");
+  box.innerHTML = "";
+  const all = state.lorebooks || [];
+  setTabCount("worlds", all.length);
+  if (!all.length) {
+    box.appendChild(libEmpty("No worlds yet", "A world holds the setting, rules and people your characters share.",
+      [["New world", () => openLoreModal(null), true]]));
+    return;
   }
+  const q = worldQuery();
+  let list = [...all].sort((a, b) => String(a.name || "").localeCompare(String(b.name || "")));
+  if (q) list = list.filter((b) => _matchQ(q, b.name, b.description, (b.entries || []).map((e) => (e.keys || []).join(" ")).join(" ")));
+  if (!list.length) { box.appendChild(libEmpty("No worlds match", "Nothing matches your search.", [["Clear search", () => clearWorldFilters(), true]])); return; }
+  for (const b of list) box.appendChild(withCardMenu(worldCard(b), () => [
+    { label: "Open", icon: "edit", fn: () => openLoreModal(b) },
+    { sep: true },
+    { label: "Delete…", icon: "trash", cls: "danger-item", fn: async () => {
+      if (!confirm(`Delete the world “${b.name}” and its entries? Stories and characters in it stay.`)) return;
+      try { const r = await api.deleteLorebook(b.id); if (!r.ok) throw new Error("server " + r.status); await refreshLorebooks(); showToast("🗑 World deleted"); }
+      catch (e) { showToast("⚠️ " + e.message); } } },
+  ], `More for ${b.name}`));
 }
 
 function itemEmoji(t) {
@@ -2456,11 +2762,18 @@ function _renderItemsByFolder(container, items, worldForNew) {
 function renderItems() {
   const box = $("#item-list"); if (!box) return;
   box.innerHTML = "";
-  if (!state.items.length) { box.innerHTML = `<div class="hint">No items yet. Define an object, outfit or companion once; the AI keeps it consistent whenever it comes up.</div>`; return; }
+  setTabCount("items", (state.items || []).length);
+  if (!state.items.length) {
+    box.appendChild(libEmpty("No items yet", "Define an object, outfit or companion once; the AI keeps it consistent whenever it comes up.",
+      [["New item", () => openItemModal(null), true]]));
+    return;
+  }
   let list = state.items;
   // A world-scoped item shows in its world; a blank-world (global) item shows everywhere.
   if (state.activeWorld) list = list.filter((it) => !it.world || it.world === state.activeWorld);
-  if (!list.length) { box.innerHTML = `<div class="hint">No items in “${escapeHtml(state.activeWorld)}”.</div>`; return; }
+  const q = worldQuery();
+  if (q) list = list.filter((it) => _matchQ(q, it.name, it.type, it.folder, it.description));
+  if (!list.length) { box.appendChild(libEmpty("No items match", "Nothing matches these filters.", [["Clear filters", () => clearWorldFilters(), true]])); return; }
 
   // Viewing one world: just folder-group (no redundant world header).
   if (state.activeWorld) { _renderItemsByFolder(box, list, state.activeWorld); return; }
@@ -2497,14 +2810,32 @@ function renderItems() {
 function renderGroups() {
   const box = $("#group-list"); if (!box) return;
   box.innerHTML = "";
-  if (!state.groups.length) { box.innerHTML = `<div class="hint">No groups yet. Factions, families, guilds — the AI uses a member's group for their allegiances.</div>`; return; }
-  let list = state.groups;
+  const all = state.groups || [];
+  setTabCount("groups", all.length);
+  if (!all.length) {
+    box.appendChild(libEmpty("No groups yet", "Factions, families, guilds — the AI uses a member's group for their allegiances.",
+      [["New group", () => openSGroupModal(null), true]]));
+    return;
+  }
+  const q = castQuery();
+  let list = all;
   if (state.activeWorld) list = list.filter((g) => !g.world || g.world === state.activeWorld);
-  if (!list.length) { box.innerHTML = `<div class="hint">No groups in “${escapeHtml(state.activeWorld)}”.</div>`; return; }
+  if (q) list = list.filter((g) => _matchQ(q, g.name, g.type, g.description));
+  if (!list.length) { box.appendChild(libEmpty("No groups match", "Nothing matches these filters.", [["Clear filters", () => clearCastFilters(), true]])); return; }
   for (const g of list) {
+    const members = (g.members || []).map((id) => (state.characters || []).find((c) => c.id === id)).filter(Boolean);
     const n = (g.members || []).length;
-    const sub = [g.type, `${n} member${n === 1 ? "" : "s"}`, g.world].filter(Boolean).join(" · ");
-    box.appendChild(listItem({ emoji: "👥", title: g.name, sub, onClick: () => openSGroupModal(g) }));
+    const av = members.length ? `<span class="lc-stack">${members.slice(0, 3).map((c) => `<span>${avatarHtml(c)}</span>`).join("")}</span>` : "👥";
+    const card = libCard({ av, title: g.name, text: members.length ? members.map((c) => c.name).join(", ") : (g.description || ""),
+      chips: [g.type, `${n} member${n === 1 ? "" : "s"}`, g.world], label: `${g.name} — edit group`, onOpen: () => openSGroupModal(g) });
+    box.appendChild(withCardMenu(card, () => [
+      { label: "Edit", icon: "edit", fn: () => openSGroupModal(g) },
+      { sep: true },
+      { label: "Delete…", icon: "trash", cls: "danger-item", fn: async () => {
+        if (!confirm(`Delete the group “${g.name}”? Its members stay.`)) return;
+        try { const r = await api.deleteGroup(g.id); if (!r.ok) throw new Error("server " + r.status); await refreshGroups(); showToast("🗑 Group deleted"); }
+        catch (e) { showToast("⚠️ " + e.message); } } },
+    ], `More for ${g.name}`));
   }
 }
 
@@ -2512,37 +2843,55 @@ function renderGroups() {
 function _locWorldsCollapsed() { try { return JSON.parse(localStorage.getItem("rp-loc-worlds") || "{}"); } catch (e) { return {}; } }
 function _saveLocWorldsCollapsed(m) { try { localStorage.setItem("rp-loc-worlds", JSON.stringify(m)); } catch (e) {} }
 
+function placeCard(l) {
+  const card = libCard({ av: "📍", title: l.name, text: l.description || l.atmosphere || "", chips: [l.type, l.world],
+                         label: `${l.name} — edit place`, onOpen: () => openLocationModal(l) });
+  return withCardMenu(card, () => [
+    { label: "Edit", icon: "edit", fn: () => openLocationModal(l) },
+    { sep: true },
+    { label: "Delete…", icon: "trash", cls: "danger-item", fn: async () => {
+      if (!confirm(`Delete the place “${l.name}”?`)) return;
+      try { const r = await api.deleteLocation(l.id); if (!r.ok) throw new Error("server " + r.status); await refreshLocations(); showToast("🗑 Place deleted"); }
+      catch (e) { showToast("⚠️ " + e.message); } } },
+  ], `More for ${l.name}`);
+}
 function renderLocations() {
   const box = $("#location-list"); if (!box) return;
   box.innerHTML = "";
-  if (!state.locations.length) { box.innerHTML = `<div class="hint">No places yet. Define a location once (a town, tavern, forest…) and the AI keeps it consistent whenever a scene is set there.</div>`; return; }
-  let list = state.locations;
+  const all = state.locations || [];
+  setTabCount("places", all.length);
+  if (!all.length) {
+    box.appendChild(libEmpty("No places yet", "Define a location once — a town, a tavern, a forest — and the AI keeps it consistent whenever a scene is set there.",
+      [["New place", () => openLocationModal(null), true]]));
+    return;
+  }
+  let list = all;
   if (state.activeWorld) list = list.filter((l) => !l.world || l.world === state.activeWorld);
-  if (!list.length) { box.innerHTML = `<div class="hint">No places in “${escapeHtml(state.activeWorld)}”.</div>`; return; }
-
-  const row = (l) => listItem({ emoji: "📍", title: l.name,
-    sub: [l.type, l.world].filter(Boolean).join(" · "), onClick: () => openLocationModal(l) });
-
-  if (state.activeWorld) { for (const l of list) box.appendChild(row(l)); return; }
-
-  // "All worlds": group places by world, collapsible.
+  const q = worldQuery();
+  if (q) list = list.filter((l) => _matchQ(q, l.name, l.type, l.description));
+  if (!list.length) { box.appendChild(libEmpty("No places match", "Nothing matches these filters.", [["Clear filters", () => clearWorldFilters(), true]])); return; }
+  const grid = (items) => { const g = document.createElement("div"); g.className = "card-grid lib-grid"; items.forEach((l) => g.appendChild(placeCard(l))); return g; };
+  if (state.activeWorld) { box.appendChild(grid(list)); return; }
+  // "All worlds": a section per world (collapsible), "Everywhere" last.
   const byWorld = new Map();
   for (const l of list) { const w = (l.world || "").trim(); if (!byWorld.has(w)) byWorld.set(w, []); byWorld.get(w).push(l); }
   const collapsed = _locWorldsCollapsed();
   const entries = [...byWorld.entries()].sort((a, b) => a[0] === "" ? 1 : b[0] === "" ? -1 : a[0].localeCompare(b[0]));
   for (const [w, items] of entries) {
     const isCol = !!collapsed[w];
-    const head = document.createElement("div");
-    head.className = "item-world" + (isCol ? " collapsed" : "");
-    head.innerHTML = `<span class="if-caret">▾</span><span class="iw-name">${w ? "🌍 " + escapeHtml(w) : "🌍 Everywhere"}</span><span class="if-count">${items.length}</span>`;
-    const wrap = document.createElement("div");
-    wrap.className = "item-world-items" + (isCol ? " sec-hidden" : "");
-    for (const l of items) wrap.appendChild(row(l));
-    head.addEventListener("click", () => {
+    const head = document.createElement("button");
+    head.type = "button";
+    head.className = "lib-sec-head" + (isCol ? " collapsed" : "");
+    head.setAttribute("aria-expanded", isCol ? "false" : "true");
+    head.innerHTML = `<span class="if-caret" aria-hidden="true">▾</span><span>${escapeHtml(w || "Everywhere")}</span><span class="tab-n">${items.length}</span>`;
+    const g = grid(items);
+    g.classList.toggle("hidden", isCol);
+    head.onclick = () => {
       const m = _locWorldsCollapsed(); m[w] = !m[w]; _saveLocWorldsCollapsed(m);
-      head.classList.toggle("collapsed", !!m[w]); wrap.classList.toggle("sec-hidden", !!m[w]);
-    });
-    box.appendChild(head); box.appendChild(wrap);
+      head.classList.toggle("collapsed", !!m[w]); head.setAttribute("aria-expanded", m[w] ? "false" : "true");
+      g.classList.toggle("hidden", !!m[w]);
+    };
+    box.append(head, g);
   }
 }
 
@@ -3130,7 +3479,7 @@ function wireContext() {
 const PAGES = ["home", "stories", "characters", "worlds", "images", "community", "preferences", "story", "character"];
 const PAGE_TITLES = { home: "Home", stories: "Stories", characters: "Characters", worlds: "Worlds",
   images: "Images", community: "Community", preferences: "Preferences" };
-const PAGE_TABS = { characters: ["characters", "personas", "groups"], worlds: ["worlds", "items", "places"] };
+const PAGE_TABS = { characters: ["characters", "personas", "groups"], worlds: ["worlds", "places", "items"] };
 
 function parseRoute(hash) {
   const parts = String(hash || "").replace(/^#\/?/, "").split("/").filter(Boolean)
@@ -3197,6 +3546,7 @@ async function renderRoute() {
       if (seq !== _routeSeq) return;
     }
     showPage("story");
+    if (state.afterOpen === "memory") { state.afterOpen = null; openMemoryModal(); }
     return;
   }
   if (r.page === "character" && !r.id) { navigate("#/characters", { replace: true }); return; }
@@ -3382,6 +3732,7 @@ function _cmdkActions() {
     { icon: "🧠", title: "Model & AI status", sub: "Preferences", run: go("#/preferences/model") },
     { icon: "🌗", title: "Switch theme (system / dark / light)", sub: "Action", run: () => cycleTheme() },
     { icon: state.tts ? "🔇" : "🔈", title: state.tts ? "Stop reading replies aloud" : "Read replies aloud", sub: "Action", run: () => setTts(!state.tts) },
+    { icon: "📖", title: "New story…", sub: "Action", run: () => openNewStory() },
     { icon: "➕", title: "New character", sub: "Action", run: () => openCharModal(null) },
     { icon: "👥", title: "New group scene", sub: "Action", run: () => openGroupModal() },
     { icon: "🙂", title: "New persona", sub: "Action", run: () => openPersonaModal(null) },
@@ -3426,12 +3777,30 @@ function _cmdkIndex() {
     items.push({ icon: ch.avatar_image ? "🎭" : (ch.avatar || "🎭"), title: ch.name, sub: "Character · open profile", run: () => navigate("#/character/" + encodeURIComponent(ch.id)) }));
   (state.stories || []).forEach((s) =>
     items.push({ icon: "💬", title: s.title || "Untitled", sub: (s.character_name ? s.character_name + " · " : "") + "Open story", run: () => openStory(s.id) }));
+  (state.personas || []).forEach((p) => items.push({ icon: "🙂", title: p.name, sub: "Persona · edit", run: () => openPersonaModal(p) }));
+  (state.groups || []).forEach((g) => items.push({ icon: "👥", title: g.name, sub: "Group · edit", run: () => openSGroupModal(g) }));
+  (state.lorebooks || []).forEach((b) => items.push({ icon: "🏰", title: b.name, sub: "World · open", run: () => openLoreModal(b) }));
+  (state.locations || []).forEach((l) => items.push({ icon: "📍", title: l.name, sub: "Place · edit", run: () => openLocationModal(l) }));
+  (state.items || []).forEach((it) => items.push({ icon: itemEmoji(it.type), title: it.name, sub: "Item · edit", run: () => openItemModal(it) }));
   return items;
 }
 function renderCmdk(q) {
   q = (q || "").trim().toLowerCase();
   let items = _cmdkIndex();
-  if (q) items = items.filter((it) => (it.title + " " + it.sub).toLowerCase().includes(q));
+  if (q) {
+    // Best match first: the title starts with it, then a word in the title
+    // does, then the title has it anywhere, then only the subtitle does.
+    const rank = (it) => {
+      const t = it.title.toLowerCase();
+      if (t === q) return -1;
+      if (t.startsWith(q)) return 0;
+      if (t.split(/[\s\-–—·(]+/).some((w) => w.startsWith(q))) return 1;
+      if (t.includes(q)) return 2;
+      return it.sub.toLowerCase().includes(q) ? 3 : 9;
+    };
+    items = items.map((it, i) => ({ it, i, r: rank(it) })).filter((x) => x.r < 9)
+      .sort((a, b) => a.r - b.r || a.i - b.i).map((x) => x.it);
+  }
   items = items.slice(0, 40);
   _cmdkItems = items;
   if (_cmdkSel >= items.length) _cmdkSel = 0;
@@ -4379,7 +4748,7 @@ async function doPublish() {
 async function refreshModelsAll() { await refreshModels(); }
 async function refreshCharacters() { state.characters = await api.characters(); renderCharacters(); renderLiveViews(); updateHeader(); }
 async function refreshStories() { state.stories = await api.stories(); renderStories(); renderLiveViews(); }
-async function refreshPersonas() { state.personas = await api.personas(); renderPersonas(); }
+async function refreshPersonas() { state.personas = await api.personas(); renderPersonas(); renderWorldPicker(); }
 async function refreshLorebooks() { state.lorebooks = await api.lorebooks(); renderLorebooks(); renderLiveViews(); }
 async function refreshItems() { state.items = await api.items(); renderItems(); }
 async function refreshGroups() { state.groups = await api.groups(); renderGroups(); }
@@ -4425,8 +4794,28 @@ function init() {
     };
     reader.readAsDataURL(f);
   });
-  $("#backup-btn").onclick = () => window.open("/api/backup" + tokenQ(), "_blank");
   $("#story-search").addEventListener("input", (e) => { state.storyQuery = e.target.value; renderStories(); });
+  // the library pages: filters, sort, search, and the New story picker
+  const scf = $("#story-char-filter"); if (scf) scf.addEventListener("change", () => { state.storyChar = scf.value; renderStories(); });
+  const ssort = $("#story-sort"); if (ssort) ssort.addEventListener("change", () => {
+    try { localStorage.setItem("rp-story-sort", ssort.value); } catch (e) {}
+    renderStories();
+  });
+  const csearch = $("#cast-search"); if (csearch) csearch.addEventListener("input", () => {
+    state.castQuery = csearch.value; renderCharacters(); renderPersonas(); renderGroups();
+  });
+  const wsearch = $("#world-search"); if (wsearch) wsearch.addEventListener("input", () => {
+    state.worldQuery = wsearch.value; renderLorebooks(); renderLocations(); renderItems();
+  });
+  const nsb = $("#new-story-btn"); if (nsb) nsb.onclick = () => openNewStory();
+  const nss = $("#ns-search"); if (nss) nss.addEventListener("input", () => renderNewStoryGrid(nss.value));
+  const nsg = $("#ns-group"); if (nsg) nsg.onclick = () => { closeNewStory(); openGroupModal(); };
+  const nsc = $("#ns-create"); if (nsc) nsc.onclick = () => { closeNewStory(); openCharModal(null); };
+  const nsq = $("#ns-quick"); if (nsq) nsq.onclick = () => {
+    closeNewStory(); navigate("#/stories");
+    setTimeout(() => { const st = $("#stories-starters"); if (st && !st.classList.contains("hidden")) st.scrollIntoView({ behavior: "smooth" }); }, 60);
+  };
+  if ($("#newstory-modal")) bindModal("#newstory-modal", ["#ns-close"]);
   try { state.activeWorld = localStorage.getItem("rp-world") || ""; } catch {}
   // The world filter appears on each page it narrows; every copy drives the same state.
   document.querySelectorAll(".world-select").forEach((wsel) => wsel.addEventListener("change", () => {

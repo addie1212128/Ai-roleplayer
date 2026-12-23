@@ -3,6 +3,31 @@
 LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod via the
 SSH tunnel, built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## Shipped 2026-12-23 — REDESIGN STEP 4: LIBRARY PAGES (NOT deployed yet)
+Stories, Characters (+ profile) and Worlds are real library pages; everything the old
+sidebar held is two clicks away or one ⌘K search. CSS: "Redesign step 4" block.
+- **Stories** (`renderStories`/`filterStories`): the Home cover cards in a grid; search
+  (title, character, tags), chips (All · ★ Favorites · tags), World / Character / Sort
+  (last played, title, most messages, oldest — saved in `rp-story-sort`); pinned stay on
+  top. ⋯ or right-click: continue, pin, favorite, rename, edit tags, export, transcript,
+  delete. **New story** picker modal (`openNewStory`): search your cast → start; group
+  scene / create / quick-starts. Empty + no-results states say why and offer one action;
+  quick-starts sit above the grid while you have < 4 stories.
+- **Characters**: tabs with counts (Characters · Personas · Groups), search, portrait cards
+  (pinned first, then recently played) with ⋯: start chat, profile, edit, **duplicate**
+  (`POST /api/characters/{cid}/duplicate` — own portrait file; memories/pins stay),
+  export, share to Community, pin, delete. Persona + group cards (`libCard`).
+- **Profile**: ⋯ menu, and "What {name} remembers" — bond from the latest story + up to
+  3 memories (pinned first) + "Open their memory" (opens that story + its memory modal via
+  `state.afterOpen`).
+- **Worlds**: tabs reordered to Worlds · Places · Items (spec); world cards with
+  illustrated covers + entry / character / story counts; places as cards in a section per
+  world; items keep folders + drag/drop; one search across all three.
+- **Fix**: story summaries now include `world`, `lorebook_id`, `member_ids` — the world
+  filter on Stories used to hide every story.
+- ⌘K indexes personas, groups, worlds, places, items + "New story…", and ranks exact /
+  prefix title matches first. Shared `openFloatMenu()` + `#card-menu` for card ⋯ menus.
+
 ## Shipped 2026-12-23 — REDESIGN STEP 3: CHAT (NOT deployed yet)
 Chat rebuilt to the owner's mockup (side-by-side at 1440px matches; the gaps are painted
 scene art and the decorative sidebar castle — step 6). CSS: "Redesign step 3" block.

@@ -63,6 +63,9 @@
     <symbol id="ic-wand" viewBox="0 0 24 24"><path d="m4.5 19.5 10.2-10.2"/><path d="M16 3.5v2.5M16 10.5V13M12.5 8H10M22 8h-2.5M18.6 5.4l-1 1M18.6 10.6l-1-1"/></symbol>
     <symbol id="ic-bag" viewBox="0 0 24 24"><path d="M5.5 8.5h13l-1.2 11H6.7z"/><path d="M9 8.5V7a3 3 0 0 1 6 0v1.5"/></symbol>
     <symbol id="ic-trash" viewBox="0 0 24 24"><path d="M4.5 7h15M10 7V4.8h4V7M6.8 7l.9 12.5h8.6l.9-12.5"/></symbol>
+    <symbol id="ic-tag" viewBox="0 0 24 24"><path d="M3.5 12.6V4.5a1 1 0 0 1 1-1h8.1l8 8a1.4 1.4 0 0 1 0 2l-6.6 6.6a1.4 1.4 0 0 1-2 0z"/><circle cx="8.3" cy="8.3" r="1.4"/></symbol>
+    <symbol id="ic-download" viewBox="0 0 24 24"><path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14"/></symbol>
+    <symbol id="ic-star" viewBox="0 0 24 24"><path d="m12 3.8 2.5 5.1 5.6.8-4 3.9.9 5.6-5-2.6-5 2.6.9-5.6-4-3.9 5.6-.8z"/></symbol>
     <symbol id="ic-sound" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></symbol>
   </svg>
   <div id="toast" class="toast hidden"></div>
@@ -155,20 +158,21 @@
 
       <section class="page hidden" data-page="stories" id="page-stories" aria-labelledby="h-stories">
         <div class="page-wrap">
-          <header class="page-head"><h1 id="h-stories">Stories</h1><span id="stories-count" class="page-count"></span><span class="page-head-sp"></span>
+          <header class="page-head"><h1 id="h-stories">Stories</h1><span id="stories-count" class="page-count" role="status"></span><span class="page-head-sp"></span>
             <button id="import-story-btn" class="ghost" title="Import a story (.json)">Import</button>
-            <button id="backup-btn" class="ghost" title="Download a backup of everything">Backup</button>
-            <a class="btn primary" href="#/characters" title="Pick a character to start a new story">New story</a>
+            <button id="new-story-btn" type="button" class="primary" title="Start a new story">New story</button>
           </header>
-          <div class="page-tools">
-            <input id="story-search" class="story-search" type="search" placeholder="Search stories…" />
-            <label class="world-switch hidden"><span>World</span><select class="world-select" title="Show one world at a time"></select></label>
+          <div class="lib-tools" role="search" aria-label="Find a story">
+            <label class="lib-search"><svg class="ic" aria-hidden="true"><use href="#ic-search"/></svg><input id="story-search" type="search" placeholder="Search stories, characters, tags…" aria-label="Search stories" /></label>
+            <label class="lib-select world-switch hidden"><span>World</span><select class="world-select" aria-label="World"></select></label>
+            <label class="lib-select"><span>Character</span><select id="story-char-filter" aria-label="Character"><option value="">All</option></select></label>
+            <label class="lib-select"><span>Sort</span><select id="story-sort" aria-label="Sort stories"><option value="recent">Last played</option><option value="title">Title</option><option value="longest">Most messages</option><option value="oldest">Oldest</option></select></label>
           </div>
-          <div id="story-tags" class="tag-bar hidden"></div>
-          <div id="story-list" class="list page-list"></div>
+          <div id="story-tags" class="chip-row hidden" role="group" aria-label="Filter by tag"></div>
+          <div id="story-list" class="cover-grid lib-grid"></div>
           <section id="stories-starters" class="page-sec hidden" aria-labelledby="h-starters">
             <h2 id="h-starters" class="page-sec-h">Start something new</h2>
-            <div id="stories-starter-grid" class="hub-grid"></div>
+            <div id="stories-starter-grid" class="cover-grid"></div>
           </section>
         </div>
       </section>
@@ -184,13 +188,14 @@
             <span class="page-actions hidden" data-tab-actions="personas"><button id="new-persona-btn" class="primary" title="Create persona">New persona</button></span>
             <span class="page-actions hidden" data-tab-actions="groups"><button id="new-sgroup-btn" class="primary" title="Create a social group">New group</button></span>
           </header>
-          <div class="tabs" role="tablist"><a role="tab" href="#/characters" data-tab="characters">Characters</a><a role="tab" href="#/characters/personas" data-tab="personas">Personas</a><a role="tab" href="#/characters/groups" data-tab="groups">Groups</a></div>
-          <div class="page-tools">
-            <label class="world-switch hidden"><span>World</span><select class="world-select" title="Show one world at a time"></select></label>
+          <div class="tabs" role="tablist"><a role="tab" href="#/characters" data-tab="characters">Characters <span class="tab-n" id="n-characters"></span></a><a role="tab" href="#/characters/personas" data-tab="personas">Personas <span class="tab-n" id="n-personas"></span></a><a role="tab" href="#/characters/groups" data-tab="groups">Groups <span class="tab-n" id="n-groups"></span></a></div>
+          <div class="lib-tools" role="search" aria-label="Find in your cast">
+            <label class="lib-search"><svg class="ic" aria-hidden="true"><use href="#ic-search"/></svg><input id="cast-search" type="search" placeholder="Search your cast…" aria-label="Search characters, personas and groups" /></label>
+            <label class="lib-select world-switch hidden"><span>World</span><select class="world-select" aria-label="World"></select></label>
           </div>
-          <div class="tab-panel" data-panel="characters"><div id="character-list" class="list page-list"></div></div>
-          <div class="tab-panel hidden" data-panel="personas"><div id="persona-list" class="list page-list"></div></div>
-          <div class="tab-panel hidden" data-panel="groups"><div id="group-list" class="list page-list"></div></div>
+          <div class="tab-panel" data-panel="characters"><div id="character-list" class="cast-grid lib-grid"></div></div>
+          <div class="tab-panel hidden" data-panel="personas"><div id="persona-list" class="card-grid lib-grid"></div></div>
+          <div class="tab-panel hidden" data-panel="groups"><div id="group-list" class="card-grid lib-grid"></div></div>
         </div>
       </section>
 
@@ -201,13 +206,14 @@
             <span class="page-actions hidden" data-tab-actions="items"><button id="new-item-btn" class="primary" title="Create an item">New item</button></span>
             <span class="page-actions hidden" data-tab-actions="places"><button id="new-location-btn" class="primary" title="Create a location/place">New place</button></span>
           </header>
-          <div class="tabs" role="tablist"><a role="tab" href="#/worlds" data-tab="worlds">Worlds</a><a role="tab" href="#/worlds/items" data-tab="items">Items</a><a role="tab" href="#/worlds/places" data-tab="places">Places</a></div>
-          <div class="page-tools">
-            <label class="world-switch hidden"><span>World</span><select class="world-select" title="Show one world at a time"></select></label>
+          <div class="tabs" role="tablist"><a role="tab" href="#/worlds" data-tab="worlds">Worlds <span class="tab-n" id="n-worlds"></span></a><a role="tab" href="#/worlds/places" data-tab="places">Places <span class="tab-n" id="n-places"></span></a><a role="tab" href="#/worlds/items" data-tab="items">Items <span class="tab-n" id="n-items"></span></a></div>
+          <div class="lib-tools" role="search" aria-label="Find in your worlds">
+            <label class="lib-search"><svg class="ic" aria-hidden="true"><use href="#ic-search"/></svg><input id="world-search" type="search" placeholder="Search worlds, places and items…" aria-label="Search worlds, places and items" /></label>
+            <label class="lib-select world-switch hidden"><span>World</span><select class="world-select" aria-label="World"></select></label>
           </div>
-          <div class="tab-panel" data-panel="worlds"><div id="lore-list" class="list page-list"></div></div>
+          <div class="tab-panel" data-panel="worlds"><div id="lore-list" class="cover-grid lib-grid"></div></div>
+          <div class="tab-panel hidden" data-panel="places"><div id="location-list" class="lib-sections"></div></div>
           <div class="tab-panel hidden" data-panel="items"><div id="item-list" class="list page-list"></div></div>
-          <div class="tab-panel hidden" data-panel="places"><div id="location-list" class="list page-list"></div></div>
         </div>
       </section>
 
@@ -1057,6 +1063,26 @@
       <button data-open="settings-btn">⚙ <span>Settings</span></button>
     </div>
   </aside>
+
+  <!-- A card's ⋯ / right-click menu (library pages, profile) -->
+  <span id="card-menu" class="pop-menu floating hidden" role="menu" aria-label="Actions"></span>
+
+  <!-- New story: pick who it's with -->
+  <div id="newstory-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="ns-h">
+    <div class="modal-card wide">
+      <h3 id="ns-h">Start a new story</h3>
+      <p class="hint">Pick who it's with — it saves as you play.</p>
+      <label class="lib-search"><svg class="ic" aria-hidden="true"><use href="#ic-search"/></svg><input id="ns-search" type="search" placeholder="Search your characters…" aria-label="Search your characters" /></label>
+      <div id="ns-grid" class="ns-grid"></div>
+      <div class="modal-actions">
+        <button id="ns-group" type="button" class="ghost">Group scene…</button>
+        <button id="ns-create" type="button" class="ghost">Create a character</button>
+        <button id="ns-quick" type="button" class="ghost">Quick-starts</button>
+        <span class="spacer"></span>
+        <button id="ns-close" type="button" class="ghost">Cancel</button>
+      </div>
+    </div>
+  </div>
 
   <!-- Mobile bottom tab bar (phones only) + the "More" sheet -->
   <nav id="mobile-tabs" aria-label="Mobile navigation">

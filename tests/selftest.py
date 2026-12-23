@@ -1451,6 +1451,31 @@ def test_integration():
     check("keep: nothing to keep is refused",
           client.post(f"/api/stories/{story['id']}/keep", json={"action": "send", "user_message": "x", "text": "  "}).status_code == 400)
 
+    # --- step 4: the story list carries what the library filters by ---------
+    client.put(f"/api/stories/{story['id']}/meta", json={"world": "Eldermoor"})
+    summ = next((x for x in client.get("/api/stories").json() if x["id"] == story["id"]), {})
+    check("library: story summaries include world / lorebook / members",
+          summ.get("world") == "Eldermoor" and "lorebook_id" in summ and summ.get("member_ids") == [], str(summ)[:200])
+    client.put(f"/api/stories/{story['id']}/meta", json={"world": ""})
+
+    # --- step 4: duplicate a character (its own portrait file) ---------------
+    dsrc = client.post("/api/characters", json={"name": "Wren", "age": "30", "description": "A cartographer.",
+                                                "greeting": "Hello."}).json()
+    png = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"0" * 64).decode()
+    client.post(f"/api/characters/{dsrc['id']}/avatar", json={"data_b64": png, "ext": "png"})
+    client.post(f"/api/characters/{dsrc['id']}/memories", json={"text": "Wren maps the northern coast."})
+    dup = client.post(f"/api/characters/{dsrc['id']}/duplicate")
+    dj = dup.json() if dup.status_code == 200 else {}
+    check("duplicate: a new card named '(copy)'", dup.status_code == 200 and dj.get("id") != dsrc["id"]
+          and dj.get("name") == "Wren (copy)" and dj.get("description") == "A cartographer.", str(dup.status_code))
+    check("duplicate: its own portrait file", (dj.get("avatar_image") or "").startswith(f"/avatars/{dj.get('id')}.")
+          and client.get(dj.get("avatar_image") or "/nope").status_code == 200, dj.get("avatar_image"))
+    check("duplicate: memories and pins stay with the original", not dj.get("memories") and not dj.get("pinned"))
+    client.delete(f"/api/characters/{dsrc['id']}/avatar")
+    check("duplicate: clearing the original's portrait leaves the copy's",
+          client.get(dj.get("avatar_image") or "/nope").status_code == 200)
+    check("duplicate: unknown character is 404", client.post("/api/characters/nope/duplicate").status_code == 404)
+
     # --- step 3: the story's own lines and veils ------------------------------
     client.put(f"/api/stories/{story['id']}/meta", json={"lines": "Spiders\n- gore", "veils": "graphic violence"})
     client.post("/api/chat", json={"story_id": story["id"], "action": "send", "user_message": "We walk on."})
