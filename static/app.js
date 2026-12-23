@@ -1818,6 +1818,8 @@ function bindShortcuts() {
       if (guide) { guide.remove(); return; }
       const modals = _openModals();
       if (modals.length) { modals[modals.length - 1].classList.add("hidden"); return; }
+      const cp = $("#context-panel");   // the Story panel drawer (its own scrim, not a .modal)
+      if (cp && cp.classList.contains("open")) { closeContext(); const cb = $("#context-btn"); if (cb) cb.focus(); return; }
       return;
     }
     // Command palette — works from anywhere, even while typing.
@@ -5143,6 +5145,7 @@ async function saveRelFromModal() {
                                  updated: rel.updated, history: rel.history };
     $("#rel-modal").classList.add("hidden");
     renderRelBadge();
+    renderContextHud();   // the Story panel's summary shows the bond too
     showToast("💗 Relationship updated");
   } catch (e) { showToast("⚠️ " + e.message); }
 }
@@ -5163,6 +5166,7 @@ async function renderObjectives() {
   try { data = await api.objectives(state.story.id); }
   catch (e) { showToast("⚠️ " + e.message); return; }
   state.story.objectives = data.objectives || [];
+  renderContextHud();     // the Story panel's summary shows the current goal
   const box = $("#obj-list"); box.innerHTML = "";
   if (!state.story.objectives.length) {
     box.innerHTML = `<div class="hint">No goals yet. Add one above to give the story direction.</div>`;

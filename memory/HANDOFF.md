@@ -3,6 +3,21 @@
 LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod via the
 SSH tunnel, built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## Shipped 2026-12-23 — BROWSER TESTS PORTED TO THE REDESIGN (CI green again)
+tests/browser_test.py had failed since redesign step 1 (it drove the old sidebar), so the CI "Headless
+browser test" job was red for steps 1-6. Ported to the new pages: 114 checks (was 111), every old
+intent kept — sidebar lists → Home cast cards + Characters page; home button → `#nav [data-nav]`;
+community modal → Community page; appearance popover / theme button → Preferences › Appearance;
+backup button → Preferences › Data; shortcuts button → `?` + Preferences › Help; sidebar pins →
+card ⋯ menus; tag bar → Stories `#story-tags .chip-btn`; memory / bond / objectives / ctx meter →
+the Story panel (`#context-btn`); guided regenerate → message More actions › Rewrite with a note;
+impersonate → + menu › Write my turn; `#messages.has-bg` → `#chat-art` background; mood → Story
+settings. New checks: first-run welcome, nav reaches every page, `#/story/<id>` address, Worlds tabs,
+Escape closes the Story panel, panel summary follows bond + goals, ⌘K. Helpers: `nav()`,
+`story_menu()`, `open_panel()`, `menu_item()`. Two app bugs the port found, fixed in static/app.js:
+Escape didn't close the Story panel drawer (keyboard users were stuck behind its scrim), and the
+panel's summary went stale after saving the bond or changing goals from inside it.
+
 ## Shipped 2026-12-23 — SAFETY GAP: UNDER-18 SIGNAL, CONTENT POLICY, CSAM PROCEDURE (NOT deployed yet)
 The spec's last hard line: "a minor signal ends intimacy — if someone says they're under 18, the
 account drops to non-sexual mode and lands in your review queue", plus a written content policy and
@@ -44,8 +59,7 @@ the NCMEC reporting steps.
 Tests: selftest `test_minor_signal` (54 checks — detection lists, hold flow, prompt rule, images,
 cards/clone, admin actions, note / edit / persona / bio). Full selftest 828 ✅. Scratchpad
 `shot_agehold.js` walkthrough (notice, locked prefs, admin queue, phone, policy page): ERRORS [].
-PRE-EXISTING, not touched: tests/browser_test.py has failed since redesign step 1 (it waits for the
-old sidebar `#character-list .list-item`), so the CI browser job has been red since then.
+(The CI browser-suite failure noted here at the time is fixed — see the next section.)
 DEPLOY: VPS pull + restart (app code changed; no pod changes). Owner to-do: register LANTERN with
 NCMEC at esp.ncmec.org before it's ever needed.
 

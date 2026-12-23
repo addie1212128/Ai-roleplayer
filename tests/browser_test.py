@@ -1,8 +1,10 @@
 """Headless-browser smoke test of the full UI against a fake Ollama.
 
 Run:  python tests/browser_test.py
-Drives the real page in Chromium: start a story, send a message, see the reply
-stream in, generate a swipe, open settings. Fails on any JS console error.
+Drives the real page in Chromium through the redesigned app: Home, the library
+pages (Stories, Characters, Worlds, Community), a story (send, stream, swipe,
+menus, the Story panel, settings), the character editor and Preferences.
+Fails on any JS console error.
 """
 import base64
 import glob
@@ -108,6 +110,43 @@ def wait_up(url):
     raise RuntimeError(f"server {url} not up")
 
 
+MENU_ITEMS = ".pop-menu:not(.hidden) button, [role=menu]:not(.hidden) [role=menuitem]"
+
+
+def menu_item(page, label):
+    """An item of the open pop-up menu, by its label."""
+    return page.locator(MENU_ITEMS).filter(has_text=label).first
+
+
+def menu_labels(page):
+    return page.evaluate("(s) => [...document.querySelectorAll(s)].filter(e => e.offsetParent)"
+                         ".map(e => e.textContent.trim())", MENU_ITEMS)
+
+
+def nav(page, dest):
+    """Go somewhere through the sidebar, like a user would."""
+    page.click(f'#nav [data-nav="{dest}"]')
+    page.wait_for_function(f"document.body.dataset.page === '{dest}'", timeout=4000)
+
+
+def story_menu(page, item_id):
+    """Pick an item from the story's ⋯ menu in the chat header."""
+    page.click("#story-more-btn")
+    page.wait_for_selector(f"#{item_id}", state="visible", timeout=3000)
+    page.click(f"#{item_id}")
+
+
+def open_panel(page):
+    """The Story panel: scene summary, bond, memory, objectives."""
+    page.click("#context-btn")
+    page.wait_for_selector("#context-panel.open", timeout=3000)
+
+
+def swipe_count(page):
+    return page.evaluate("(() => { const c = [...document.querySelectorAll('#messages .msg.ai .swipe-nav .count')].pop();"
+                         " return c ? c.innerText.replace(/\\s/g, '') : ''; })()")
+
+
 def main():
     oport, aport = 11601, 8611
     start_fake_ollama(oport)
@@ -120,32 +159,39 @@ def main():
     errors = []
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path=CHROME or None, args=["--no-sandbox"])
-        page = browser.new_page()
+        page = browser.new_page(viewport={"width": 1440, "height": 900})
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
         page.on("pageerror", lambda e: errors.append(str(e)))
+        page.on("dialog", lambda d: d.accept())   # confirms (restore, delete) + prompts keep their default
         page.goto(base)
 
-        # characters seeded from presets should appear
-        page.wait_for_selector("#character-list .list-item", timeout=5000)
-        n = page.locator("#character-list .list-item").count()
-        check("UI: characters listed", n >= 1, f"count={n}")
-        check("UI: empty-state quick-start button", page.locator("#empty-new-char").count() == 1)
+        # ---- first run: the welcome, then Home -------------------------------------
+        page.wait_for_selector("#welcome-modal:not(.hidden)", timeout=5000)
+        check("UI: first-run welcome shows", page.locator("#welcome-modal:not(.hidden)").count() == 1)
+        page.click("#welcome-close")
+        page.wait_for_function("document.querySelector('#welcome-modal').classList.contains('hidden')", timeout=3000)
+        page.wait_for_selector("#page-home .cast-card", timeout=5000)
+        check("UI: Home is the first page", page.evaluate("document.body.dataset.page") == "home"
+              and page.locator("#page-home:not(.hidden) #hub").count() == 1)
+        check("UI: characters listed on Home", page.locator("#page-home .cast-card").count() >= 1)
+        check("UI: Home has an add-character card", page.locator("#page-home .cast-add").count() == 1)
+        check("UI: Home has stats + character cards",
+              page.locator("#page-home .home-stat").count() >= 1 and page.locator("#page-home .cast-card").count() >= 1)
+        check("UI: Home shows pre-made quick-start covers", page.locator("#page-home .starter-cover").count() >= 3)
+        check("UI: Home hero carries its built-in art", page.locator("#page-home .home-hero .home-hero-art").count() == 1)
+        dests = page.evaluate("[...document.querySelectorAll('#nav [data-nav]')].map(a => a.dataset.nav)")
+        check("UI: the sidebar reaches every page",
+              all(d in dests for d in ("home", "stories", "characters", "worlds", "images", "community", "preferences")), str(dests))
         # single-user mode (accounts off): no login gate, no account bar
         check("UI: no auth overlay in single-user mode",
               page.locator("#auth-overlay").count() == 1 and page.locator("#auth-overlay.hidden").count() == 1)
         check("UI: no account bar in single-user mode", page.locator("#account-bar.hidden").count() == 1)
 
-        # the home hub shows on first load
-        page.wait_for_selector("#hub .char-card", timeout=5000)
-        check("UI: hub visible on load", page.locator("#hub:not(.hidden)").count() == 1)
-        check("UI: hub has stats + character cards",
-              page.locator("#hub .hub-stats .stat").count() >= 1 and page.locator("#hub .char-card").count() >= 1)
-        check("UI: hub shows pre-made quick-start cards",
-              page.locator("#hub .starter-card").count() >= 3)
-
-        # Locations: sidebar "Places" section + rich editor
-        check("UI: sidebar has a Places section",
-              page.locator('#sidebar .section-label[data-sec="locations"]').count() == 1)
+        # ---- Worlds › Places: the location editor ------------------------------------
+        nav(page, "worlds")
+        tabs = page.evaluate("[...document.querySelectorAll('#page-worlds .tabs [data-tab]')].map(t => t.dataset.tab)")
+        check("UI: Worlds has Worlds / Places / Items tabs", tabs == ["worlds", "places", "items"], str(tabs))
+        page.click('#page-worlds .tabs [data-tab="places"]')
         page.click("#new-location-btn")
         page.wait_for_selector("#location-modal:not(.hidden)", timeout=3000)
         check("UI: location editor has name/type/atmosphere/society fields",
@@ -154,32 +200,35 @@ def main():
         page.click("#location-cancel")
         page.wait_for_function("document.querySelector('#location-modal').classList.contains('hidden')", timeout=3000)
 
-        # starting a quick-start seeds a character + opens a story
-        sc_before = page.locator("#character-list .list-item").count()
-        page.locator('.starter-card:has-text("Neon Rain") button.st-go').click()
+        # ---- a quick-start seeds a character + opens its story --------------------------
+        nav(page, "characters")
+        cast_before = page.locator("#page-characters .cast-card").count()
+        nav(page, "home")
+        page.locator('#page-home .starter-cover:has-text("Neon Rain")').click()
         page.wait_for_selector("#composer:not(.hidden)", timeout=6000)
         check("UI: quick-start opens a story with its greeting", "Rook" in page.inner_text("#messages"))
-        page.click("#home-btn")
-        page.wait_for_selector("#hub:not(.hidden)", timeout=3000)
-        check("UI: quick-start added its character to the roster",
-              page.locator("#character-list .list-item").count() == sc_before + 1)
+        check("UI: a story gets its own address", page.evaluate("location.hash").startswith("#/story/"))
+        nav(page, "characters")
+        check("UI: quick-start added its character to the cast",
+              page.locator("#page-characters .cast-card").count() == cast_before + 1)
 
-        # start a story with the first character
-        page.locator("#character-list .list-item").first.click()
+        # ---- start a story from a character card -----------------------------------
+        page.locator("#page-characters .card-more").first.click()
+        check("UI: character card menu offers a new chat", "Start new chat" in menu_labels(page))
+        menu_item(page, "Start new chat").click()
         page.wait_for_selector("#composer:not(.hidden)", timeout=5000)
-        check("UI: composer shows after starting story", True)
-        check("UI: hub hides + home button shows with an open story",
-              page.locator("#hub.hidden").count() == 1 and page.locator("#home-btn:not(.hidden)").count() == 1)
+        check("UI: the story takes over the page",
+              page.evaluate("document.body.dataset.page") == "story" and page.locator("#page-home.hidden").count() == 1)
         check("UI: greeting rendered", page.locator(".msg.ai .bubble").count() >= 1)
 
-        # send a message
+        # ---- send a message ------------------------------------------------------------
         page.fill("#input", "I step inside out of the rain.")
         page.keyboard.press("Enter")
         page.wait_for_function("document.querySelector('#messages').innerText.includes('Hello there, traveler.')", timeout=8000)
         check("UI: user message shown", page.locator(".msg.user").count() >= 1)
         check("UI: assistant reply streamed & rendered", "Hello there, traveler." in page.inner_text("#messages"))
         check("UI: read-aloud (TTS) button on assistant messages",
-              page.locator('.msg.ai .msg-controls button[title="Read aloud"]').count() >= 1)
+              page.locator('.msg.ai button[title="Read aloud"]').count() >= 1)
         check("UI: action rendered as italics", page.locator(".bubble em").count() >= 1)
 
         # server (cloned-voice) path: stub the pod fetch + Audio and force server
@@ -196,61 +245,73 @@ def main():
             this.play = () => { window.__played++; return Promise.resolve(); };
             this.pause = () => { window.__paused++; }; };
         }""")
-        page.locator('.msg.ai .msg-controls button[title="Read aloud"]').last.click()
+        page.locator('.msg.ai button[title="Read aloud"]').last.click()
         page.wait_for_function("window.__played === 1", timeout=5000)
         check("UI: cloned-voice 🔊 posts to /api/tts", "/api/tts" in page.evaluate("window.__ttsUrl"))
         check("UI: cloned-voice audio plays + button shows stop",
-              page.locator('.msg.ai .msg-controls button[title="Stop reading"]').count() >= 1)
-        page.locator('.msg.ai .msg-controls button[title="Stop reading"]').last.click()
+              page.locator('.msg.ai button[title="Stop reading"]').count() >= 1)
+        page.locator('.msg.ai button[title="Stop reading"]').last.click()
         page.wait_for_function("window.__paused >= 1", timeout=3000)
         check("UI: clicking again stops cloned-voice playback",
-              page.locator('.msg.ai .msg-controls button[title="Read aloud"]').count() >= 1)
+              page.locator('.msg.ai button[title="Read aloud"]').count() >= 1)
         page.evaluate("""() => { window.fetch = window.__origFetch; window.Audio = window.__origAudio;
           if (window.__origSrvOn) window.ttsServerOn = window.__origSrvOn;
           try { window.speechSynthesis && window.speechSynthesis.cancel(); } catch(e){} }""")
 
-        # context meter updated from real token counts
+
+        # context meter: real token counts, shown in the Story panel
+        open_panel(page)
         page.wait_for_function("!document.querySelector('#ctx-meter').classList.contains('hidden')", timeout=3000)
-        check("UI: ctx meter shows tokens", "210" in page.inner_text("#ctx-meter"), page.inner_text("#ctx-meter"))
+        check("UI: ctx meter (in the story panel) shows tokens", "210" in page.inner_text("#ctx-meter"),
+              page.inner_text("#ctx-meter"))
+        page.keyboard.press("Escape")
+        page.wait_for_function("!document.querySelector('#context-panel').classList.contains('open')", timeout=3000)
+        check("UI: Escape closes the story panel", page.locator("#context-panel.open").count() == 0)
 
-        # swipe: click the '›' on the last assistant message to generate an alternate
-        last = page.locator(".msg.ai").last
-        last.locator(".swipe-nav button").nth(1).click()
-        page.wait_for_function("document.querySelector('.msg.ai:last-child .swipe-nav .count') && document.querySelector('.msg.ai:last-child .swipe-nav .count').innerText.trim()==='2/2'", timeout=8000)
-        check("UI: swipe generated a 2nd version", "2/2" in page.inner_text(".msg.ai:last-child .swipe-nav .count"))
+        # swipe: 'Write another version' on the last reply generates an alternate
+        page.locator(".msg.ai").last.locator('.swipe-nav button[title="Write another version"]').click()
+        page.wait_for_function("(() => { const c = [...document.querySelectorAll('#messages .msg.ai .swipe-nav .count')].pop();"
+                               " return c && c.innerText.replace(/\\s/g, '') === '2/2'; })()", timeout=8000)
+        check("UI: swipe generated a 2nd version", swipe_count(page) == "2/2", swipe_count(page))
 
-        # keyboard shortcut: ArrowLeft/Right step through versions of the last reply
-        page.click("#active-name")  # move focus off any control, not into an input
+        # keyboard: ArrowLeft/Right step through versions of the last reply
+        page.evaluate("document.activeElement && document.activeElement.blur()")
         page.keyboard.press("ArrowLeft")
-        page.wait_for_function("document.querySelector('.msg.ai:last-child .swipe-nav .count') && document.querySelector('.msg.ai:last-child .swipe-nav .count').innerText.trim()==='1/2'", timeout=4000)
-        check("UI: ArrowLeft steps to previous version", "1/2" in page.inner_text(".msg.ai:last-child .swipe-nav .count"))
+        page.wait_for_function("(() => { const c = [...document.querySelectorAll('#messages .msg.ai .swipe-nav .count')].pop();"
+                               " return c && c.innerText.replace(/\\s/g, '') === '1/2'; })()", timeout=4000)
+        check("UI: ArrowLeft steps to previous version", swipe_count(page) == "1/2")
         page.keyboard.press("ArrowRight")
-        page.wait_for_function("document.querySelector('.msg.ai:last-child .swipe-nav .count') && document.querySelector('.msg.ai:last-child .swipe-nav .count').innerText.trim()==='2/2'", timeout=4000)
-        check("UI: ArrowRight steps to next version", "2/2" in page.inner_text(".msg.ai:last-child .swipe-nav .count"))
+        page.wait_for_function("(() => { const c = [...document.querySelectorAll('#messages .msg.ai .swipe-nav .count')].pop();"
+                               " return c && c.innerText.replace(/\\s/g, '') === '2/2'; })()", timeout=4000)
+        check("UI: ArrowRight steps to next version", swipe_count(page) == "2/2")
 
-        # copy button, guided-regenerate note box, and the shortcuts toast
-        check("UI: copy button on messages", page.locator(".msg .msg-controls button[title='Copy text']").count() >= 1)
-        gbtn = page.locator(".msg.ai").last.locator("button[title^='Guided regenerate']")
-        check("UI: guided-regenerate button on last reply", gbtn.count() == 1)
-        gbtn.click()
+        # copy, rewrite-with-a-note (guided regenerate), shortcuts
+        check("UI: copy button on messages", page.locator(".msg button[title='Copy']").count() >= 1)
+        page.locator(".msg.ai").last.locator('button[title="More actions"]').click()
+        check("UI: message menu offers a guided rewrite", any("Rewrite with a note" in x for x in menu_labels(page)),
+              str(menu_labels(page)))
+        menu_item(page, "Rewrite with a note").click()
         page.wait_for_selector(".guide-row", timeout=3000)
         check("UI: guide note box opens", page.locator(".guide-row .guide-input").count() == 1)
         page.keyboard.press("Escape")
         check("UI: Escape closes the guide box", page.locator(".guide-row").count() == 0)
-        page.click("#shortcuts-btn")
+        page.evaluate("document.activeElement && document.activeElement.blur()")
+        page.keyboard.press("?")
         page.wait_for_function("!document.querySelector('#toast').classList.contains('hidden')", timeout=3000)
-        check("UI: shortcuts toast shows", "Shortcuts" in page.inner_text("#toast"))
+        check("UI: '?' shows the shortcuts", "Shortcuts" in page.inner_text("#toast"))
         # keyboard shortcut: 'o' opens the objectives drawer
-        page.click("#active-name")  # move focus off any control
+        page.evaluate("document.activeElement && document.activeElement.blur()")
         page.keyboard.press("o")
         page.wait_for_selector("#objectives-modal:not(.hidden)", timeout=3000)
         check("UI: 'o' shortcut opens objectives", page.locator("#objectives-modal:not(.hidden)").count() == 1)
         page.keyboard.press("Escape")
         page.wait_for_function("document.querySelector('#objectives-modal').classList.contains('hidden')", timeout=3000)
 
-        # chat branching: save the current timeline, see it listed, restore it
-        page.on("dialog", lambda d: d.accept())  # auto-accept restore/delete confirms
-        check("UI: branch button present", page.locator("#branch-btn").count() == 1)
+        # ---- chat branching (story ⋯ menu): save the timeline, see it, restore it -------
+        page.click("#story-more-btn")
+        check("UI: story menu has branches, chapter, transcript, edit",
+              all(page.locator(f"#story-more-menu #{i}").count() == 1
+                  for i in ("branch-btn", "chapter-btn", "story-transcript-btn", "edit-active-char")))
         page.click("#branch-btn")
         page.wait_for_selector("#branch-modal:not(.hidden)", timeout=3000)
         page.fill("#branch-name", "Path A")
@@ -261,22 +322,23 @@ def main():
         page.wait_for_function("document.querySelector('#branch-modal').classList.contains('hidden')", timeout=4000)
         check("UI: branch restore closes modal", page.locator("#branch-modal.hidden").count() == 1)
 
-        # impersonate: draft the user's next line into the composer
+        # ---- impersonate (+ menu › Write my turn): drafts the user's next line ----------
         page.fill("#input", "")
-        page.click("#impersonate-btn")
+        page.click("#plus-btn")
+        menu_item(page, "Write my turn").click()
         page.wait_for_function("document.querySelector('#input').value.includes('traveler.')", timeout=8000)
-        check("UI: impersonate drafts into composer", "traveler." in page.input_value("#input"))
-        page.wait_for_function("!document.querySelector('#input').disabled", timeout=8000)  # draft finished, composer re-enabled
+        check("UI: 'Write my turn' drafts into the composer", "traveler." in page.input_value("#input"))
+        page.wait_for_function("!document.querySelector('#input').disabled", timeout=8000)
         page.fill("#input", "")
 
-        # open settings drawer
+        # ---- story settings ------------------------------------------------------------
         page.click("#settings-btn")
         page.wait_for_selector("#settings-modal:not(.hidden)", timeout=3000)
         check("UI: settings drawer opens", page.locator("#s-ctx").count() == 1)
         check("UI: settings num_ctx populated", int(page.input_value("#s-ctx")) >= 4096)
         check("UI: inner-monologue + scene controls", page.locator("#s-inner").count() == 1 and page.locator("#s-scene").count() == 1)
         check("UI: banned-phrases field present", page.locator("#s-ban").count() == 1)
-        # sampler presets: save the current sliders as a named, reusable preset
+        check("UI: mood selector in story settings", page.locator("#settings-modal #mood-select").count() == 1)
         check("UI: sampler-preset controls present",
               page.locator("#s-preset-list").count() == 1 and page.locator("#s-preset-save").count() == 1)
         page.fill("#s-preset-name", "My Feel")
@@ -284,16 +346,13 @@ def main():
         page.wait_for_function("[...document.querySelectorAll('#s-preset-list option')].some(o => o.textContent === 'My Feel')", timeout=4000)
         check("UI: saved sampler preset appears in list",
               page.evaluate("[...document.querySelectorAll('#s-preset-list option')].some(o => o.textContent === 'My Feel')"))
-        # Escape closes the top modal (keyboard-shortcut handler)
         page.keyboard.press("Escape")
         page.wait_for_function("document.querySelector('#settings-modal').classList.contains('hidden')", timeout=3000)
         check("UI: Escape closes a modal", page.locator("#settings-modal.hidden").count() == 1)
 
-        # ---- tags, scene background, pin-to-top ----
         png_1x1 = base64.b64decode(
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
         bg_path = TMP / "bg.png"; bg_path.write_bytes(png_1x1)
-
         page.click("#settings-btn")
         page.wait_for_selector("#settings-modal:not(.hidden)", timeout=3000)
         check("UI: tags field present", page.locator("#s-tags").count() == 1)
@@ -318,34 +377,26 @@ def main():
         check("UI: cloned-voice (server TTS) toggle present",
               page.locator("#s-tts-server").count() == 1 and page.locator("#s-tts-server-row").count() == 1)
 
-        # upload a scene background -> it paints behind the chat, with a preview
+        # upload a scene image -> it paints behind the chat, with a preview; clear it
         page.set_input_files("#s-bg-file", str(bg_path))
-        page.wait_for_function("document.querySelector('#messages').classList.contains('has-bg')", timeout=6000)
-        check("UI: scene background applied to chat", page.locator("#messages.has-bg").count() == 1)
+        page.wait_for_function("getComputedStyle(document.querySelector('#chat-art')).backgroundImage.includes('backgrounds')", timeout=6000)
+        check("UI: scene image painted behind the chat", page.locator("#chat-pane.has-art").count() == 1)
         check("UI: background preview shows image", page.locator("#s-bg-preview img").count() == 1)
         page.click("#s-bg-clear")
-        page.wait_for_function("!document.querySelector('#messages').classList.contains('has-bg')", timeout=6000)
-        check("UI: scene background cleared", page.locator("#messages.has-bg").count() == 0)
+        page.wait_for_function("!getComputedStyle(document.querySelector('#chat-art')).backgroundImage.includes('backgrounds')", timeout=6000)
+        check("UI: scene image cleared (back to the illustrated scene)",
+              "backgrounds" not in page.evaluate("getComputedStyle(document.querySelector('#chat-art')).backgroundImage"))
 
-        # tag the story, save, and see the sidebar tag bar + chips appear
+        # tag the story and save
         page.fill("#s-tags", "fantasy, test-tag")
         page.click("#settings-save")
         page.wait_for_function("document.querySelector('#settings-modal').classList.contains('hidden')", timeout=3000)
-        page.wait_for_function("!document.querySelector('#story-tags').classList.contains('hidden')", timeout=4000)
-        labels = page.evaluate("[...document.querySelectorAll('#story-tags .tag-chip')].map(c => c.textContent)")
-        check("UI: tag bar shows the new tags", "fantasy" in labels and "test-tag" in labels, str(labels))
 
-        # pin the active story to the top (star toggles 'Pin to top' -> 'Unpin')
-        spin = page.locator("#story-list .list-item .act[title='Pin to top']").first
-        check("UI: story pin button present", spin.count() == 1)
-        spin.click()
-        page.wait_for_function("!!document.querySelector(\"#story-list .list-item .act[title='Unpin']\")", timeout=4000)
-        check("UI: story pins to top", page.locator("#story-list .list-item .act[title='Unpin']").count() >= 1)
-        check("UI: character pin button present",
-              page.locator("#character-list .list-item .act[title='Pin to top']").count() >= 1)
-
-        # ---- memories: open drawer, add a fact, pin it ----
-        check("UI: memory button present", page.locator("#memory-btn").count() == 1)
+        # ---- the Story panel: memory, bond, objectives ------------------------------------
+        open_panel(page)
+        check("UI: story panel holds memory, bond and objectives",
+              page.locator("#context-panel #memory-btn").count() == 1 and page.locator("#context-panel #rel-badge").count() == 1
+              and page.locator("#context-panel #objectives-btn").count() == 1)
         page.click("#memory-btn")
         page.wait_for_selector("#memory-modal:not(.hidden)", timeout=3000)
         check("UI: memory drawer opens", page.locator("#mem-story-list").count() == 1)
@@ -363,9 +414,11 @@ def main():
         page.keyboard.press("Escape")
         page.wait_for_function("document.querySelector('#memory-modal').classList.contains('hidden')", timeout=3000)
         check("UI: Escape closes memory drawer", page.locator("#memory-modal.hidden").count() == 1)
+        if page.locator("#context-panel.open").count():
+            page.keyboard.press("Escape")
+            page.wait_for_function("!document.querySelector('#context-panel').classList.contains('open')", timeout=3000)
 
-        # ---- relationship badge + editor ----
-        check("UI: relationship badge visible", page.locator("#rel-badge:not(.hidden)").count() == 1)
+        open_panel(page)
         page.click("#rel-badge")
         page.wait_for_selector("#rel-modal:not(.hidden)", timeout=3000)
         check("UI: relationship modal opens", page.locator("#rel-aff").count() == 1)
@@ -376,13 +429,11 @@ def main():
               page.inner_text("#rel-band"))
         page.click("#rel-save")
         page.wait_for_function("document.querySelector('#rel-modal').classList.contains('hidden')", timeout=3000)
-        page.wait_for_function(
-            "document.querySelector('#rel-badge') && document.querySelector('#rel-badge').textContent.includes('test allies')",
-            timeout=4000)
-        check("UI: badge reflects the saved relationship", "test allies" in page.inner_text("#rel-badge"))
+        if page.locator("#context-panel.open").count() == 0:
+            open_panel(page)
+        page.wait_for_function("document.querySelector('#cp-hud').innerText.includes('test allies')", timeout=4000)
+        check("UI: story panel shows the saved bond", "test allies" in page.inner_text("#cp-hud"))
 
-        # ---- objectives: open, add a goal, cycle its status ----
-        check("UI: objectives button present", page.locator("#objectives-btn").count() == 1)
         page.click("#objectives-btn")
         page.wait_for_selector("#objectives-modal:not(.hidden)", timeout=3000)
         check("UI: objectives modal opens", page.locator("#obj-add-input").count() == 1)
@@ -396,32 +447,22 @@ def main():
         page.locator("#obj-list .mem-row .obj-status").first.click()
         page.wait_for_function("!!document.querySelector('#obj-list .mem-row.obj-done')", timeout=4000)
         check("UI: objective cycles to done", page.locator("#obj-list .mem-row.obj-done").count() >= 1)
+        check("UI: story panel summary follows the goals", "lighthouse" in page.evaluate("document.querySelector('#cp-hud').textContent"))
         page.keyboard.press("Escape")
         page.wait_for_function("document.querySelector('#objectives-modal').classList.contains('hidden')", timeout=3000)
         check("UI: Escape closes objectives", page.locator("#objectives-modal.hidden").count() == 1)
+        if page.locator("#context-panel.open").count():
+            page.click("#context-close")
 
-        # ---- save chapter: writes a markdown note (prompt auto-accepted) ----
-        check("UI: save-chapter button present", page.locator("#chapter-btn").count() == 1)
-        page.click("#chapter-btn")
+        # ---- save chapter (story ⋯): writes a markdown note ----------------------------------
+        story_menu(page, "chapter-btn")
         page.wait_for_function(
             "document.querySelector('#toast') && document.querySelector('#toast').innerText.includes('Saved')",
             timeout=4000)
         check("UI: chapter save toasts", "Saved" in page.inner_text("#toast"))
 
-        # ---- home hub round-trip: back to hub, then resume from a story card ----
-        page.click("#home-btn")
-        page.wait_for_selector("#hub:not(.hidden)", timeout=3000)
-        check("UI: home button returns to the hub",
-              page.locator("#hub:not(.hidden)").count() == 1 and page.locator("#messages.hidden").count() == 1)
-        check("UI: hub lists the story to continue", page.locator("#hub .story-card").count() >= 1)
-        check("UI: hub hero shows the built-in banner",
-              page.locator("#hub .hub-hero.has-img").count() == 1)
-        page.locator("#hub .story-card").first.click()
-        page.wait_for_selector("#composer:not(.hidden)", timeout=3000)
-        check("UI: resume from a hub card reopens the chat", page.locator("#hub.hidden").count() == 1)
-
-        # character editor opens with advanced fields
-        page.click("#edit-active-char")
+        # ---- character editor (story ⋯ › Edit character) ---------------------------------
+        story_menu(page, "edit-active-char")
         page.wait_for_selector("#char-modal:not(.hidden)", timeout=3000)
         check("UI: char editor has example field", page.locator("#c-example").count() == 1)
         check("UI: char editor has profile fields", page.locator("#c-career").count() == 1)
@@ -436,26 +477,25 @@ def main():
               page.locator("#voices-add").count() == 1 and page.locator("#voices-list").count() == 1)
         page.click("#voices-close")
         page.wait_for_function("document.querySelector('#voices-modal').classList.contains('hidden')", timeout=3000)
-        # Worldbuilding (setting / rules / NPCs) lives in the World editor now, not
-        # per-character; the fields are in the DOM (inside the hidden lore modal).
+        # Worldbuilding (setting / rules / NPCs) lives in the World editor; its fields
+        # are in the DOM (inside the hidden lore modal).
         check("UI: world editor has setting/rules/npcs sections",
               page.locator("#l-setting").count() == 1 and page.locator("#l-rules").count() == 1
               and page.locator("#l-npcs").count() == 1)
         check("UI: char default-settings fields",
               page.locator("#c-def-temp").count() == 1 and page.locator("#c-def-pred").count() == 1)
         check("UI: permanent-token badge computed", "tokens" in page.inner_text("#perm-tokens"))
-        # character generator fills the editor fields from a concept
         page.fill("#c-concept", "a fire mage")
         page.click("#c-generate")
         page.wait_for_function("document.querySelector('#c-name').value === 'Ember'", timeout=8000)
         check("UI: character generator fills fields",
               page.input_value("#c-name") == "Ember" and page.input_value("#c-greeting") != "")
         page.click("#char-cancel")
-        check("UI: mood selector present", page.locator("#mood-select").count() == 1)
+        page.wait_for_function("document.querySelector('#char-modal').classList.contains('hidden')", timeout=3000)
         check("UI: inner-thought rendering", page.evaluate("formatContent('((I am afraid.))').includes('thought')"))
 
-        # community sharing: publish the active character, then browse + clone it
-        page.click("#edit-active-char")
+        # ---- community: publish the active character ------------------------------------
+        story_menu(page, "edit-active-char")
         page.wait_for_selector("#char-modal:not(.hidden)", timeout=3000)
         check("UI: share button in character editor", page.locator("#char-share:not(.hidden)").count() == 1)
         page.click("#char-share")
@@ -469,51 +509,95 @@ def main():
         page.wait_for_function("document.querySelector('#publish-modal').classList.contains('hidden')", timeout=4000)
         page.click("#char-cancel")
         page.wait_for_function("document.querySelector('#char-modal').classList.contains('hidden')", timeout=3000)
-        page.click("#community-btn")
-        page.wait_for_selector("#community-modal:not(.hidden)", timeout=3000)
-        page.wait_for_selector(".community-card", timeout=4000)
-        check("UI: published card appears in the community", page.locator(".community-card").count() >= 1)
-        page.locator('.community-card button.primary:has-text("Clone")').first.click()
+
+        # read-aloud toggle in the story ⋯ menu (only where the browser can speak)
+        page.click("#story-more-btn")
+        if page.locator("#tts-btn").is_visible():
+            before = page.get_attribute("#tts-btn", "aria-checked")
+            page.click("#tts-btn")
+            check("UI: read-aloud toggle flips", page.get_attribute("#tts-btn", "aria-checked") != before)
+        else:
+            page.keyboard.press("Escape")
+
+        # ---- Stories page: tags, pinning, search, import, transcript -----------------------
+        nav(page, "stories")
+        page.wait_for_function("!document.querySelector('#story-tags').classList.contains('hidden')", timeout=4000)
+        labels = page.evaluate("[...document.querySelectorAll('#story-tags .chip-btn')].map(c => c.textContent)")
+        check("UI: tag filter shows the new tags", any("fantasy" in x for x in labels) and any("test-tag" in x for x in labels), str(labels))
+        check("UI: story search present", page.locator("#story-search").count() == 1)
+        check("UI: import-story button present", page.locator("#import-story-btn").count() == 1)
+        page.locator("#story-list .card-wrap .card-more").first.click()
+        smenu = menu_labels(page)
+        check("UI: story card menu has pin + transcript export",
+              "Pin to top" in smenu and any("transcript" in x for x in smenu), str(smenu))
+        menu_item(page, "Pin to top").click()
+        page.wait_for_function("(state.stories || []).some(s => s.pinned)", timeout=4000)
+        page.locator("#story-list .card-wrap .card-more").first.click()
+        check("UI: story pins to top", "Unpin" in menu_labels(page), str(menu_labels(page)))
+        page.keyboard.press("Escape")
+
+        # ---- Home round-trip: continue a story from its cover --------------------------------
+        nav(page, "home")
+        check("UI: Home lists stories to continue", page.locator("#page-home .cover-card:not(.starter-cover)").count() >= 1)
+        page.locator("#page-home .cover-card:not(.starter-cover)").first.click()
+        page.wait_for_selector("#composer:not(.hidden)", timeout=4000)
+        check("UI: continuing from a Home cover reopens the chat",
+              page.evaluate("document.body.dataset.page") == "story" and page.locator("#page-home.hidden").count() == 1)
+
+        # ---- Characters page: card menu, pinning --------------------------------------------
+        nav(page, "characters")
+        page.locator("#page-characters .card-more").first.click()
+        check("UI: character card menu has pin + share", "Pin to top" in menu_labels(page)
+              and any("Share" in x for x in menu_labels(page)), str(menu_labels(page)))
+        page.keyboard.press("Escape")
+
+        # ---- Community page: the published card, cloning ------------------------------------
+        nav(page, "community")
+        page.wait_for_selector("#community-grid .community-card", timeout=4000)
+        check("UI: published card appears in the community", page.locator("#community-grid .community-card").count() >= 1)
+        page.locator('#community-grid .community-card button.primary:has-text("Clone")').first.click()
         page.wait_for_function("document.querySelector('#community-grid').innerText.includes('⇩ 1')", timeout=4000)
         check("UI: cloning a community card registers a clone", "⇩ 1" in page.inner_text("#community-grid"))
-        page.click("#community-close")
 
-        # new Batch-A controls
-        check("UI: backup + import-story buttons present",
-              page.locator("#backup-btn").count() == 1 and page.locator("#import-story-btn").count() == 1)
-        if page.locator("#tts-btn").is_visible():
-            before = page.inner_text("#tts-btn")
-            page.click("#tts-btn")
-            check("UI: TTS toggle changes label", page.inner_text("#tts-btn") != before)
-
-        # theme toggle, story search, and markdown transcript export
-        page.click("#theme-btn")
-        check("UI: theme toggle applies a theme",
-              page.evaluate("document.documentElement.getAttribute('data-theme')") in ("dark", "light"))
-
-        # appearance / background palette switcher
-        page.click("#appearance-btn")
-        check("UI: appearance popover opens", page.locator("#appearance-pop:not(.hidden)").count() == 1)
-        check("UI: appearance offers palette swatches", page.locator("#appearance-pop .swatch").count() == 6)
-        page.click('#appearance-pop .swatch[data-palette="wasteland"]')
+        # ---- Preferences: theme, palettes, data, shortcuts ---------------------------------
+        nav(page, "preferences")
+        page.click('.prefs-nav [data-jump="appearance"]')
+        page.click('#prefs-theme [data-theme-opt="light"]')
+        check("UI: theme picker applies light", page.evaluate("document.documentElement.getAttribute('data-theme')") == "light")
+        page.click('#prefs-theme [data-theme-opt="dark"]')
+        check("UI: theme picker applies dark", page.evaluate("document.documentElement.getAttribute('data-theme')") == "dark")
+        check("UI: appearance offers palette swatches", page.locator("#prefs-palette [data-palette]").count() == 6)
+        page.click('#prefs-palette [data-palette="wasteland"]')
         check("UI: picking a palette retints the app",
               page.evaluate("document.documentElement.getAttribute('data-palette')") == "wasteland"
               and page.evaluate("localStorage.getItem('rp-palette')") == "wasteland")
-        page.click('#appearance-pop .swatch[data-palette="violet"]')
+        page.click('#prefs-palette [data-palette="violet"]')
         check("UI: default palette clears the attribute",
               page.evaluate("document.documentElement.getAttribute('data-palette')") is None)
-        check("UI: story search present", page.locator("#story-search").count() == 1)
-        check("UI: transcript export button present",
-              page.locator("#story-list [title='Export transcript (.md)']").count() >= 1)
+        page.click('.prefs-nav [data-jump="data"]')
+        check("UI: backup + import controls present",
+              page.locator("#prefs-backup").count() == 1 and page.locator("#prefs-import-story").count() == 1)
+        page.click('.prefs-nav [data-jump="help"]')
+        page.click("#prefs-shortcuts")
+        page.wait_for_function("document.querySelector('#toast').innerText.includes('Shortcuts')", timeout=3000)
+        check("UI: Preferences › Help shows the shortcuts", "Shortcuts" in page.inner_text("#toast"))
 
-        # group scene creation
+        # ---- ⌘K: the command palette ----------------------------------------------------------
+        page.keyboard.press("Control+k")
+        page.wait_for_selector("#cmdk:not(.hidden)", timeout=3000)
+        check("UI: Ctrl+K opens the command palette", page.locator("#cmdk:not(.hidden)").count() == 1)
+        page.keyboard.press("Escape")
+        page.wait_for_function("document.querySelector('#cmdk').classList.contains('hidden')", timeout=3000)
+
+        # ---- group scene (Characters › Group scene) ------------------------------------------
+        nav(page, "characters")
         page.click("#new-group-btn")
         page.wait_for_selector("#group-modal:not(.hidden)", timeout=3000)
         boxes = page.locator("#group-pick input[type=checkbox]")
         check("UI: group picker lists characters", boxes.count() >= 2, str(boxes.count()))
         boxes.nth(0).check(); boxes.nth(1).check()
         page.click("#group-create")
-        page.wait_for_selector("#group-bar:not(.hidden)", timeout=3000)
+        page.wait_for_selector("#group-bar:not(.hidden)", timeout=4000)
         check("UI: group bar shows member chips", page.locator("#group-bar .group-chip").count() >= 2)
         check("UI: group speaker labels render", page.locator(".msg .speaker").count() >= 1)
 
