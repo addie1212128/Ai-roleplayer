@@ -430,6 +430,7 @@ def list_stories() -> list[dict]:
             "off_record": bool(s.get("off_record")),   # kept out of memory + exports
             "cover_v": s.get("cover_v"),               # bumps when the cover is replaced
             "art_pending": s.get("art_pending"),       # a cover is being painted
+            "cover_auto": s.get("cover_auto"),         # the cover was painted here (repaintable)
             "art_error": s.get("art_error"),
         })
     # Pinned first, then most-recently-updated.

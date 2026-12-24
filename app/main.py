@@ -2484,6 +2484,28 @@ def _save_imported_story(obj: dict) -> dict:
 
 
 
+def _adopt_imported_cover(st: dict) -> dict:
+    """A LANTERN story just imported: its cover path came from the export. Copy the
+    file to the story's own name when it's in this account; otherwise drop the path
+    (an export from elsewhere), so the story shows no broken image and gets painted.
+    The exporter's art-queue marks don't apply here either."""
+    changed = bool(st.pop("art_pending", None)) | bool(st.pop("art_error", None))
+    bg = str(st.get("background_image") or "")
+    if bg.startswith("/backgrounds/"):
+        d = storage.scoped_dir(storage.BG_DIR)
+        name = bg.split("?")[0].rsplit("/", 1)[-1]
+        src = d / name
+        ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+        if "/" in name or ".." in name or ext not in _IMG_EXTS or not src.is_file():
+            for k in ("background_image", "cover_auto", "cover_v", "cover_scene"):
+                st.pop(k, None)
+            changed = True
+        elif src.stem != st["id"]:
+            st["background_image"] = _save_background(st["id"], src.read_bytes(), ext)
+            changed = True
+    return storage.save_story(st) if changed else st
+
+
 # --- import from other apps (SillyTavern, Chub, JanitorAI, Character.AI) --------
 # One page takes whatever people export elsewhere: character cards, lorebooks,
 # chat histories, zips of them. A dry run shows what's inside (and what can't
@@ -2503,6 +2525,7 @@ class ImportBatchReq(BaseModel):
 
 _IMPORT_MAX_FILES = 20
 _IMPORT_MAX_PAINT = 8          # portraits painted for imported characters with no picture
+_IMPORT_MAX_COVERS = 6         # covers painted for imported stories (the newest first)
 _IMPORT_REFUSED = ("This has content LANTERN doesn't allow (sexual content involving minors), "
                    "so it can't come over.")
 
@@ -2584,6 +2607,7 @@ async def _import_commit(items: list, picks: dict) -> dict:
 
     results, char_ids, painted, held = [], {}, 0, False
     stubs = {}           # speaker name -> the one character made for them in this import
+    new_stories = []     # (last message time, story id): the newest get covers
 
     def res(it, status, **kw):
         results.append({"key": it["key"], "kind": it["kind"], "name": it.get("name"), "status": status, **kw})
@@ -2657,11 +2681,13 @@ async def _import_commit(items: list, picks: dict) -> dict:
             if it.get("conflict") and not pick(it).get("replace"):
                 obj.pop("id", None)              # keep both: the import becomes a copy
             try:
-                saved = _save_imported_story(obj)
+                saved = _adopt_imported_cover(_save_imported_story(obj))
             except HTTPException as e:
                 res(it, "failed", error=e.detail)
                 continue
             res(it, "imported", id=saved["id"], link=f"#/story/{saved['id']}")
+            if not saved.get("background_image"):
+                new_stories.append((float(saved.get("updated") or 0), saved["id"]))
             continue
         chat = it["chat"]
         links = {**(it.get("links") or {}), **{k: v for k, v in (pick(it).get("links") or {}).items()
@@ -2713,7 +2739,14 @@ async def _import_commit(items: list, picks: dict) -> dict:
             story.update(character_id=chars[0]["id"], character_name=chars[0]["name"])
         saved = storage.save_story(story)
         res(it, "imported", id=saved["id"], link=f"#/story/{saved['id']}", new_characters=made)
-    return {"ok": True, "results": results, "age_hold": held}
+        new_stories.append((float(chat.get("last") or 0), saved["id"]))
+    covers = 0
+    if new_stories and _auto_art_on():
+        for _, sid in sorted(new_stories, reverse=True)[:_IMPORT_MAX_COVERS]:
+            await _art_request("cover", sid)
+            covers += 1
+    return {"ok": True, "results": results, "age_hold": held, "covers": covers,
+            "covers_left": max(0, len(new_stories) - covers) if covers else 0}
 
 
 @app.post("/api/import")
@@ -3732,6 +3765,7 @@ async def set_background(sid: str, req: AvatarReq):
         story["background_image"] = _save_background(sid, raw, ext)
         story["cover_v"] = int(time.time())
         story.pop("cover_auto", None)
+        story.pop("cover_scene", None)
         return _story_response(storage.save_story(story))
 
 
@@ -3747,6 +3781,8 @@ async def clear_background(sid: str):
             except OSError:
                 pass
         story["background_image"] = None
+        story.pop("cover_auto", None)
+        story.pop("cover_scene", None)
         return _story_response(storage.save_story(story))
 
 
@@ -4642,12 +4678,46 @@ def _lorebook_for(story: Optional[dict], ch: Optional[dict]) -> Optional[dict]:
     return storage.get_lorebook(lb_id) if lb_id else None
 
 
-async def _paint(uid: str, kind: str, oid: str, force: bool = False) -> str:
+COVER_SCENE_TIMEOUT = 45       # seconds; a cover never waits longer on the model
+
+
+async def _cover_scene(st: dict, ch: Optional[dict], book: Optional[dict]) -> str:
+    """One painterly line about the place the story opens in, written by the
+    model from its opening; "" when it can't say (the first sentence is used)."""
+    msgs = houseart.cover_scene_messages(st, ch, book)
+    model = locked_model() or str(st.get("model") or "").strip()
+    if not msgs or not model:
+        return ""
+    try:
+        out = await asyncio.wait_for(
+            llm.complete_chat(msgs, {"temperature": 0.7, "num_predict": 70, "num_ctx": 8192}, model, OLLAMA_URL),
+            COVER_SCENE_TIMEOUT)
+    except Exception:
+        return ""
+    names = [(ch or {}).get("name"), *str((ch or {}).get("aliases") or "").split(","), st.get("character_name"),
+             (book or {}).get("name"), st.get("world")]
+    for mid in st.get("member_ids") or []:
+        m = storage.get_character(mid)
+        if m:
+            names.append(m.get("name"))
+    return houseart.clean_cover_scene(context.strip_think(out), names, safety._PERSON_RX)
+
+
+def _cover_open(st: dict, force) -> bool:
+    """May a painting go on this story? Always when it has no cover; force=True
+    replaces any picture (the story's own Repaint button); force="auto" replaces
+    only a cover painted here, so a picture set meanwhile is never painted over."""
+    if not st.get("background_image"):
+        return True
+    return force is True or (force == "auto" and bool(st.get("cover_auto")))
+
+
+async def _paint(uid: str, kind: str, oid: str, force=False) -> str:
     """Paint one portrait ("portrait", a character id) or cover ("cover", a story
     id) in the house style. Returns done | skipped | refused | failed."""
     with storage.using_scope(uid or None):
         user = auth.get_user(uid) if (uid and auth.accounts_enabled()) else None
-        png, err, status = None, None, "skipped"
+        png, err, status, scene = None, None, "skipped", ""
         if kind == "portrait":
             ch = storage.get_character(oid)
             if ch and (force or not ch.get("avatar_image")):
@@ -4656,9 +4726,11 @@ async def _paint(uid: str, kind: str, oid: str, force: bool = False) -> str:
                 prompt = None
         else:
             st = storage.get_story(oid)
-            if st and (force or not st.get("background_image")):
+            if st and _cover_open(st, force):
                 ch = storage.get_character(st.get("character_id")) if st.get("character_id") else None
-                prompt = houseart.cover_prompt(st, ch, _lorebook_for(st, ch))
+                book = _lorebook_for(st, ch)
+                scene = await _cover_scene(st, ch, book)
+                prompt = houseart.cover_prompt(st, ch, book, scene=scene)
                 (w, h), neg = houseart.COVER_SIZE, houseart.COVER_NEGATIVE
             else:
                 prompt = None
@@ -4688,11 +4760,15 @@ async def _paint(uid: str, kind: str, oid: str, force: bool = False) -> str:
                 st = storage.get_story(oid)
                 if st:
                     st.pop("art_pending", None)
-                    if png and (force or not st.get("background_image")):
+                    if png and _cover_open(st, force):
                         st["background_image"] = _save_background(oid, png, "png")
                         st["cover_v"] = int(time.time())
                         st["cover_auto"] = True
                         st.pop("art_error", None)
+                        if scene:
+                            st["cover_scene"] = scene      # what this cover was painted from
+                        else:
+                            st.pop("cover_scene", None)
                     elif err:
                         st["art_error"] = err
                     storage.save_story(st)
@@ -4711,7 +4787,7 @@ async def _art_worker():
             _ART_QUEUE.task_done()
 
 
-async def _art_request(kind: str, oid: str, force: bool = False) -> dict:
+async def _art_request(kind: str, oid: str, force=False) -> dict:
     """Queue one painting (marking its doc pending), or run it now in inline mode."""
     global _ART_QUEUE, _ART_WORKER
     uid = storage.get_scope() or ""
@@ -4803,6 +4879,22 @@ async def paint_missing():
             await _art_request("cover", summ["id"])
             covers += 1
     return {"ok": True, "portraits": portraits, "covers": covers}
+
+
+@app.post("/api/art/repaint-covers")
+async def repaint_covers():
+    """New covers for recent stories whose cover was painted here (never a picture
+    someone set themselves), each from a fresh description of where it opens.
+    Capped, since each one is GPU time."""
+    _need_images()
+    covers = 0
+    for summ in storage.list_stories():           # pinned, then most recent
+        if covers >= 12:
+            break
+        if summ.get("cover_auto") and summ.get("background_image") and not _art_fresh(summ):
+            await _art_request("cover", summ["id"], force="auto")
+            covers += 1
+    return {"ok": True, "covers": covers}
 
 
 # --- auto chapter export ("morning save") ------------------------------------

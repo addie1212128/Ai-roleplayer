@@ -1211,6 +1211,11 @@ def _start_fake_ollama(port):
         if not body.get("stream"):  # non-streaming paths — don't record them
             _fake_ctl["aux_calls"] = _fake_ctl.get("aux_calls", 0) + 1   # memory / bond / goals / summaries
             sysmsg = (body.get("messages") or [{}])[0].get("content", "")
+            if "You describe places for book-cover paintings" in sysmsg:   # the cover's place line
+                _fake_ctl["cover_req"] = body
+                return JSONResponse({"message": {"content": _fake_ctl.get("cover_scene") or (
+                    "Scene: a lantern-lit inn on a rainy mountain road at night, a woman waving, "
+                    "warm windows glowing, wet cobblestones")}, "done": True})
             if "You draft characters for LANTERN" in sysmsg or "You help write characters for LANTERN" in sysmsg:
                 _fake_ctl["creator_req"] = body                 # the creator: draft / one field
                 if "You draft" in sysmsg:
@@ -4145,6 +4150,174 @@ def test_importers():
             os.environ["LANTERN_ACCOUNTS"] = saved_acc
 
 
+def test_better_covers():
+    """Covers are painted from a line the model writes about the PLACE a story
+    opens in (narration like "You arrived at…" painted vaguely); the first
+    sentence is the fallback. Imported stories get covers; old covers can be
+    repainted (never a picture someone set)."""
+    import asyncio as _aio
+    import app.main as main
+    from fastapi.testclient import TestClient
+    from app import houseart as h, images as img, safety, storage
+    saved_env = {k: os.environ.get(k) for k in ("RP_IMG_URL", "LANTERN_ART_INLINE", "LANTERN_ACCOUNTS")}
+    os.environ["LANTERN_ACCOUNTS"] = ""
+    main.OLLAMA_URL = "http://127.0.0.1:11577"
+    client = TestClient(main.app)
+
+    # --- the request and the cleanup (unit) ---
+    st = {"messages": [{"role": "assistant", "content": "*She lowers her bow among the snowy pines.* Friend or foe, {{user}}?"},
+                       {"role": "user", "content": "Friend."}]}
+    m = h.cover_scene_messages(st, {"name": "Wren", "scenario": "{{char}} guards the northern border."},
+                               {"setting": "A cold kingdom of pines."})
+    check("covers: the model reads the scenario, the world and the opening",
+          m and "Wren guards the northern border" in m[1]["content"] and "snowy pines" in m[1]["content"]
+          and "cold kingdom" in m[1]["content"] and "no people" in m[0]["content"])
+    check("covers: nothing to read → no request", h.cover_scene_messages({}) is None)
+    pr = safety._PERSON_RX
+    check("covers: label, quotes and names go", h.clean_cover_scene(
+        'Description: "A snowy pine forest at dusk, Wren\'s watchtower, frost on the branches."', ["Wren"], pr)
+        == "A snowy pine forest at dusk, watchtower, frost on the branches")
+    check("covers: a clause about a person goes", h.clean_cover_scene(
+        "a ruined chapel at midnight, a woman praying, ivy on the altar", [], pr) == "a ruined chapel at midnight, ivy on the altar")
+    check("covers: 'where you sit' goes, the place stays", h.clean_cover_scene(
+        "a candlelit tavern where you sit, rain against the windows", [], pr) == "a candlelit tavern, rain against the windows")
+    check("covers: too little left → not used", h.clean_cover_scene("Ok", [], pr) == "" and h.clean_cover_scene("", [], pr) == "")
+    check("covers: an in-character reply or a refusal isn't painted",
+          h.clean_cover_scene("*She smiles warmly* Welcome to the inn, traveler. Sit by the fire.", [], pr) == ""
+          and h.clean_cover_scene("I cannot describe that scene.", [], pr) == "")
+    check("covers: a chatty preamble goes", h.clean_cover_scene(
+        "Sure! Here is the description: a frozen harbour at dawn, ships locked in ice", [], pr)
+        == "a frozen harbour at dawn, ships locked in ice")
+    check("covers: the narrator's place stays, the narrator goes", h.clean_cover_scene(
+        "my cramped apartment, neon through the blinds, a greenhouse where I once danced", [], pr)
+        == "cramped apartment, neon through the blinds, a greenhouse")
+    p1 = h.cover_prompt({"scene": "You arrived at the vigil."}, scene="a snowy pine forest at dusk, a lone watchtower")
+    check("covers: the place line leads the prompt, the style stays whole",
+          p1.startswith("a snowy pine forest at dusk") and p1.endswith(h.STYLE_COVER) and "vigil" not in p1)
+
+    # --- painting (image server mocked, jobs inline) ---
+    calls = []
+    orig = img.generate
+
+    async def fake_gen(prompt, negative="", steps=None, width=None, height=None, seed=None):
+        if (width, height) == h.COVER_SIZE:          # covers only (a new story may paint a portrait too)
+            calls.append(prompt)
+        return b"\x89PNG-cover-" + str(len(calls)).encode()
+    img.generate = fake_gen
+    os.environ["RP_IMG_URL"] = "http://127.0.0.1:9/fake"
+    os.environ["LANTERN_ART_INLINE"] = "1"
+    try:
+        c = client.post("/api/characters?paint=0", json={"name": "Wren Cover", "scenario": "{{char}} guards the border."}).json()
+        _fake_ctl.pop("cover_scene", None)
+        s1 = client.post("/api/stories", json={"title": "Vigil", "character_id": c["id"], "character_name": "Wren Cover",
+                                               "model": "mistral-nemo:12b", "scene": "You arrived at the vigil just as the light failed.",
+                                               "messages": [{"role": "assistant", "content": "*She waits.* You came."}]}).json()
+        p = calls[-1] if calls else ""
+        full = storage.get_story(s1["id"]) or {}
+        check("covers: painted from the model's place line", p.startswith("a lantern-lit inn on a rainy mountain road")
+              and "woman" not in p and "arrived" not in p and p.endswith(h.STYLE_COVER), p[:160])
+        check("covers: the line is kept on the story", full.get("cover_scene", "").startswith("a lantern-lit inn")
+              and full.get("cover_auto") is True)
+        req = json.dumps((_fake_ctl.get("cover_req") or {}).get("messages"))
+        check("covers: the model was shown the opening", "light failed" in req and "You came" in req)
+        _fake_ctl["cover_scene"] = "Ok"
+        s2 = client.post("/api/stories", json={"title": "Storm", "character_id": c["id"], "character_name": "Wren Cover",
+                                               "model": "mistral-nemo:12b", "scene": "A ruined tower on a stormy coast. Waves below.",
+                                               "messages": [{"role": "assistant", "content": "Hold on."}]}).json()
+        check("covers: an unusable answer falls back to the first sentence", calls[-1].startswith("A ruined tower on a stormy coast")
+              and not (storage.get_story(s2["id"]) or {}).get("cover_scene"))
+        _fake_ctl.pop("cover_scene", None)
+        main.OLLAMA_URL = "http://127.0.0.1:9"          # the model is unreachable
+        client.post("/api/stories", json={"title": "Down", "character_id": c["id"], "character_name": "Wren Cover",
+                                          "model": "mistral-nemo:12b", "scene": "A frozen lake under stars.",
+                                          "messages": [{"role": "assistant", "content": "Hush."}]})
+        check("covers: a model that's down falls back too", calls[-1].startswith("A frozen lake under stars"))
+        main.OLLAMA_URL = "http://127.0.0.1:11577"
+        n = len(calls)
+        client.post("/api/stories", json={"title": "NoModel", "character_id": c["id"], "character_name": "Wren Cover",
+                                          "scene": "A quiet library at night.", "messages": [{"role": "assistant", "content": "Shh."}]})
+        check("covers: no model to ask → first sentence", len(calls) == n + 1 and calls[-1].startswith("A quiet library at night"))
+
+        # repaint: painted covers only, newest first, never one someone set
+        mine = client.post("/api/stories", json={"title": "Mine", "character_id": c["id"], "character_name": "Wren Cover",
+                                                 "messages": [{"role": "assistant", "content": "Hi."}]}).json()
+        doc = storage.get_story(mine["id"])
+        doc["background_image"], doc["cover_auto"] = "/backgrounds/mine.png", None
+        storage.save_story(doc)
+        gone = client.post("/api/stories", json={"title": "Gone", "character_id": c["id"], "character_name": "Wren Cover",
+                                                 "messages": [{"role": "assistant", "content": "Hi."}]}).json()
+        r = client.delete(f"/api/stories/{gone['id']}/background")
+        check("covers: removing a cover clears its painted mark", r.status_code == 200
+              and not storage.get_story(gone["id"]).get("background_image")
+              and not storage.get_story(gone["id"]).get("cover_auto"))
+        summ = {x["id"]: x for x in client.get("/api/stories").json()}
+        check("covers: the story list says which covers were painted here",
+              summ[s1["id"]].get("cover_auto") is True and not summ[mine["id"]].get("cover_auto"))
+        n = len(calls)
+        r = client.post("/api/art/repaint-covers")
+        check("covers: repaint redoes painted covers only", r.status_code == 200 and r.json()["covers"] == len(calls) - n
+              and r.json()["covers"] >= 4 and storage.get_story(mine["id"])["background_image"] == "/backgrounds/mine.png"
+              and not storage.get_story(gone["id"]).get("background_image"), r.text)
+
+        doc = storage.get_story(s2["id"])
+        check("covers: a queued repaint never paints over a picture set meanwhile",
+              _aio.run(main._paint("", "cover", mine["id"], "auto")) == "skipped"
+              and storage.get_story(mine["id"])["background_image"] == "/backgrounds/mine.png"
+              and _aio.run(main._paint("", "cover", s2["id"], "auto")) == "done"
+              and storage.get_story(s2["id"])["cover_v"] >= doc["cover_v"])
+
+        # a LANTERN story brought back: its own copy of the cover, or none (then painted)
+        src = storage.get_story(s1["id"])
+        exp = json.loads(json.dumps(src))
+        exp["art_error"] = "from the other server"
+        far = dict(exp, id="elsewhere1", background_image="/backgrounds/elsewhere1.png", title="From afar")
+        files = [{"name": "vigil.json", "data_b64": base64.b64encode(json.dumps(exp).encode()).decode()},
+                 {"name": "afar.json", "data_b64": base64.b64encode(json.dumps(far).encode()).decode()}]
+        n = len(calls)
+        got = client.post("/api/import", json={"files": files, "dry_run": False}).json()
+        by = {x["name"]: x for x in got.get("results", [])}
+        cp = storage.get_story(by.get(src["title"], {}).get("id", "")) or {}
+        fa = storage.get_story(by.get("From afar", {}).get("id", "")) or {}
+        check("covers: an imported copy gets its own cover file", cp.get("id") and cp["id"] != src["id"]
+              and cp.get("background_image") == f"/backgrounds/{cp['id']}.png"
+              and client.get(cp["background_image"]).content == client.get(src["background_image"]).content
+              and not cp.get("art_error"), json.dumps({k: cp.get(k) for k in ("id", "background_image", "art_error")}))
+        check("covers: a cover that isn't here is dropped and painted", fa.get("background_image") == f"/backgrounds/{fa.get('id')}.png"
+              and len(calls) == n + 1 and got.get("covers") == 1, json.dumps(got)[:300])
+
+        # imported stories get covers, the newest first, a few per import
+        jl = lambda rows: "\n".join(json.dumps(x) for x in rows).encode()
+        chats = [(f"Imp Cover {i}.jsonl", jl([{"user_name": "Sam", "character_name": f"Imp Cover {i}"},
+                                              {"name": f"Imp Cover {i}", "is_user": False, "send_date": 1714586400000 + i * 86400000,
+                                               "mes": f"*The harbour fog rolls in.* Hello {i}."}])) for i in range(3)]
+        _old_cap = main._IMPORT_MAX_COVERS
+        main._IMPORT_MAX_COVERS = 2
+        try:
+            r = client.post("/api/import", json={"files": [{"name": nm, "data_b64": base64.b64encode(b).decode()} for nm, b in chats],
+                                                 "dry_run": False})
+        finally:
+            main._IMPORT_MAX_COVERS = _old_cap
+        got = r.json() if r.status_code == 200 else {}
+        ids = {x["name"]: x["id"] for x in got.get("results", [])}
+        covered = {nm: bool((storage.get_story(i) or {}).get("background_image")) for nm, i in ids.items()}
+        check("covers: an import paints covers for its newest stories", got.get("covers") == 2 and got.get("covers_left") == 1
+              and covered == {"Imp Cover 2": True, "Imp Cover 1": True, "Imp Cover 0": False}, json.dumps(covered))
+        os.environ.pop("RP_IMG_URL", None)              # no image server
+        r = client.post("/api/import", json={"files": [{"name": "x.jsonl", "data_b64": base64.b64encode(
+            b'{"name": "Imp Off", "is_user": false, "mes": "Hi"}').decode()}], "dry_run": False})
+        check("covers: no image server → an import paints nothing", r.status_code == 200 and r.json().get("covers") == 0,
+              r.text[:200])
+    finally:
+        img.generate = orig
+        main.OLLAMA_URL = "http://127.0.0.1:11577"
+        _fake_ctl.pop("cover_scene", None)
+        for k, v in saved_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
 def main():
     print("Running AI Roleplayer backend self-test...\n")
     for fn in [test_samplers, test_strip_think, test_substitute, test_examples,
@@ -4160,7 +4333,7 @@ def main():
                test_tts_client, test_llm_backend, test_storage_scope, test_storage_migration,
                test_integration, test_step5, test_accounts, test_social, test_images, test_safety_floor,
                test_step5_accounts, test_step6_art, test_minor_signal, test_creator, test_house_style,
-               test_importers]:
+               test_importers, test_better_covers]:
         try:
             fn()
         except Exception as e:

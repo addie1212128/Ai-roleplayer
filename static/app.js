@@ -75,6 +75,7 @@ const api = {
   paintPortrait: (cid) => jsend(`/api/characters/${encodeURIComponent(cid)}/portrait`, "POST"),
   paintCover: (sid) => jsend(`/api/stories/${encodeURIComponent(sid)}/cover`, "POST"),
   paintMissing: () => jsend("/api/art/missing", "POST"),
+  repaintCovers: () => jsend("/api/art/repaint-covers", "POST"),
   addCharFact: (cid, body) => jsend(`/api/characters/${encodeURIComponent(cid)}/memory`, "POST", body),
   editCharFact: (cid, key, patch) => jsend(`/api/characters/${encodeURIComponent(cid)}/memory`, "PATCH", { key, ...patch }),
   forgetCharFact: (cid, key) => jsend(`/api/characters/${encodeURIComponent(cid)}/memory/forget`, "POST", { key }),
@@ -2503,6 +2504,17 @@ async function paintMissing() {
   } catch (e) { showToast("⚠️ " + e.message); }
 }
 
+// New covers for recent stories whose cover LANTERN painted, each from a fresh
+// description of where the story opens (never a picture someone set).
+async function repaintCovers() {
+  try {
+    const r = await api.repaintCovers();
+    showToast(r.covers ? `Repainting ${r.covers} ${_plural(r.covers, "cover", "covers")} — they'll appear as they're done`
+      : "No painted covers to redo yet.");
+    await refreshStories(); artWatch();
+  } catch (e) { showToast("⚠️ " + e.message); }
+}
+
 // 18+ art: characters with an Intimate section (or marked 18+), and community
 // cards marked 18+. With "Blur 18+ art" on, they stay blurred until tapped once.
 function isAdultChar(c) { return !!(c && (c.nsfw || String(c.intimate || "").trim())); }
@@ -3294,6 +3306,8 @@ async function importCommit() {
   try {
     const r = await jsend("/api/import", "POST", { files: _imp.files, dry_run: false, picks: _imp.picks });
     _imp.results = r.results || [];
+    _imp.covers = r.covers || 0; _imp.coversLeft = r.covers_left || 0;
+    if (_imp.covers) artWatch();
     if (r.age_hold) showAgeHold();
     _impStatus("");
     await Promise.all([refreshCharacters(), refreshStories(), refreshLorebooks()].map((p) => p.catch(() => null)));
@@ -3317,6 +3331,7 @@ function _impRenderResults() {
   const label = { character: "Character", world: "World", chat: "Story" };
   box.innerHTML = `<p class="imp-found">${escapeHtml(sum || "Nothing was imported.")}</p>` +
     (made.length ? `<p class="imp-note">New characters for your chats: ${escapeHtml(made.join(", "))}. Fill them in from their pages whenever you like.</p>` : "") +
+    (_imp.covers ? `<p class="imp-note">Painting covers for ${_imp.covers === 1 ? "the newest story" : `the ${_imp.covers} newest stories`}${_imp.coversLeft ? `; paint the rest from Preferences › Paint what's missing` : ""}.</p>` : "") +
     `<div class="imp-results">` + [...imported, ...failed].map((x) =>
       `<div class="imp-res ${x.status === "imported" ? "is-ok" : "is-error"}">` +
       `<span class="imp-kind">${_icon(x.status === "imported" ? (x.kind === "world" ? "globe" : x.kind === "chat" ? "chat" : "user") : "skip")}</span>` +
@@ -5528,6 +5543,7 @@ function wirePreferences() {
     savePrefsPatch({ auto_art: next }, next ? "New characters and stories get painted art" : "Auto-painting is off");
   });
   on("#prefs-paint-missing", () => paintMissing());
+  on("#prefs-repaint-covers", () => repaintCovers());
   // privacy & lock
   on("#prefs-cover", () => savePrefsPatch({ privacy_cover: !(state.uprefs && state.uprefs.privacy_cover) },
     !(state.uprefs && state.uprefs.privacy_cover) ? "Privacy cover on — press Esc twice to cover the screen" : "Privacy cover off"));

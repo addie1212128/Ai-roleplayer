@@ -3,6 +3,27 @@
 LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod via the
 SSH tunnel, built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## Shipped 2026-12-24 — BETTER STORY COVERS (NOT deployed yet — VPS pull + restart)
+- **Place line**: before a cover is painted, `_cover_scene` (main.py) asks the story's model (the pinned
+  one) to describe where the story opens in one line (houseart `COVER_SCENE_SYSTEM` /
+  `cover_scene_messages`: scene + scenario + world + first 3 messages, ≤2,400 chars; 70 tokens,
+  num_ctx 8192 like every background call, so Ollama doesn't reload). `clean_cover_scene` keeps only
+  the place: short "Sure!/Scene:" preambles, the first real sentence only (a second is the model
+  slipping into the story), no names, "your bedroom" → "bedroom", clauses with you/I/we/he/she or a
+  person word dropped; <3 words = unusable. Timeout 45 s, any failure → the old first-sentence path.
+  Saved on the story as `cover_scene`.
+- **Imported stories get covers**: the newest 6 per import (`_IMPORT_MAX_COVERS`), if auto-art is on;
+  results say so and point at Paint what's missing for the rest. A LANTERN story import adopts its
+  cover (`_adopt_imported_cover`: copied to its own id's file when it's in this account, else the
+  path is dropped so it isn't a broken image and gets painted; exporter's art marks dropped).
+- **Preferences › Repaint covers** → `POST /api/art/repaint-covers`: the 12 most recent stories whose
+  cover was painted here (`cover_auto` + an existing cover), with `force="auto"`: `_cover_open` lets a
+  queued job replace only a still-painted cover, so a picture uploaded meanwhile is never painted over
+  (force=True, the story's own Repaint, still replaces anything). Uploading or removing a cover now
+  clears `cover_auto` / `cover_scene`. Story summaries carry `cover_auto`.
+- Tests: selftest `test_better_covers` (24; 965 total); browser suite unchanged (140). The real
+  model's place lines are untested (no pod access from the dev container): check a few new covers.
+
 ## Shipped 2026-12-24 — IMPORT FROM OTHER APPS (LIVE 2026-12-24; CI all 5 jobs green on 406b4ec)
 `#/import` (index.html `#page-import`; app.js `renderImport` / `importScan` / `importCommit` / `bindImport`;
 style.css "import from other apps"). Every import button now opens it (Characters › Import, Stories ›

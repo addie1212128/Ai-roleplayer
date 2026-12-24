@@ -29,6 +29,14 @@ The style is two lines in `app/houseart.py`: `STYLE_PORTRAIT` and
 Every prompt then goes through the image guardrails in `app/main.py`
 (`_guarded_png`).
 
+A cover's setting comes from the storyteller model: before painting, it reads the
+story's scene and opening lines and describes the place in one line
+(`cover_scene_messages()`). `clean_cover_scene()` keeps only the place: it drops
+names, and any clause about you, the narrator or someone else. When the model is
+unreachable, slow (over 45 seconds) or gives an unusable answer, the first sentence
+of the scene, scenario or world is used instead. The line a cover was painted from
+is kept on the story as `cover_scene`.
+
 Two limits of the image server's model (SDXL-Turbo: 4 steps, no guidance) shape
 the prompts:
 
@@ -49,7 +57,9 @@ the prompts:
   around 30 tokens, and rerun `test_house_style`.
 - New art follows the style straight away (after a restart). Existing portraits
   and covers stay as they are until someone repaints them: card or profile ⋯ ›
-  *Paint a new portrait* / *Paint a new cover*.
+  *Paint a new portrait* / *Paint a new cover*, or Preferences › *Repaint covers*
+  for the 12 most recent painted covers (pictures someone set themselves are never
+  touched).
 - For a tighter match than text alone, the image server could use reference
   images directly as a style guide (IP-Adapter, style-only layers). That costs an
   extra model download of about 3 GB on the pod, and it risks every face drifting

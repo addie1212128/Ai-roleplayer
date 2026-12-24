@@ -147,12 +147,91 @@ def portrait_prompt(ch: dict) -> str:
     return ", ".join(x for x in (head, look, STYLE_PORTRAIT) if x)
 
 
-def cover_prompt(story: dict, ch: Optional[dict] = None, book: Optional[dict] = None) -> str:
-    """A story cover: the place it opens in (no people), in the house style."""
+# --- the place a cover shows, described by the storyteller --------------------
+# A story's first lines are usually narration ("You arrived at the vigil just as
+# the light failed…"), which paints vaguely. Before a cover is painted, the model
+# reads the opening and writes one painterly line about the PLACE, and that line
+# becomes the cover's subject. When the model can't (asleep, slow, an odd answer),
+# the first sentence is used as before.
+
+COVER_SCENE_SYSTEM = (
+    "You describe places for book-cover paintings. Read the opening of a story and describe the "
+    "place where it begins in one line of 8 to 20 words, the way a painter would see it: the "
+    "setting, the time of day or night, the weather and light, and two or three concrete details. "
+    "Describe only the place: no people, no characters, no names, no dialogue. "
+    "Reply with the description only."
+)
+_SCENE_SOURCE_CHARS = 2400
+# Words that put someone in the picture: the viewer or narrator (you, I, we) or a
+# third person (he, she). A cover is an empty place, so clauses with them go.
+_NOT_PLACE = re.compile(r"\b(?:you|yours?|yourself|i|me|my|mine|myself|we|us|ours?|ourselves|"
+                        r"he|she|him|her|hers|his|himself|herself)\b", re.I)
+_WHERE_YOU = re.compile(r"\s*\b(?:where|as|while|when|in which|that)\b[^,;]*\b(?:you|your|i|me|my|we|our)\b.*$", re.I)
+_POSSESSIVE = re.compile(r"\b(?:my|your|our)\s+", re.I)       # "your quiet bedroom" -> "quiet bedroom"
+_PREAMBLE = re.compile(r"^([^:]{0,80}):\s*(.+)$")                # "Sure! Here it is: …", "Scene: …"
+_SCENE_LABEL = re.compile(r"^(?:\*\*)?(?:description|place|scene|setting|location)\s*:\s*(?:\*\*)?", re.I)
+
+
+def _plain(text, char_name: str = "") -> str:
+    """Story text for the model to read: macros made readable, emphasis marks
+    dropped (an *action* often says where we are, so its words stay)."""
+    t = re.sub(r"\{\{\s*user\s*\}\}", "you", str(text or ""), flags=re.I)
+    t = re.sub(r"\{\{\s*char\s*\}\}", char_name or "the character", t, flags=re.I)
+    return re.sub(r"\s+", " ", t.replace("*", "")).strip()
+
+
+def cover_scene_messages(story: dict, ch: Optional[dict] = None, book: Optional[dict] = None) -> Optional[list]:
+    """The request for the cover's place line, or None when there's nothing to read."""
+    ch, book = ch or {}, book or {}
+    who = str(ch.get("name") or story.get("character_name") or "")
+    parts = []
+    for label, src in (("Scene", story.get("scene")), ("Scenario", ch.get("scenario")),
+                       ("World", book.get("setting") or book.get("description"))):
+        t = _plain(src, who)
+        if t:
+            parts.append(f"{label}: {t[:800]}")
+    opening = [m for m in (story.get("messages") or [])
+               if isinstance(m, dict) and m.get("role") in ("assistant", "user") and str(m.get("content") or "").strip()][:3]
+    if opening:
+        parts.append("Opening: " + " / ".join(_plain(m.get("content"), who)[:700] for m in opening))
+    if not parts:
+        return None
+    return [{"role": "system", "content": COVER_SCENE_SYSTEM},
+            {"role": "user", "content": "\n".join(parts)[:_SCENE_SOURCE_CHARS]}]
+
+
+def clean_cover_scene(text: str, names=None, person_rx=None) -> str:
+    """The model's line made safe to paint: one line, no label or quotes, no names,
+    and no clause about a person (a cover is an empty place). "" = not usable."""
+    t = re.sub(r"^```\w*|```$", "", (text or "").strip()).strip()
+    line = next((ln.strip() for ln in t.splitlines() if ln.strip()), "").replace("*", " ")
+    m = _PREAMBLE.match(line)
+    if m and len(m.group(1).split()) <= 8:
+        line = m.group(2)
+    line = _SCENE_LABEL.sub("", line).strip().strip(" \"'“”‘’-•").strip()
+    line = re.sub(r"[\"“”\[\]{}|#>`_]+", " ", line)
+    # One sentence: a second one is usually the model slipping into the story.
+    line = next((x for x in re.split(r"(?<=[.!?])\s+", line) if len(x.split()) >= 3), "")
+    line = _drop_names(line, names or [])
+    keep = []
+    for c in (x.strip() for x in re.split(r"[,;]", line)):
+        c = _POSSESSIVE.sub("", _WHERE_YOU.sub("", c)).strip()     # "a tavern where you sit" -> "a tavern"
+        if c and not _NOT_PLACE.search(c) and not (person_rx and person_rx.search(c)):
+            keep.append(c)
+    out = re.sub(r"\s+", " ", ", ".join(keep)).strip(" .,;:")
+    words = out.split()
+    return " ".join(words[:30]) if len(words) >= 3 else ""
+
+
+def cover_prompt(story: dict, ch: Optional[dict] = None, book: Optional[dict] = None, scene: str = "") -> str:
+    """A story cover: the place it opens in (no people), in the house style.
+    `scene` is the model's line about that place (see clean_cover_scene); without
+    one, the first sentence of the scene / scenario / world is used."""
     ch = ch or {}
     names = [ch.get("name"), story.get("character_name"), (book or {}).get("name"), story.get("world"), ch.get("world")]
-    setting = ""
-    for src in (story.get("scene"), ch.get("scenario"), (book or {}).get("setting"), (book or {}).get("description")):
+    setting = _drop_names(scene, names) if scene else ""
+    for src in (() if setting else (story.get("scene"), ch.get("scenario"), (book or {}).get("setting"),
+                                    (book or {}).get("description"))):
         setting = _drop_names(_first_sentence(src), names)
         if setting:
             break
