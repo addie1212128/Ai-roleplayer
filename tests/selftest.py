@@ -4897,6 +4897,91 @@ def test_offline_wording():
             os.environ["LANTERN_ACCOUNTS"] = saved_acc
 
 
+def test_health_check():
+    """A frozen app (process up, not answering) gets its stacks written to the log
+    and is restarted by deploy/lantern-health.sh; one that answers, is stopped, or
+    just started is left alone. SIGUSR1 makes the app dump its stacks, not die."""
+    import shutil
+    import subprocess
+    if os.name == "nt" or not shutil.which("bash"):
+        print("[SKIP] health check: needs bash")
+        return
+    r = subprocess.run([sys.executable, "-c", "import app.main, os, signal, time; "
+                        "os.kill(os.getpid(), signal.SIGUSR1); time.sleep(0.3); print('alive')"],
+                       capture_output=True, text=True, timeout=180, cwd=str(ROOT))
+    check("health: SIGUSR1 writes the app's stacks to the log and it keeps running",
+          r.returncode == 0 and "alive" in r.stdout and "most recent call first" in r.stderr,
+          (r.stderr or r.stdout)[-300:])
+
+    script = ROOT / "deploy" / "lantern-health.sh"
+    stubs = {   # stand-ins for systemctl / curl / logger / sleep that log every call
+        "systemctl": """#!/usr/bin/env bash
+echo "systemctl $*" >> "$CALLS"
+case "$1" in
+  is-active) exit "${FAKE_ACTIVE:-0}" ;;
+  show) case "$*" in
+          *--timestamp=unix*) [ -n "${FAKE_STARTED_UNIX:-}" ] || exit 1; echo "@$FAKE_STARTED_UNIX" ;;
+          *ActiveEnterTimestamp*) echo "${FAKE_STARTED:-}" ;;
+          *MainPID*) echo 4242 ;;
+        esac ;;
+esac
+exit 0
+""",
+        "curl": """#!/usr/bin/env bash
+n=$(( $(cat "$CALLS.n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$CALLS.n"
+echo "curl $*" >> "$CALLS"
+IFS=, read -ra plan <<< "$FAKE_CURL"
+want=${plan[$((n-1))]:-${plan[${#plan[@]}-1]}}
+[ "$want" = ok ]
+""",
+        "logger": "#!/usr/bin/env bash\necho \"logger $*\" >> \"$CALLS\"\n",
+        "sleep": "#!/usr/bin/env bash\necho \"sleep $*\" >> \"$CALLS\"\n",
+    }
+    with tempfile.TemporaryDirectory() as td:
+        bindir = Path(td) / "bin"
+        bindir.mkdir()
+        for name, body in stubs.items():
+            (bindir / name).write_text(body)
+            (bindir / name).chmod(0o755)
+        calls = Path(td) / "calls"
+
+        def run(**env):
+            for f in (calls, Path(str(calls) + ".n")):
+                if f.exists():
+                    f.unlink()
+            e = dict(os.environ, PATH=f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}", CALLS=str(calls),
+                     FAKE_ACTIVE="0", FAKE_CURL="ok", FAKE_STARTED_UNIX=str(int(time.time()) - 3600))
+            e.update(env)
+            p = subprocess.run(["bash", str(script)], env=e, capture_output=True, text=True, timeout=30)
+            return p.returncode, (calls.read_text() if calls.exists() else "")
+
+        rc, log = run()
+        check("health: an app that answers is left alone", rc == 0 and "curl" in log
+              and "restart" not in log and "kill" not in log, log)
+        rc, log = run(FAKE_CURL="fail")
+        steps = [log.find(x) for x in ("-s USR1 lantern", "-s KILL lantern", "systemctl restart lantern")]
+        check("health: a frozen app gets its stacks saved, then is killed and restarted",
+              rc == 0 and log.count("curl") == 2 and -1 not in steps and steps == sorted(steps)
+              and "sleep 20" in log, log)
+        check("health: ...and the restart is logged, with the stuck process id",
+              "logger -t lantern-health lantern (pid 4242) isn't answering" in log
+              and "logger -t lantern-health lantern restarted" in log, log)
+        rc, log = run(FAKE_CURL="fail,ok")
+        check("health: one slow answer doesn't restart it", rc == 0 and log.count("curl") == 2
+              and "restart" not in log, log)
+        rc, log = run(FAKE_ACTIVE="3")
+        check("health: a stopped or restarting app is left to systemd", rc == 0 and "curl" not in log
+              and "restart" not in log, log)
+        rc, log = run(FAKE_CURL="fail", FAKE_STARTED_UNIX=str(int(time.time()) - 30))
+        check("health: an app that just started gets time to come up", rc == 0 and "curl" not in log
+              and "restart" not in log, log)
+        recent = time.strftime("%a %Y-%m-%d %H:%M:%S UTC", time.gmtime(time.time() - 30))
+        rc, log = run(FAKE_CURL="fail", FAKE_STARTED_UNIX="", FAKE_STARTED=recent)
+        check("health: ...also on older systemd, which prints a date", rc == 0 and "curl" not in log, log)
+        rc, log = run(FAKE_CURL="fail", FAKE_STARTED_UNIX="", FAKE_STARTED="")
+        check("health: no start time at all still checks it", rc == 0 and "systemctl restart lantern" in log, log)
+
+
 def main():
     print("Running AI Roleplayer backend self-test...\n")
     for fn in [test_samplers, test_strip_think, test_substitute, test_examples,
@@ -4912,7 +4997,8 @@ def main():
                test_tts_client, test_llm_backend, test_storage_scope, test_storage_migration,
                test_integration, test_step5, test_accounts, test_social, test_images, test_safety_floor,
                test_step5_accounts, test_step6_art, test_minor_signal, test_creator, test_house_style,
-               test_importers, test_better_covers, test_checkins, test_push, test_offline_wording]:
+               test_importers, test_better_covers, test_checkins, test_push, test_offline_wording,
+               test_health_check]:
         try:
             fn()
         except Exception as e:

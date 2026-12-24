@@ -79,6 +79,16 @@ sudo systemctl enable --now lantern
 systemctl status lantern            # should be "active (running)"
 ```
 
+Health check: restarts the app if it ever stops answering (a frozen app keeps its
+process, so systemd alone never notices), after writing where it was stuck to the log:
+```bash
+sudo install -m 755 deploy/lantern-health.sh /usr/local/sbin/lantern-health
+sudo cp deploy/lantern-health.service deploy/lantern-health.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now lantern-health.timer
+journalctl -t lantern-health        # every restart it made (normally nothing)
+```
+
 ## 4. HTTPS with Caddy
 ```bash
 # install Caddy (official repo)
@@ -168,6 +178,11 @@ app, so keep an eye on free space (`df -h /srv`).
 
 ## Troubleshooting
 - **502 from Caddy** → `systemctl status lantern` / `journalctl -u lantern -e`.
+- **The site froze (502) but `systemctl status lantern` says running** → install the
+  health check above. After it restarts a frozen app, `journalctl -t lantern-health` shows
+  when, and `journalctl -u lantern | grep -B2 -A30 'most recent call first'` shows the
+  code it was stuck in. Any time: `sudo systemctl kill --kill-whom=main -s USR1 lantern`
+  writes the stacks without stopping anything.
 - **The site stayed down until a manual restart** → installs set up before Dec 2026 have
   `Restart=on-failure`, which never restarts after a clean exit and gives up after a few
   quick failures. Add the safety net once (it leaves your unit file alone):

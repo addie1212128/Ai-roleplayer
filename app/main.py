@@ -14,11 +14,13 @@ import asyncio
 import base64
 import binascii
 import copy
+import faulthandler
 import hashlib
 import io
 import json
 import os
 import re
+import signal
 import time
 import zipfile
 from collections import Counter
@@ -34,6 +36,16 @@ from pydantic import BaseModel, ConfigDict
 
 from . import auth, cards, chapters, checkins, context, creator, houseart, images, importers, llm, memory, objectives, rag, recall, relationship, safety, sharing, social, starters, storage, tts, userprefs, vault, webpush, worldvault
 from .samplers import DEFAULTS, build_options, pick_sampler_fields, preset_for
+
+# If the server ever freezes, `kill -USR1 <pid>` writes every thread's stack to the
+# log (the journal on a VPS), showing where it is stuck. deploy/lantern-health.sh
+# does this before it restarts an app that stopped answering. Crashes dump too.
+try:
+    faulthandler.enable()
+    if hasattr(signal, "SIGUSR1"):
+        faulthandler.register(signal.SIGUSR1, all_threads=True)
+except (AttributeError, OSError, RuntimeError, ValueError):   # no usable stderr (e.g. pythonw)
+    pass
 
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
 # When set (run.py sets it automatically if bound beyond loopback), every /api/

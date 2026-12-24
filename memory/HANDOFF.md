@@ -4,17 +4,28 @@ LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod, reac
 Tailscale (pod node `lantern-pod` = 100.109.84.121; /etc/lantern.env OLLAMA_URL / RP_TTS_URL / RP_IMG_URL
 point at :11434 / :5005 / :5006 there), built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
-## 2026-12-24 — SITE WENT DOWN (502 from Caddy), BACK AFTER A MANUAL RESTART; cause not known yet
-- Symptom: whole site down; the pod's watchdog fetch got 502 (Caddy up, uvicorn not listening). The owner first
-  saw "Local AI offline" (the status card can't tell the server from the pod being down). `systemctl restart
-  lantern` brought it back. The pre-restart log wasn't shared yet, so the cause is unknown: ask for
-  `journalctl -u lantern --since yesterday` (lifecycle lines: grep 'systemd\[1\]|traceback|error|killed').
-  Checked here: no startup hook waits on the pod (all spawn background tasks), every pod call has a timeout,
-  and nothing deployed today changes how the server starts (39e9594 ran fine; 65ee295 is static files only).
-- Safety net: the unit had `Restart=on-failure` (no restart after a clean exit; gives up after 5 fast
-  failures). deploy/lantern.service now has `Restart=always` + `StartLimitIntervalSec=0`. For the live VPS, a
-  drop-in `/etc/systemd/system/lantern.service.d/restart.conf` with the same settings (command in
-  deploy/README.md Troubleshooting; leaves the installed unit file alone). Applied on the VPS: not confirmed yet.
+## 2026-12-24 — SITE FROZE (502 from Caddy) FOR ~1 H; BACK AFTER A MANUAL RESTART — cause still unknown
+- What the VPS showed: up 14 days, disk 3% (156G), RAM 7.4G with 6.7G free, pod reachable (Ollama 200).
+  lantern.service ran from the 19:23 deploy until the manual restart at 20:56 with NO exit, crash, kill or
+  error line in between: the process stayed up but stopped answering (frozen), using almost no CPU (14 s in
+  1.5 h). The pod's watchdog fetch got 502 = Caddy couldn't connect (likely the accept queue filled while
+  the event loop was blocked). The owner first saw "Local AI offline" — the card can't tell a down server
+  from a down pod.
+- Ruled out in code: every pod/network call is async with a timeout; no threads, queues, sync routes,
+  sync DNS, subprocess or sleeps; startup hooks only spawn background tasks; storage's threading lock is
+  never taken twice and only wraps one SQL statement (busy_timeout 30 s). Nothing deployed today changes
+  startup (39e9594 ran fine; 65ee295 is static files only).
+- Added (707ad29 + this commit): (1) deploy/lantern.service `Restart=always` + `StartLimitIntervalSec=0`
+  — on the VPS as a drop-in, /etc/systemd/system/lantern.service.d/restart.conf (APPLIED, `Restart=always`
+  confirmed). (2) app/main.py: faulthandler.enable() + SIGUSR1 → every thread's stack to stderr/journal.
+  (3) deploy/lantern-health.sh + .service + .timer: every minute curl http://127.0.0.1:8000/ (10 s);
+  two misses 20 s apart → logger, SIGUSR1 (stack dump), SIGKILL, systemctl restart. Leaves alone an app
+  that's inactive or started < 90 s ago. Installed to /usr/local/sbin/lantern-health (root-owned, not run
+  from the lantern-owned repo). selftest `test_health_check` (9, stand-in systemctl/curl/logger/sleep).
+- NEXT TIME IT FREEZES: `journalctl -t lantern-health` (when) and
+  `journalctl -u lantern | grep -B2 -A30 'most recent call first'` (the stuck line) → fix the real cause.
+  Also asked for: the access log just before 20:56 (`journalctl -u lantern --since 19:23:23 --until
+  20:56:12 | tail -25`) to see when it stopped serving.
 
 ## Shipped 2026-12-24 — HOME BANNER SHOWS THE WHOLE PICTURE ON BIG SCREENS (NOT deployed yet — VPS pull)
 The owner's "fix the banner" meant the Home hero art, not the offline warning (that got fixed too, see below).

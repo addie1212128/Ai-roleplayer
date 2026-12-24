@@ -1,0 +1,7 @@
+[Unit]
+Description=Restart LANTERN if it stops answering (run by lantern-health.timer)
+After=lantern.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/lantern-health
