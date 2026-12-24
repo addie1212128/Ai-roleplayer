@@ -3,7 +3,7 @@
 LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod via the
 SSH tunnel, built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
-## Shipped 2026-12-24 — PHONE NOTIFICATIONS / WEB PUSH (NOT deployed yet — needs setup.sh: new dependency)
+## Shipped 2026-12-24 — PHONE NOTIFICATIONS / WEB PUSH (LIVE 2026-12-24; CI all 5 jobs green on 50c39d3)
 Deploy: `ssh root@162.35.163.253 "cd /opt/lantern && sudo -u lantern git pull && sudo -u lantern bash
 deploy/setup.sh && sudo systemctl restart lantern"`. setup.sh installs `cryptography` (requirements.txt).
 Without it: webpush.AVAILABLE False → /api/push/key enabled:false → the UI falls back to in-tab notifications.
