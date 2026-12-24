@@ -3,7 +3,7 @@
 LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod via the
 SSH tunnel, built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
-## Shipped 2026-12-24 — CHARACTER CHECK-INS (NOT deployed yet — VPS pull + restart)
+## Shipped 2026-12-24 — CHARACTER CHECK-INS (LIVE 2026-12-24; CI all 5 jobs green on 8ecb8df)
 Opt-in (Preferences › Check-ins, off by default): after a quiet stretch a character sends one short
 message, in character, into the story.
 - **Rules** app/checkins.py (pure, tested without a model): single-character stories played since this
