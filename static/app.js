@@ -3138,6 +3138,209 @@ function bindCreator() {
   $("#cr-full").onclick = () => creatorSave(true);
 }
 
+// ---------- import from other apps (#/import) ----------
+// Drop files exported from SillyTavern, Chub, JanitorAI or Character.AI (cards,
+// lorebooks, chats, zips). The server reads them and lists what's inside,
+// what can't come over and why, which names clash with yours, and who each
+// chat is with; nothing is saved until "Import".
+const IMP_KINDS = [["character", "Characters"], ["world", "Worlds"], ["chat", "Chats"]];
+const IMP_MAX_FILES = 20;
+let _imp = { files: [], items: [], picks: {}, results: null, busy: false, thumbs: {} };
+
+function openImport() { navigate("#/import"); }
+function _impReadFile(file) {
+  return new Promise((res, rej) => {
+    const fr = new FileReader();
+    fr.onload = () => res(String(fr.result).split(",").pop());
+    fr.onerror = () => rej(new Error("Couldn't read " + file.name));
+    fr.readAsDataURL(file);
+  });
+}
+function _impReset() {
+  for (const u of Object.values(_imp.thumbs)) { try { URL.revokeObjectURL(u); } catch (e) {} }
+  _imp = { files: [], items: [], picks: {}, results: null, busy: false, thumbs: {} };
+}
+function renderImport() {
+  const has = _imp.items.length > 0 || !!_imp.results;
+  $("#imp-drop").classList.toggle("hidden", has);
+  $("#imp-help").classList.toggle("hidden", has);
+  _impRenderList();
+}
+function _impStatus(text, isError) {
+  const st = $("#imp-status");
+  st.textContent = text || "";
+  st.classList.toggle("is-error", !!isError);
+}
+async function importScan(fileList) {
+  const files = [...(fileList || [])].filter((f) => f && f.size > 0);
+  if (!files.length) return;
+  if (files.length > IMP_MAX_FILES) { _impStatus(`Choose up to ${IMP_MAX_FILES} files at a time (a zip counts as one).`, true); return; }
+  if (_imp.busy) return;
+  _impReset();
+  _imp.busy = true;
+  _impStatus(`Reading ${files.length} file${files.length === 1 ? "" : "s"}…`);
+  try {
+    for (const f of files) {
+      _imp.files.push({ name: f.name, data_b64: await _impReadFile(f) });
+      if (/\.png$/i.test(f.name)) _imp.thumbs[f.name] = URL.createObjectURL(f);
+    }
+    const r = await jsend("/api/import", "POST", { files: _imp.files, dry_run: true });
+    _imp.items = r.items || [];
+    for (const it of _imp.items) {
+      _imp.picks[it.key] = { include: !it.error, replace: false, links: { ...(it.links || {}) } };
+    }
+    const n = _imp.items.filter((it) => !it.error).length;
+    _impStatus(n ? "" : "Nothing in these files can be imported.", !n);
+  } catch (e) {
+    _impStatus(e.message || "Couldn't read those files.", true);
+    _imp.files = []; _imp.items = [];
+  } finally {
+    _imp.busy = false;
+    renderImport();
+  }
+}
+function _impThumb(it) {
+  const src = _imp.thumbs[it.file] || portraitArtUrl({ name: it.name });
+  return `<img class="imp-thumb${_imp.thumbs[it.file] ? "" : " av-art"}" src="${escapeHtml(src)}" alt="" />`;
+}
+function _impIcon(kind) { return _icon(kind === "world" ? "globe" : kind === "chat" ? "chat" : "user"); }
+// Who a chat is with: a character from this import, one of yours, or a new one.
+function _impLinkOptions(it, speaker) {
+  const batch = _imp.items.filter((x) => x.kind === "character" && !x.error && _imp.picks[x.key] && _imp.picks[x.key].include);
+  const mine = [...(state.characters || [])].sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+  const cur = (_imp.picks[it.key].links || {})[speaker] || "new";
+  const opt = (v, label) => `<option value="${escapeHtml(v)}"${v === cur ? " selected" : ""}>${escapeHtml(label)}</option>`;
+  return opt("new", `A new character named ${speaker}`) +
+    (batch.length ? `<optgroup label="From this import">${batch.map((x) => opt("batch:" + x.key, x.name)).join("")}</optgroup>` : "") +
+    (mine.length ? `<optgroup label="Your characters">${mine.map((c) => opt("char:" + c.id, c.name)).join("")}</optgroup>` : "");
+}
+function _impRow(it, child) {
+  const p = _imp.picks[it.key] || {};
+  const parent = it.parent ? _imp.picks[it.parent] : null;
+  const off = !!it.error || (parent && !parent.include);
+  const id = "imp-" + it.key.replace(/\W/g, "-");
+  const det = (it.details || []).filter(Boolean).map(escapeHtml).join(" · ");
+  let extra = "";
+  if (!it.error && it.conflict) {
+    const many = (it.conflict.count || 1) > 1;
+    const what = it.kind === "chat" ? `You already have this story (“${escapeHtml(it.conflict.name)}”).`
+      : `You already have ${many ? it.conflict.count + " characters" : "a character"} named ${escapeHtml(it.conflict.name)}.`;
+    extra = `<div class="imp-extra"><label for="${id}-r">${what}</label>` +
+      `<select id="${id}-r" data-replace="${escapeHtml(it.key)}"><option value="keep"${p.replace ? "" : " selected"}>Keep both</option>` +
+      `<option value="replace"${p.replace ? " selected" : ""}>${many ? "Replace the one you used last" : "Replace yours"}</option></select></div>`;
+  }
+  if (!it.error && it.kind === "chat" && (it.speakers || []).length) {
+    extra = `<div class="imp-extra">` + it.speakers.slice(0, 8).map((sp, i) =>
+      `<label for="${id}-l${i}">${i ? "and" : "With"}</label><select id="${id}-l${i}" data-link="${escapeHtml(it.key)}" data-speaker="${escapeHtml(sp)}">${_impLinkOptions(it, sp)}</select>`).join("") + `</div>`;
+  }
+  const warn = (it.warnings || []).map((w) => `<p class="imp-warn">${escapeHtml(w)}</p>`).join("");
+  return `<div class="imp-row${child ? " imp-child" : ""}${it.error ? " is-error" : ""}" data-key="${escapeHtml(it.key)}">` +
+    (it.error ? `<span class="imp-x" aria-hidden="true">${_icon("skip")}</span>`
+      : `<input type="checkbox" id="${id}" data-include="${escapeHtml(it.key)}"${p.include && !off ? " checked" : ""}${off ? " disabled" : ""} />`) +
+    (it.kind === "character" ? _impThumb(it) : `<span class="imp-kind">${_impIcon(it.kind)}</span>`) +
+    `<div class="imp-main"><label class="imp-name" for="${id}">${escapeHtml(it.name)}</label>` +
+    `<span class="imp-src">${escapeHtml(it.source)}${it.file && it.file !== it.name ? " · " + escapeHtml(it.file) : ""}</span>` +
+    (it.error ? `<p class="imp-err">${escapeHtml(it.error)}</p>` : (det ? `<span class="imp-det">${det}</span>` : "")) +
+    warn + extra + `</div></div>`;
+}
+function _impCount() {
+  return _imp.items.filter((it) => {
+    const p = _imp.picks[it.key];
+    const parent = it.parent ? _imp.picks[it.parent] : null;
+    return !it.error && p && p.include && !(parent && !parent.include);
+  }).length;
+}
+function _impRenderList() {
+  const box = $("#imp-list"), bar = $("#imp-bar");
+  if (_imp.results) { _impRenderResults(); return; }
+  if (!_imp.items.length) { box.innerHTML = ""; bar.classList.add("hidden"); return; }
+  const ok = _imp.items.filter((it) => !it.error);
+  const bad = _imp.items.filter((it) => it.error);
+  let html = `<p class="imp-found">${escapeHtml(IMP_KINDS.map(([k, label]) => {
+    const n = ok.filter((it) => it.kind === k && !it.parent).length;
+    return n ? `${n} ${n === 1 ? label.toLowerCase().replace(/s$/, "") : label.toLowerCase()}` : "";
+  }).filter(Boolean).join(", ") || "Nothing importable")} found in ${_imp.files.length} file${_imp.files.length === 1 ? "" : "s"}.</p>`;
+  for (const [kind, label] of IMP_KINDS) {
+    const rows = ok.filter((it) => it.kind === kind && !it.parent);
+    if (!rows.length) continue;
+    html += `<section class="imp-group"><h2>${label} <span class="tab-n">${rows.length}</span></h2>`;
+    for (const it of rows) {
+      html += _impRow(it, false);
+      for (const ch of ok.filter((x) => x.parent === it.key)) html += _impRow(ch, true);
+    }
+    html += `</section>`;
+  }
+  if (bad.length) html += `<section class="imp-group imp-bad"><h2>Can't import <span class="tab-n">${bad.length}</span></h2>${bad.map((it) => _impRow(it, false)).join("")}</section>`;
+  box.innerHTML = html;
+  box.querySelectorAll("[data-include]").forEach((cb) => { cb.onchange = () => {
+    _imp.picks[cb.dataset.include].include = cb.checked;
+    _impRenderList();                     // children and "with" lists follow
+    const again = box.querySelector(`[data-include="${CSS.escape(cb.dataset.include)}"]`); if (again) again.focus();
+  }; });
+  box.querySelectorAll("[data-replace]").forEach((sel) => { sel.onchange = () => { _imp.picks[sel.dataset.replace].replace = sel.value === "replace"; }; });
+  box.querySelectorAll("[data-link]").forEach((sel) => { sel.onchange = () => { _imp.picks[sel.dataset.link].links[sel.dataset.speaker] = sel.value; }; });
+  const n = _impCount();
+  bar.classList.remove("hidden");
+  $("#imp-reset").textContent = "Choose other files";
+  $("#imp-bar-msg").textContent = "";
+  const go = $("#imp-go");
+  go.classList.remove("hidden");
+  go.disabled = !n || _imp.busy;
+  go.textContent = _imp.busy ? "Importing…" : n ? `Import ${n} item${n === 1 ? "" : "s"}` : "Nothing selected";
+}
+async function importCommit() {
+  if (_imp.busy || !_impCount()) return;
+  _imp.busy = true; _impRenderList(); _impStatus("Importing…");
+  try {
+    const r = await jsend("/api/import", "POST", { files: _imp.files, dry_run: false, picks: _imp.picks });
+    _imp.results = r.results || [];
+    if (r.age_hold) showAgeHold();
+    _impStatus("");
+    await Promise.all([refreshCharacters(), refreshStories(), refreshLorebooks()].map((p) => p.catch(() => null)));
+    const n = _imp.results.filter((x) => x.status === "imported").length;
+    showToast(n ? `✨ Imported ${n} item${n === 1 ? "" : "s"}` : "Nothing was imported");
+  } catch (e) {
+    _impStatus(e.message || "The import didn't finish. Try again.", true);
+  } finally {
+    _imp.busy = false;
+    renderImport();
+  }
+}
+function _impRenderResults() {
+  const box = $("#imp-list"), bar = $("#imp-bar");
+  const res = _imp.results || [];
+  const by = (st) => res.filter((x) => x.status === st);
+  const imported = by("imported"), failed = by("failed");
+  const made = [...new Set(imported.flatMap((x) => x.new_characters || []))];
+  const sum = [imported.length && `${imported.length} imported`, by("skipped").length && `${by("skipped").length} left out`,
+    failed.length && `${failed.length} couldn't come over`].filter(Boolean).join(" · ");
+  const label = { character: "Character", world: "World", chat: "Story" };
+  box.innerHTML = `<p class="imp-found">${escapeHtml(sum || "Nothing was imported.")}</p>` +
+    (made.length ? `<p class="imp-note">New characters for your chats: ${escapeHtml(made.join(", "))}. Fill them in from their pages whenever you like.</p>` : "") +
+    `<div class="imp-results">` + [...imported, ...failed].map((x) =>
+      `<div class="imp-res ${x.status === "imported" ? "is-ok" : "is-error"}">` +
+      `<span class="imp-kind">${_icon(x.status === "imported" ? (x.kind === "world" ? "globe" : x.kind === "chat" ? "chat" : "user") : "skip")}</span>` +
+      `<div class="imp-main"><b>${escapeHtml(x.name || "")}</b><span class="imp-src">${escapeHtml(label[x.kind] || "")}${x.replaced ? " · replaced yours" : ""}</span>` +
+      (x.error ? `<p class="imp-err">${escapeHtml(x.error)}</p>` : "") + `</div>` +
+      (x.link ? `<a class="btn ghost imp-open" href="${escapeHtml(x.link)}">Open</a>` : "") + `</div>`).join("") + `</div>`;
+  bar.classList.remove("hidden");
+  $("#imp-reset").textContent = "Import more files";
+  $("#imp-bar-msg").textContent = "";
+  $("#imp-go").classList.add("hidden");
+}
+function bindImport() {
+  if (!$("#page-import")) return;
+  const input = $("#imp-file"), drop = $("#imp-drop");
+  $("#imp-choose").onclick = () => input.click();
+  input.onchange = () => { const f = input.files; importScan(f); input.value = ""; };
+  drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("is-over"); });
+  drop.addEventListener("dragleave", () => drop.classList.remove("is-over"));
+  drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("is-over"); importScan(e.dataTransfer && e.dataTransfer.files); });
+  drop.addEventListener("click", (e) => { if (e.target === drop) input.click(); });
+  $("#imp-go").onclick = importCommit;
+  $("#imp-reset").onclick = () => { _impReset(); _impStatus(""); renderImport(); input.click(); };
+}
+
 // ---------- the Memory page (#/memory/<characterId>) ----------
 // Everything one character remembers, across every story: see it, fix it, pin
 // it, forget it. A fact saved in several banks is one row here, and every change
@@ -3788,7 +3991,7 @@ function renderCharacters() {
   box.innerHTML = "";
   if (!all.length) {
     box.appendChild(libEmpty("No characters yet", "Create your first companion — or import a Tavern card you already have.",
-      [["Create a character", () => openCreator(), true], ["Import a card", () => $("#import-file").click()]]));
+      [["Create a character", () => openCreator(), true], ["Import from other apps", () => openImport()]]));
     return;
   }
   const q = castQuery();
@@ -4775,9 +4978,9 @@ function wireContext() {
 // #/worlds[/items|/places]  #/images  #/community  #/preferences[/<group>]
 // #/story/<id>. Links in the nav/tabs just change the hash; code paths that open
 // a story (cards, ⌘K, imports) push #/story/<id> via syncStoryRoute().
-const PAGES = ["home", "stories", "characters", "worlds", "images", "community", "preferences", "story", "character", "memory", "create"];
+const PAGES = ["home", "stories", "characters", "worlds", "images", "community", "preferences", "story", "character", "memory", "create", "import"];
 const PAGE_TITLES = { home: "Home", stories: "Stories", characters: "Characters", worlds: "Worlds",
-  images: "Images", community: "Community", preferences: "Preferences", create: "New character" };
+  images: "Images", community: "Community", preferences: "Preferences", create: "New character", import: "Import" };
 const PAGE_TABS = { characters: ["characters", "personas", "groups"], worlds: ["worlds", "places", "items"] };
 
 function parseRoute(hash) {
@@ -4861,6 +5064,7 @@ function onPageShown(page, tab) {
   else if (page === "character") renderCharProfile(state.route && state.route.id);
   else if (page === "memory") renderMemoryPage(state.route && state.route.id);
   else if (page === "create") renderCreator();
+  else if (page === "import") renderImport();
   else if (PAGE_TABS[page]) setPageTab(page, tab);
   else if (page === "images") {
     renderGallery();
@@ -5282,8 +5486,8 @@ function wirePreferences() {
   on("#prefs-logout", async () => { try { await api.logout(); } catch {} location.reload(); });
   on("#prefs-backup", exportEverything);
   on("#prefs-export", exportEverything);
-  on("#prefs-import-story", () => $("#import-story-file").click());
-  on("#prefs-import-char", () => $("#import-file").click());
+  on("#prefs-import-story", () => openImport());
+  on("#prefs-import-char", () => openImport());
   on("#prefs-shortcuts", () => showShortcuts());
   // groups + search
   document.querySelectorAll(".prefs-nav [data-jump]").forEach((a) => a.addEventListener("click", () => {
@@ -5446,8 +5650,7 @@ function _cmdkActions() {
     { icon: "🏰", title: "New world", sub: "Action", run: () => openLoreModal(null) },
     { icon: "📦", title: "New item", sub: "Action", run: () => openItemModal(null) },
     { icon: "📍", title: "New place", sub: "Action", run: () => openLocationModal(null) },
-    { icon: "⬇", title: "Import a character card", sub: "Action", run: () => $("#import-file").click() },
-    { icon: "⬆", title: "Import a story", sub: "Action", run: () => $("#import-story-file").click() },
+    { icon: "⬇", title: "Import from other apps", sub: "Characters, worlds and chats from SillyTavern, Chub, JanitorAI, Character.AI", run: () => openImport() },
     { icon: "💾", title: "Download a backup", sub: "Action", run: () => window.open("/api/backup" + tokenQ(), "_blank") },
     { icon: "⌨️", title: "Keyboard shortcuts", sub: "Help", run: () => showShortcuts() },
     { icon: "❓", title: "Help & guide", sub: "Help", run: () => window.open("/help", "_blank", "noopener") },
@@ -6501,7 +6704,7 @@ function init() {
   }).catch(() => { const pv = $("#prefs-voice-status"); if (pv) pv.textContent = "Couldn't check"; });
 
   // story import / full backup
-  $("#import-story-btn").onclick = () => $("#import-story-file").click();
+  $("#import-story-btn").onclick = () => openImport();
   $("#import-story-file").addEventListener("change", (e) => {
     const f = e.target.files[0]; e.target.value = "";
     if (!f) return;
@@ -6673,7 +6876,8 @@ function init() {
   bindModal("#char-modal", []);
 
   // import
-  $("#import-char-btn").onclick = () => $("#import-file").click();
+  $("#import-char-btn").onclick = () => openImport();
+  bindImport();
   $("#import-file").addEventListener("change", (e) => { if (e.target.files[0]) handleImportFile(e.target.files[0]); e.target.value = ""; });
 
   // persona modal
@@ -7220,7 +7424,7 @@ async function renderAdminSafety() {
 // 18. Held (non-sexual, image tools paused) until the admin decides.
 const _AGE_LABEL = { open: "needs review", kept: "kept restricted", cleared: "cleared", suspended: "suspended" };
 const _AGE_WHERE = { chat: "in a chat", "edited message": "in an edited message", "director's note": "in a director's note",
-  bio: "in their profile bio", persona: "in a persona", creator: "in the character creator" };
+  bio: "in their profile bio", persona: "in a persona", creator: "in the character creator", "imported chat": "in a chat they imported" };
 function _markMatch(text, match) {
   const t = String(text || ""); const m = String(match || "");
   const i = m ? t.toLowerCase().indexOf(m.toLowerCase()) : -1;

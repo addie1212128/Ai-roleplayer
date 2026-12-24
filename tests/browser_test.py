@@ -683,6 +683,53 @@ def main():
         page.wait_for_function("document.body.dataset.page === 'create'", timeout=3000)
         check("UI: Home › Add New Character opens a fresh creator", page.input_value("#cr-name") == "")
 
+        # ---- import from other apps (Characters › Import) ---------------------------------
+        import struct as _st
+        import zlib as _zl
+        from app import cards as _cards
+
+        def _chunk(t, d):
+            return _st.pack(">I", len(d)) + t + d + _st.pack(">I", _zl.crc32(t + d) & 0xffffffff)
+        card = {"spec": "chara_card_v2", "data": {"name": "Imported Wren", "description": "A ranger of the north.",
+                "first_mes": "*She lowers her bow.* Friend or foe?", "alternate_greetings": ["Back again?"],
+                "character_book": {"entries": [{"keys": ["north"], "content": "Snow and pines.", "insertion_order": 5}]}}}
+        png = (_cards.PNG_SIG + _chunk(b"IHDR", _st.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)) +
+               _chunk(b"tEXt", b"chara\x00" + base64.b64encode(json.dumps(card).encode())) +
+               _chunk(b"IDAT", _zl.compress(b"\x00\x00\x00\x00")) + _chunk(b"IEND", b""))
+        idir = TMP / "import"
+        idir.mkdir(exist_ok=True)
+        (idir / "Imported Wren.png").write_bytes(png)
+        (idir / "Imported Wren - 2024-05-01.jsonl").write_text("\n".join(json.dumps(x) for x in [
+            {"user_name": "Sam", "character_name": "Imported Wren", "chat_metadata": {}},
+            {"name": "Imported Wren", "is_user": False, "mes": "*She lowers her bow.* Friend or foe?"},
+            {"name": "Sam", "is_user": True, "mes": "Friend."},
+            {"name": "Imported Wren", "is_user": False, "mes": "Then walk with me."}]))
+        (idir / "notes.txt").write_text("Wren: hi")
+        nav(page, "characters")
+        page.click("#import-char-btn")
+        page.wait_for_function("document.body.dataset.page === 'import'", timeout=3000)
+        check("UI: Characters › Import opens the import page", page.evaluate("location.hash") == "#/import")
+        page.set_input_files("#imp-file", [str(f) for f in sorted(idir.iterdir())])
+        page.wait_for_selector(".imp-group", timeout=10000)
+        found = page.inner_text(".imp-found")
+        check("UI: import lists what's inside", "1 character" in found and "1 chat" in found, found)
+        check("UI: import nests the card's lorebook", page.locator(".imp-row.imp-child").count() == 1)
+        check("UI: import explains what can't come over", "Plain text" in page.inner_text(".imp-bad"))
+        link = page.eval_on_selector("[data-link]", "s => s.value")
+        check("UI: the chat goes with the card in the same import", link.startswith("batch:"), link)
+        check("UI: the import button counts the items", page.inner_text("#imp-go") == "Import 3 items")
+        page.click("#imp-go")
+        page.wait_for_selector(".imp-results", timeout=10000)
+        check("UI: import results with links", page.locator(".imp-res.is-ok").count() == 3
+              and page.locator(".imp-open").count() == 3, page.inner_text(".imp-found"))
+        got = page.evaluate("({c: state.characters.filter(c => c.name === 'Imported Wren').length,"
+                            " s: state.stories.filter(s => s.title.startsWith('Imported Wren')).length})")
+        check("UI: the character and the story arrived", got == {"c": 1, "s": 1}, str(got))
+        page.click(".imp-res:has-text('Story') a.imp-open")
+        page.wait_for_function("document.body.dataset.page === 'story'", timeout=8000)
+        check("UI: the imported story opens with its history",
+              page.locator("#messages .msg").count() >= 3 and "Then walk with me" in page.inner_text("#messages"))
+
         page.screenshot(path=str(TMP / "ui.png"), full_page=True)
         browser.close()
 

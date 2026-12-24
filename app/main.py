@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import binascii
 import copy
 import io
 import json
@@ -19,6 +20,7 @@ import os
 import re
 import time
 import zipfile
+from collections import Counter
 from pathlib import Path
 from typing import List, Optional
 from urllib.parse import quote
@@ -28,7 +30,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 
-from . import auth, cards, chapters, context, creator, houseart, images, llm, memory, objectives, rag, recall, relationship, safety, sharing, social, starters, storage, tts, userprefs, vault, worldvault
+from . import auth, cards, chapters, context, creator, houseart, images, importers, llm, memory, objectives, rag, recall, relationship, safety, sharing, social, starters, storage, tts, userprefs, vault, worldvault
 from .samplers import DEFAULTS, build_options, pick_sampler_fields, preset_for
 
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
@@ -866,6 +868,10 @@ async def _summarize_block(text: str, model: str) -> Optional[str]:
         return None
 
 
+SUMMARY_MAX_MESSAGES = 60
+SUMMARY_MAX_CHARS = 24_000     # ~6k tokens: fits the summarizer's 8k context with room to answer
+
+
 async def _maybe_summarize(story: dict, model: str) -> bool:
     """Summarize older message ranges once enough raw turns have accumulated."""
     msgs = story.get("messages", [])
@@ -878,10 +884,18 @@ async def _maybe_summarize(story: dict, model: str) -> bool:
     block = msgs[last:end]
     if len(block) < 12:
         return False
-    lines = []
-    for m in block:
+    # A long gap (an imported history, or summaries dropped after an early edit)
+    # is summarized from its newest stretch: one call the model can read whole.
+    # Older moments stay reachable through recall and memories.
+    lines, size = [], 0
+    for m in reversed(block):
         who = "User" if m.get("role") == "user" else (m.get("name") or story.get("character_name") or "Character")
-        lines.append(f"{who}: {m.get('content', '')}")
+        line = f"{who}: {m.get('content', '')}"
+        if lines and (len(lines) >= SUMMARY_MAX_MESSAGES or size + len(line) > SUMMARY_MAX_CHARS):
+            break
+        lines.append(line[:SUMMARY_MAX_CHARS])
+        size += len(line)
+    lines.reverse()
     summary = await _summarize_block("\n".join(lines), model)
     if summary:
         summaries.append({"range": [last, end], "text": summary})
@@ -2437,6 +2451,11 @@ async def import_story(req: ImportReq):
         raise HTTPException(400, "Could not read the story file.")
     if not isinstance(obj, dict) or not isinstance(obj.get("messages"), list):
         raise HTTPException(400, "Not a valid story export.")
+    return _save_imported_story(obj)
+
+
+def _save_imported_story(obj: dict) -> dict:
+    """A story exported from LANTERN, saved back (in place when it still exists)."""
     msgs = obj["messages"]
     if len(msgs) > 20000:
         raise HTTPException(400, "Story file has too many messages.")
@@ -2463,6 +2482,269 @@ async def import_story(req: ImportReq):
     obj["title"] = str(obj.get("title") or "Imported story")
     return storage.save_story(obj)
 
+
+
+# --- import from other apps (SillyTavern, Chub, JanitorAI, Character.AI) --------
+# One page takes whatever people export elsewhere: character cards, lorebooks,
+# chat histories, zips of them. A dry run shows what's inside (and what can't
+# come over, and why); the real run re-reads the same files and imports the
+# items the person kept. app/importers.py does the reading.
+
+class ImportFile(BaseModel):
+    name: str = "file"
+    data_b64: str
+
+
+class ImportBatchReq(BaseModel):
+    files: List[ImportFile]
+    dry_run: bool = True
+    picks: dict = {}
+
+
+_IMPORT_MAX_FILES = 20
+_IMPORT_MAX_PAINT = 8          # portraits painted for imported characters with no picture
+_IMPORT_REFUSED = ("This has content LANTERN doesn't allow (sexual content involving minors), "
+                   "so it can't come over.")
+
+
+def _import_text_problem(texts) -> Optional[str]:
+    joined = "\n".join(t for t in texts if isinstance(t, str) and t)
+    return _IMPORT_REFUSED if joined and safety._MINOR_SEXUAL_RX.search(joined) else None
+
+
+def _chat_texts(it: dict):
+    msgs = (it.get("lantern") or {}).get("messages") if it.get("lantern") else it["chat"]["messages"]
+    for m in msgs or []:
+        if isinstance(m, dict):
+            yield m.get("content")
+            yield from (x for x in (m.get("swipes") or []) if isinstance(x, str))
+
+
+def _import_plan(items: list) -> None:
+    """The platform rules for each item, and where it lands: a character that
+    shares a name with one of yours, and who each chat is with."""
+    by_name, same = {}, Counter()
+    for c in storage.list_characters():       # same name twice: the one you updated last
+        nm = (c.get("name") or "").strip().lower()
+        same[nm] += 1
+        if nm not in by_name or (c.get("updated") or 0) > (by_name[nm].get("updated") or 0):
+            by_name[nm] = c
+    batch = {}
+    for it in items:
+        if it["kind"] != "character" or it.get("error"):
+            continue
+        why = safety.check_character(it["character"])
+        if why:
+            it["error"] = why
+            continue
+        nm = it["character"]["name"].strip().lower()
+        batch.setdefault(nm, it["key"])
+        for a in str(it["character"].get("aliases") or "").split(","):
+            if a.strip():
+                batch.setdefault(a.strip().lower(), it["key"])
+        hit = by_name.get(nm)
+        it["conflict"] = {"id": hit["id"], "name": hit.get("name") or "", "count": same[nm]} if hit else None
+    keyed = {it["key"]: it for it in items}
+    for it in items:
+        if it.get("error"):
+            continue
+        if it["kind"] == "world":
+            parent = keyed.get(it.get("parent") or "")
+            it["error"] = ("It comes with a character that can't be imported." if parent and parent.get("error")
+                           else _import_text_problem(e.get("content") for e in it["world"]["entries"]))
+        elif it["kind"] == "chat":
+            it["error"] = _import_text_problem(_chat_texts(it))
+            sid = (it.get("lantern") or {}).get("id")
+            old = storage.get_story(sid) if isinstance(sid, str) and sid else None
+            if old:          # a LANTERN story whose original is still here
+                it["conflict"] = {"id": sid, "name": old.get("title") or "this story", "count": 1}
+            links = {}
+            for sp in it["chat"]["speakers"]:
+                low = sp.strip().lower()
+                links[sp] = ("batch:" + batch[low]) if low in batch else \
+                    ("char:" + by_name[low]["id"]) if low in by_name else "new"
+            it["links"] = links
+
+
+def _import_title(names: list, last: Optional[float]) -> str:
+    base = " & ".join(names[:3]) + (" and more" if len(names) > 3 else "")
+    when = time.strftime("%b %Y", time.gmtime(last)) if last else ""
+    return (f"{base} · {when}" if when else f"{base} (imported)")[:120]
+
+
+async def _import_commit(items: list, picks: dict) -> dict:
+    picks = picks if isinstance(picks, dict) else {}
+
+    def pick(it):
+        p = picks.get(it["key"])
+        return p if isinstance(p, dict) else {}
+
+    def wanted(it):
+        return not it.get("error") and pick(it).get("include", True) is not False
+
+    results, char_ids, painted, held = [], {}, 0, False
+    stubs = {}           # speaker name -> the one character made for them in this import
+
+    def res(it, status, **kw):
+        results.append({"key": it["key"], "kind": it["kind"], "name": it.get("name"), "status": status, **kw})
+
+    def skip(it):
+        res(it, "failed" if it.get("error") else "skipped", error=it.get("error"))
+
+    async def paint(cid):
+        nonlocal painted
+        if painted < _IMPORT_MAX_PAINT and _auto_art_on():
+            painted += 1
+            await _art_request("portrait", cid)
+
+    # 1. characters, each with the lorebook from its card (saved first, to link it)
+    for it in [i for i in items if i["kind"] == "character"]:
+        child = next((w for w in items if w["kind"] == "world" and w.get("parent") == it["key"]), None)
+        if not wanted(it):
+            skip(it)
+            if child:
+                skip(child)
+            continue
+        ch = Character(**copy.deepcopy(it["character"])).model_dump()
+        if child and wanted(child):
+            book = storage.save_lorebook(copy.deepcopy(child["world"]))
+            ch["lorebook_id"] = book["id"]
+            res(child, "imported", id=book["id"], link="#/worlds")
+        elif child:
+            skip(child)
+        conflict = it.get("conflict")
+        replace = bool(conflict and pick(it).get("replace"))
+        old = storage.get_character(conflict["id"]) if replace else None
+        if old:          # replace yours in place: its memories, pin, voice and picture stay
+            keep = {k: old[k] for k in ("id", "memories", "pinned", "created", "voice_id", "voice_sample") if old.get(k)}
+            if not it.get("avatar"):
+                keep.update({k: old[k] for k in ("avatar_image", "avatar_v") if old.get(k)})
+            ch.update(keep)
+        try:
+            _enforce_character_rules(ch)
+        except HTTPException as e:
+            res(it, "failed", error=e.detail)
+            continue
+        saved = storage.save_character(ch)
+        if it.get("avatar") and len(it["avatar"][0]) > MAX_AVATAR_BYTES:
+            it["avatar"] = None          # a picture over the avatar limit: paint one instead
+        if it.get("avatar"):
+            data, ext = it["avatar"]
+            saved["avatar_image"] = _save_avatar(saved["id"], data, ext)
+            saved["avatar_v"] = int(time.time())
+            saved.pop("art_auto", None)
+            saved = storage.save_character(saved)
+        elif not saved.get("avatar_image"):
+            await paint(saved["id"])
+        char_ids[it["key"]] = saved["id"]
+        res(it, "imported", id=saved["id"], link=f"#/character/{saved['id']}", replaced=bool(old))
+
+    # 2. worlds on their own
+    for it in [i for i in items if i["kind"] == "world" and not i.get("parent")]:
+        if not wanted(it):
+            skip(it)
+            continue
+        book = storage.save_lorebook(copy.deepcopy(it["world"]))
+        res(it, "imported", id=book["id"], link="#/worlds")
+
+    # 3. chats, each with the character(s) it's with
+    for it in [i for i in items if i["kind"] == "chat"]:
+        if not wanted(it):
+            skip(it)
+            continue
+        if it.get("lantern"):
+            obj = copy.deepcopy(it["lantern"])
+            if it.get("conflict") and not pick(it).get("replace"):
+                obj.pop("id", None)              # keep both: the import becomes a copy
+            try:
+                saved = _save_imported_story(obj)
+            except HTTPException as e:
+                res(it, "failed", error=e.detail)
+                continue
+            res(it, "imported", id=saved["id"], link=f"#/story/{saved['id']}")
+            continue
+        chat = it["chat"]
+        links = {**(it.get("links") or {}), **{k: v for k, v in (pick(it).get("links") or {}).items()
+                                               if isinstance(v, str)}}
+        member, made = {}, []
+        for sp in chat["speakers"]:
+            to, cid = str(links.get(sp) or "new"), None
+            if to.startswith("batch:"):
+                cid = char_ids.get(to[6:])
+            elif to.startswith("char:"):
+                c = storage.get_character(to[5:])
+                cid = c["id"] if c else None
+            if not cid and sp.strip().lower() in stubs:
+                cid = stubs[sp.strip().lower()]          # several chats with the same new character
+            if not cid:      # "new", or the character it pointed at didn't come over
+                first = next((m["content"] for m in chat["messages"]
+                              if m["role"] == "assistant" and m.get("speaker") == sp), "")
+                stub = Character(name=sp[:120] or "Imported character", greeting=first[:4000]).model_dump()
+                stub["tags"] = ["imported"]
+                if safety.check_character(stub):
+                    stub = Character(name=sp[:120] or "Imported character").model_dump()
+                c = storage.save_character(stub)
+                await paint(c["id"])
+                cid = stubs[sp.strip().lower()] = c["id"]
+                made.append(c["name"])
+            member[sp] = storage.get_character(cid)
+        if not held:     # the person's own words in their old chats, as in a chat here
+            mine = "\n".join(m["content"] for m in chat["messages"] if m["role"] == "user")[:200_000]
+            held = bool(mine) and not _age_held() and _minor_signal(mine, "imported chat")
+        msgs = copy.deepcopy(chat["messages"])
+        chars = []
+        for sp in chat["speakers"]:
+            if member[sp]["id"] not in [c["id"] for c in chars]:
+                chars.append(member[sp])
+        group = len(chars) > 1
+        for m in msgs:
+            sp = m.pop("speaker", None)
+            if group and m["role"] == "assistant" and sp in member:
+                m["char_id"], m["name"] = member[sp]["id"], member[sp]["name"]
+        names = [c["name"] for c in chars]
+        story = {"title": _import_title(names, chat.get("last")), "model": locked_model() or "",
+                 "messages": msgs, "summaries": [], "authors_note": {"text": "", "depth": 4, "role": "system"},
+                 "world": chars[0].get("world") or "",
+                 "imported": {"from": it["source"], "file": str(it.get("file") or "")[:200],
+                              "at": time.time(), "messages": len(msgs)}}
+        if group:
+            story.update(member_ids=[c["id"] for c in chars], character_name=" & ".join(names[:3]))
+        else:
+            story.update(character_id=chars[0]["id"], character_name=chars[0]["name"])
+        saved = storage.save_story(story)
+        res(it, "imported", id=saved["id"], link=f"#/story/{saved['id']}", new_characters=made)
+    return {"ok": True, "results": results, "age_hold": held}
+
+
+@app.post("/api/import")
+async def import_batch(req: ImportBatchReq):
+    """Read files exported from other apps. dry_run: what's inside them;
+    otherwise import what the person kept (picks: {key: {include, replace, links}})."""
+    if not req.files:
+        raise HTTPException(400, "Choose a file to import.")
+    if len(req.files) > _IMPORT_MAX_FILES:
+        raise HTTPException(400, f"Import up to {_IMPORT_MAX_FILES} files at a time (a zip counts as one).")
+    files = []
+    for f in req.files:
+        try:
+            raw = base64.b64decode(f.data_b64 or "", validate=False)
+        except (binascii.Error, ValueError):
+            raise HTTPException(400, f"Couldn't read {f.name[:80]}.")
+        files.append((str(f.name or "file")[:200], raw))
+    try:
+        items = importers.scan(files)
+    except importers.ScanError as e:
+        raise HTTPException(400, str(e))
+    _import_plan(items)
+    if req.dry_run:
+        out = []
+        for it in items:
+            p = importers.preview(it)
+            p["conflict"] = it.get("conflict")
+            p["links"] = it.get("links")
+            out.append(p)
+        return {"items": out}
+    return await _import_commit(items, req.picks or {})
 
 # --- pre-made roleplay starters ----------------------------------------------
 

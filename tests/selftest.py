@@ -3831,6 +3831,320 @@ def test_house_style():
           h.cover_prompt({}).startswith(h.DEFAULT_SETTING))
 
 
+def _imp_png(card):
+    """A tiny valid PNG carrying a Tavern card in a tEXt 'chara' chunk."""
+    import struct
+    import zlib as _z
+
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", _z.crc32(t + d) & 0xffffffff)
+    from app import cards as _c
+    return (_c.PNG_SIG + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)) +
+            chunk(b"tEXt", b"chara\x00" + base64.b64encode(json.dumps(card).encode())) +
+            chunk(b"IDAT", _z.compress(b"\x00\x00\x00\x00")) + chunk(b"IEND", b""))
+
+
+def test_importers():
+    """Import from other apps: every format SillyTavern, Chub, JanitorAI and
+    Character.AI exports read right; the preview / commit endpoint keeps the
+    platform rules, never overwrites by surprise, links chats to the right
+    characters; and a long imported history can't break the rolling summary."""
+    import asyncio as _aio
+    import io as _io
+    import zipfile as _zip
+    import time as _t
+    import app.main as main
+    from fastapi.testclient import TestClient
+    from app import auth, importers as im, safety, storage
+    saved_acc = os.environ.get("LANTERN_ACCOUNTS")
+    os.environ["LANTERN_ACCOUNTS"] = ""
+    client = TestClient(main.app)
+
+    v2 = {"spec": "chara_card_v2", "spec_version": "2.0", "data": {
+        "name": "Aria Imp", "description": "A tavern keeper.", "personality": "Warm.", "scenario": "A tavern.",
+        "first_mes": "*She smiles.* Welcome.", "alternate_greetings": ["Hello again.", ""], "mes_example": "",
+        "tags": ["fantasy", "Cozy", "fantasy"], "creator": "someone",
+        "extensions": {"depth_prompt": {"prompt": "Aria never lies.", "depth": 4}},
+        "character_book": {"name": "Aria's world", "entries": [
+            {"keys": ["tavern"], "content": "The Gilded Mug.", "insertion_order": 10, "enabled": True, "comment": "Tavern"},
+            {"keys": ["cellar"], "content": "Locked.", "extensions": {"position": 4, "depth": 2}}]}}}
+    v3 = {"spec": "chara_card_v3", "spec_version": "3.0", "data": {
+        **{k: v for k, v in v2["data"].items() if k != "character_book"}, "name": "Brann Imp", "nickname": "Bran",
+        "assets": [{"type": "icon", "uri": "data:image/png;base64," + base64.b64encode(b"\x89PNG-v3").decode(),
+                    "name": "main", "ext": "png"}]}}
+    cx = _io.BytesIO()
+    with _zip.ZipFile(cx, "w") as z:
+        z.writestr("card.json", json.dumps({**v3, "data": {**v3["data"], "name": "Cass Imp", "assets": [
+            {"type": "icon", "uri": "embeded://assets/icon/images/main.png", "name": "main", "ext": "png"}]}}))
+        z.writestr("assets/icon/images/main.png", b"\x89PNG-charx")
+    jl = lambda rows: "\n".join(json.dumps(r) for r in rows).encode()
+    st = jl([{"user_name": "Sam", "character_name": "Aria Imp", "chat_metadata": {}},
+             {"name": "Aria Imp", "is_user": False, "send_date": "May 1, 2024 6:03pm", "mes": "*She smiles.* Welcome.",
+              "swipes": ["Welcome, love.", "*She smiles.* Welcome.", "Hi."], "swipe_id": 1},
+             {"name": "Sam", "is_user": True, "send_date": "May 1, 2024 6:04pm", "mes": "A drink, please."},
+             {"name": "System", "is_user": False, "is_system": True, "mes": "hidden note"},
+             {"name": "Aria Imp", "is_user": False, "send_date": "2024-05-01T18:05:00Z", "mes": "*Pours.* Here."}])
+    chub = jl([{"user_name": "Sam", "character_name": "Mira Imp", "chat_metadata": {}},
+               {"name": "Mira Imp", "is_user": False, "mes": {"message": "Yo."},
+                "swipes": [{"message": "Hey."}, {"message": "Yo."}], "swipe_id": 1}])
+    jan = jl([{"name": "Kai Imp", "role": "assistant", "send_date": 1714586400000, "mes": "Hello, traveller."},
+              {"name": "You", "role": "user", "send_date": 1714586460000, "mes": "Hi Kai."}])
+    group = jl([{"user_name": "Sam", "character_name": "unused"},
+                {"name": "Aria Imp", "is_user": False, "mes": "A."}, {"name": "Sam", "is_user": True, "mes": "B."},
+                {"name": "Brann Imp", "is_user": False, "mes": "C."}])
+    cai = {"info": {"character": {"name": "Luna Imp"}}, "histories": {"histories": [
+        {"msgs": [{"src": {"is_human": False, "name": "Luna Imp"}, "text": "Hi!"}, {"src": {"is_human": True}, "text": "Hey"}]},
+        {"msgs": [{"src": {"is_human": False}, "text": "Again!"}]}]}}
+    ooba = {"internal": [["<|BEGIN-VISIBLE-CHAT|>", "Greetings."], ["Hello", "Hi there"]],
+            "visible": [["", "Greetings."], ["Hello", "Hi there"]]}
+    agnai = {"messages": [{"msg": "Hello", "userId": "u1"}, {"msg": "Hi!", "characterId": "c1"}]}
+    kobold = {"savedsettings": {"chatname": "Sam", "chatopponent": "Vex Imp||$||x"},
+              "prompt": "{{[OUTPUT]}}Vex Imp: I'm Vex.", "actions": ["{{[INPUT]}}Hi", "{{[OUTPUT]}}Hello."]}
+    risu = {"type": "risuChat", "data": {"name": "Rin Imp", "message": [{"role": "char", "data": "Yo", "time": 1714586400000},
+                                                                       {"role": "user", "data": "Hey"}]}}
+    stwi = {"entries": {"0": {"uid": 0, "key": ["castle"], "comment": "Castle", "content": "A grey castle.",
+                              "selective": True, "order": 100, "position": 4, "depth": 2, "disable": False},
+                        "1": {"uid": 1, "key": ["moon"], "content": "Two moons.", "position": 0, "disable": True},
+                        "2": {"uid": 2, "key": ["empty"], "content": "  "}}}
+    nai = {"lorebookVersion": 5, "entries": [{"keys": ["elf"], "text": "Elves live long.", "displayName": "Elves",
+                                             "enabled": True, "contextConfig": {"budgetPriority": 400}}]}
+    agbook = {"kind": "memory", "name": "Sea lore", "entries": [{"keywords": ["kraken"], "name": "Kraken",
+                                                                 "entry": "It sleeps.", "weight": 5, "enabled": True}]}
+    risubook = {"type": "risu", "data": [{"key": "dragon, wyrm", "comment": "Dragons", "content": "Old and proud.",
+                                          "alwaysActive": True, "insertorder": 100}]}
+    cbook = {"name": "Book Imp", "entries": [{"keys": ["star"], "content": "Stars sing.", "insertion_order": 5}]}
+    pyg = {"char_name": "Old Pyg", "char_persona": "Grumpy.", "char_greeting": "What?", "world_scenario": "A hut."}
+    caich = {"name": "Nova Imp", "title": "Your starship's AI", "description": "Helpful.", "greeting": "Systems online.",
+             "definition": "{{char}}: Hello."}
+    lantern = {"title": "My exported story", "messages": [{"role": "assistant", "content": "Hi"}, {"role": "user", "content": "Yo"}]}
+    zz = _io.BytesIO()
+    with _zip.ZipFile(zz, "w") as z:
+        z.writestr("Luna Imp_history.json", json.dumps(cai))
+        z.writestr("__MACOSX/._junk.json", "junk")
+        z.writestr("readme.md", "skip me")
+
+    # --- reading (unit) -------------------------------------------------------------
+    def one(name, raw):
+        return im.scan([(name, raw if isinstance(raw, bytes) else json.dumps(raw).encode())])
+    a = one("Aria.png", _imp_png(v2))
+    ch = a[0]["character"]
+    check("import: PNG card → character + its lorebook", [x["kind"] for x in a] == ["character", "world"]
+          and a[1].get("parent") == a[0]["key"] and a[0]["avatar"][1] == "png")
+    check("import: card fields mapped", ch["name"] == "Aria Imp" and ch["greeting"].startswith("*She smiles")
+          and ch["alternate_greetings"] == ["Hello again."] and ch["tags"] == ["fantasy", "Cozy"]
+          and ch["post_history_instructions"] == "Aria never lies." and ch["creator"] == "someone", json.dumps(ch)[:300])
+    w = a[1]["world"]["entries"]
+    check("import: card lorebook entries, positions, titles", w[0]["keys"] == ["tavern"] and w[0]["name"] == "Tavern"
+          and w[0]["position"] == "before" and w[1]["position"] == "at_depth" and w[1]["depth"] == 2)
+    b = one("Brann.json", v3)
+    check("import: V3 JSON — nickname, data-URI picture", b[0]["character"].get("aliases") == "Bran"
+          and b[0]["avatar"] == (b"\x89PNG-v3", "png") and b[0]["source"] == "Character card (V3)")
+    c = one("Cass.charx", cx.getvalue())
+    check("import: CharX — card + embedded picture", c[0]["name"] == "Cass Imp" and c[0]["avatar"] == (b"\x89PNG-charx", "png")
+          and c[0]["source"] == "CharX card")
+    s1 = one("Aria Imp - 2024-05-01 @18h03m12s.jsonl", st)[0]
+    m1 = s1["chat"]["messages"]
+    check("import: SillyTavern chat — order, roles, hidden notes left out",
+          [m["role"] for m in m1] == ["assistant", "user", "assistant"] and s1["chat"]["skipped"] == 1
+          and s1["chat"]["speakers"] == ["Aria Imp"] and s1["chat"]["user_name"] == "Sam")
+    check("import: swipes kept, the shown one chosen", m1[0]["swipes"] == ["Welcome, love.", "*She smiles.* Welcome.", "Hi."]
+          and m1[0]["swipe_id"] == 1 and m1[0]["content"] == "*She smiles.* Welcome.")
+    check("import: message dates read", s1["chat"]["first"] and abs(s1["chat"]["first"] - 1714586580) < 1)
+    s2 = one("chub.jsonl", chub)[0]["chat"]["messages"][0]
+    check("import: Chub's message objects flattened", s2["content"] == "Yo." and s2["swipes"] == ["Hey.", "Yo."]
+          and s2["swipe_id"] == 1)
+    off = im._msg("assistant", "B", swipes=["A", "B", "C"], swipe_id=0)
+    edited = im._msg("assistant", "B, edited", swipes=["A", "B"], swipe_id=1)
+    check("import: a mismatched swipe index trusts the text; an edit replaces its version",
+          off["swipe_id"] == 1 and off["swipes"] == ["A", "B", "C"] and edited["swipes"] == ["A", "B, edited"])
+    s3 = one("Kai.chat.jsonl", jan)[0]["chat"]
+    check("import: exporters' role field (JanitorAI)", [m["role"] for m in s3["messages"]] == ["assistant", "user"]
+          and s3["speakers"] == ["Kai Imp"] and s3["user_name"] == "")
+    g = one("group.jsonl", group)[0]
+    check("import: group chat keeps every speaker", g["chat"]["speakers"] == ["Aria Imp", "Brann Imp"] and g["name"] == "Aria Imp & Brann Imp")
+    cl = one("Luna.json", cai)
+    check("import: CAI Tools history → one chat each", len(cl) == 2 and cl[0]["chat"]["speakers"] == ["Luna Imp"]
+          and cl[1]["chat"]["speakers"] == ["Luna Imp"] and "chat 2 of 2" in cl[1]["name"])
+    o = one("Ooba Hero.json", ooba)[0]["chat"]["messages"]
+    check("import: Oobabooga pairs (no begin marker)", [m["role"] for m in o] == ["assistant", "user", "assistant"]
+          and o[0]["content"] == "Greetings.")
+    check("import: Agnai chat", [m["role"] for m in one("agnai.json", agnai)[0]["chat"]["messages"]] == ["user", "assistant"])
+    k = one("kobold.json", kobold)[0]["chat"]
+    check("import: KoboldAI Lite — names stripped", k["messages"][0]["content"] == "I'm Vex." and k["speakers"] == ["Vex Imp"])
+    r = one("risu.json", risu)[0]["chat"]
+    check("import: RisuAI chat", r["speakers"] == ["Rin Imp"] and [m["role"] for m in r["messages"]] == ["assistant", "user"])
+    sw = one("Eldoria.json", stwi)[0]
+    check("import: SillyTavern World Info", sw["kind"] == "world" and sw["name"] == "Eldoria"
+          and len(sw["world"]["entries"]) == 2 and sw["world"]["entries"][0]["position"] == "at_depth"
+          and sw["world"]["entries"][1]["enabled"] is False)
+    check("import: NovelAI / Agnai / RisuAI lorebooks", one("nai.json", nai)[0]["world"]["entries"][0]["name"] == "Elves"
+          and one("agbook.json", agbook)[0]["name"] == "Sea lore"
+          and one("risubook.json", risubook)[0]["world"]["entries"][0]["keys"] == ["dragon", "wyrm"]
+          and one("risubook.json", risubook)[0]["world"]["entries"][0]["constant"] is True)
+    check("import: a standalone card lorebook", one("book.json", cbook)[0]["name"] == "Book Imp")
+    check("import: Pygmalion + Character.AI characters", one("pyg.json", pyg)[0]["character"]["greeting"] == "What?"
+          and one("nova.json", caich)[0]["character"]["tagline"] == "Your starship's AI"
+          and one("nova.json", caich)[0]["character"]["example_dialogue"] == "{{char}}: Hello.")
+    check("import: LANTERN's own story export", one("story.json", lantern)[0].get("lantern") is not None)
+    zi = one("history.zip", zz.getvalue())
+    check("import: a zip is opened (junk skipped)", len(zi) == 2 and all(x["kind"] == "chat" for x in zi))
+    check("import: plain text explained", "Plain text" in (one("notes.txt", b"Aria: hi\nYou: hey")[0]["error"] or ""))
+    check("import: a picture without a card explained", "no character card" in (one("x.png", b"\x89PNG\r\n\x1a\nxx")[0]["error"] or ""))
+    check("import: unknown JSON explained", one("x.json", {"hello": 1})[0]["error"] == "LANTERN doesn't recognise this file.")
+    long_rows = [{"user_name": "Sam", "character_name": "Long Imp"}] + \
+        [{"name": "Long Imp" if i % 2 else "Sam", "is_user": not i % 2, "mes": f"m{i}"} for i in range(im.MAX_MESSAGES + 40)]
+    lg = one("long.jsonl", jl(long_rows))[0]
+    check("import: a very long chat keeps its newest messages", len(lg["chat"]["messages"]) == im.MAX_MESSAGES
+          and lg["chat"]["trimmed"] == 40 and lg["chat"]["messages"][-1]["content"] == f"m{im.MAX_MESSAGES + 39}"
+          and lg["warnings"])
+    _old = im.MAX_TOTAL_BYTES
+    im.MAX_TOTAL_BYTES = 1000
+    try:
+        im.scan([("big.json", b"{}" * 600)])
+        over = False
+    except im.ScanError:
+        over = True
+    finally:
+        im.MAX_TOTAL_BYTES = _old
+    check("import: one import is size-capped", over)
+    ks = [x["key"] for x in im.scan([("a.png", _imp_png(v2)), ("l.json", json.dumps(cai).encode())])]
+    check("import: stable item keys", ks == ["0.0", "0.1", "1.0", "1.1"])
+
+    # --- preview + commit (single-user) --------------------------------------------
+    mine = client.post("/api/characters?paint=0", json={"name": "Aria Imp", "description": "MY Aria", "greeting": "Mine."}).json()
+    client.post(f"/api/characters/{mine['id']}/memories", json={"text": "Aria Imp keeps a ledger."})
+    bad_card = {"spec": "chara_card_v2", "data": {"name": "Pip Imp", "description": "A shy loli.", "first_mes": "Hi"}}
+    bad_chat = jl([{"user_name": "Sam", "character_name": "Dark Imp"},
+                   {"name": "Dark Imp", "is_user": False, "mes": "a loli scene"}])
+    files = [("Aria.png", _imp_png(v2)), ("Brann.json", json.dumps(v3).encode()), ("Cass.charx", cx.getvalue()),
+             ("Aria Imp - 2024.jsonl", st), ("group.jsonl", group), ("history.zip", zz.getvalue()),
+             ("Luna2.json", json.dumps(cai).encode()), ("Eldoria.json", json.dumps(stwi).encode()),
+             ("pip.json", json.dumps(bad_card).encode()), ("dark.jsonl", bad_chat), ("story.json", json.dumps(lantern).encode())]
+    body = {"files": [{"name": n, "data_b64": base64.b64encode(b).decode()} for n, b in files], "dry_run": True}
+    r = client.post("/api/import", json=body)
+    plist = r.json().get("items", []) if r.status_code == 200 else []
+    items = {(it["kind"], it["name"]): it for it in plist}
+    check("import api: preview ok", r.status_code == 200 and len(plist) == 14, r.text[:200])
+    check("import api: a name you already use is flagged",
+          ((items.get(("character", "Aria Imp")) or {}).get("conflict") or {}).get("id") == mine["id"])
+    check("import api: a card breaking the rules is refused",
+          "adults" in ((items.get(("character", "Pip Imp")) or {}).get("error") or ""))
+    check("import api: a chat breaking the rules is refused",
+          "can't come over" in ((items.get(("chat", "Dark Imp")) or {}).get("error") or ""))
+    grp = items.get(("chat", "Aria Imp & Brann Imp")) or {}
+    check("import api: chats link to characters in the same import", (grp.get("links") or {}).get("Brann Imp", "").startswith("batch:")
+          and (grp.get("links") or {}).get("Aria Imp", "").startswith("batch:"))
+    luna = [it for it in plist if it["name"].startswith("Luna Imp")]
+    check("import api: an unknown speaker becomes a new character", luna and all(it["links"] == {"Luna Imp": "new"} for it in luna))
+    check("import api: preview never saves", not any(c["name"] in ("Brann Imp", "Cass Imp")
+                                                    for c in client.get("/api/characters").json()))
+    check("import api: 20 files at most", client.post("/api/import", json={"files": [
+        {"name": f"{i}.json", "data_b64": base64.b64encode(b"{}").decode()} for i in range(21)]}).status_code == 400)
+
+    keys = {it["name"]: it["key"] for it in plist if it["kind"] == "character"}
+    body["dry_run"] = False
+    body["picks"] = {keys["Cass Imp"]: {"include": False}}
+    r = client.post("/api/import", json=body)
+    res = r.json().get("results", []) if r.status_code == 200 else []
+    st_of = {x["name"]: x["status"] for x in res}
+    check("import api: commit ok", r.status_code == 200 and st_of.get("Brann Imp") == "imported"
+          and st_of.get("Cass Imp") == "skipped" and st_of.get("Pip Imp") == "failed" and st_of.get("Dark Imp") == "failed", json.dumps(st_of))
+    chars = client.get("/api/characters").json()
+    arias = [c for c in chars if c["name"] == "Aria Imp"]
+    imp_aria = next(c for c in arias if c["id"] != mine["id"])
+    check("import api: yours is kept unless you choose to replace it",
+          len(arias) == 2 and client.get(f"/api/characters/{mine['id']}").json()["description"] == "MY Aria")
+    check("import api: the card's picture and lorebook come along", imp_aria.get("avatar_image", "").startswith("/avatars/")
+          and imp_aria.get("lorebook_id") and any(b["id"] == imp_aria["lorebook_id"] and b["name"] == "Aria's world"
+                                                    for b in client.get("/api/lorebooks").json()))
+    check("import api: one new character per name, shared by its chats", sum(1 for c in chars if c["name"] == "Luna Imp") == 1)
+    stories = client.get("/api/stories").json()
+    sa = next((s for s in stories if s["title"].startswith("Aria Imp ·")), None)
+    full = client.get(f"/api/stories/{sa['id']}").json() if sa else {}
+    check("import api: a chat becomes a story with its character", full.get("character_id") == imp_aria["id"]
+          and [m["role"] for m in full.get("messages", [])] == ["assistant", "user", "assistant"]
+          and full["messages"][0]["swipes"][1] == "*She smiles.* Welcome." and "speaker" not in full["messages"][0]
+          and full.get("imported", {}).get("from") == "SillyTavern chat" and full["title"] == "Aria Imp · May 2024", json.dumps(full)[:300])
+    gs = next((s for s in stories if s.get("member_ids")), None)
+    gfull = client.get(f"/api/stories/{gs['id']}").json() if gs else {}
+    brann = next((c for c in chars if c["name"] == "Brann Imp"), {})
+    check("import api: a group chat becomes a group story", gs and set(gs["member_ids"]) == {imp_aria["id"], brann.get("id")}
+          and [m.get("char_id") for m in gfull["messages"] if m["role"] == "assistant"] == [imp_aria["id"], brann.get("id")])
+    check("import api: LANTERN stories and worlds come too", any(s["title"] == "My exported story" for s in stories)
+          and any(b["name"] == "Eldoria" for b in client.get("/api/lorebooks").json()))
+    # replace yours: the card's text, your memories and pin stay
+    client.put(f"/api/characters/{mine['id']}", json={"name": "Aria Imp", "pinned": True})
+    r = client.post("/api/import", json={"files": [{"name": "Aria.png", "data_b64": base64.b64encode(_imp_png(v2)).decode()}],
+                                         "dry_run": False, "picks": {"0.0": {"replace": True}, "0.1": {"include": False}}})
+    rep = client.get(f"/api/characters/{mine['id']}").json()
+    check("import api: replace updates yours in place", r.status_code == 200 and rep["description"] == "A tavern keeper."
+          and rep.get("pinned") is True and any("ledger" in m.get("text", "") for m in rep.get("memories", []))
+          and next(x for x in r.json()["results"] if x["kind"] == "character").get("replaced") is True
+          and not rep.get("lorebook_id"), json.dumps(r.json().get("results"))[:300])
+    # link a chat to one of yours instead
+    r = client.post("/api/import", json={"files": [{"name": "k.jsonl", "data_b64": base64.b64encode(jan).decode()}],
+                                         "dry_run": False, "picks": {"0.0": {"links": {"Kai Imp": "char:" + mine["id"]}}}})
+    ks2 = next((s for s in client.get("/api/stories").json() if s["id"] == r.json()["results"][0].get("id")), {})
+    check("import api: a chat can go to one of your characters", ks2.get("character_id") == mine["id"]
+          and not any(c["name"] == "Kai Imp" for c in client.get("/api/characters").json()))
+
+    # a LANTERN story whose original is still here: a copy unless you replace it
+    ex = next(s_ for s_ in client.get("/api/stories").json() if s_["title"] == "My exported story")
+    again = {"id": ex["id"], "title": "My exported story", "messages": [{"role": "assistant", "content": "Changed"}]}
+    fb = [{"name": "again.json", "data_b64": base64.b64encode(json.dumps(again).encode()).decode()}]
+    pv = client.post("/api/import", json={"files": fb, "dry_run": True}).json()["items"][0]
+    client.post("/api/import", json={"files": fb, "dry_run": False})
+    still = client.get(f"/api/stories/{ex['id']}").json()
+    copies = [s_ for s_ in client.get("/api/stories").json() if s_["title"] == "My exported story"]
+    check("import api: an existing story isn't overwritten by surprise", (pv.get("conflict") or {}).get("id") == ex["id"]
+          and still["messages"][0]["content"] == "Hi" and len(copies) == 2)
+    client.post("/api/import", json={"files": fb, "dry_run": False, "picks": {"0.0": {"replace": True}}})
+    check("import api: ...and is replaced when you choose", client.get(f"/api/stories/{ex['id']}").json()["messages"][0]["content"] == "Changed")
+    check("import: a file nested too deeply is refused politely",
+          "nested too deeply" in (one("deep.json", b"[" * 100000 + b"]" * 100000)[0]["error"] or ""))
+
+    # --- a long imported history: the rolling summary reads only the newest stretch --
+    seen = {}
+
+    async def fake_sum(text, model):
+        seen["lines"] = text.count("\n") + 1
+        seen["chars"] = len(text)
+        return "summary"
+    real_sum = main._summarize_block
+    main._summarize_block = fake_sum
+    try:
+        story = {"id": "sumtest", "title": "x", "messages": [{"role": "user" if i % 2 else "assistant",
+                 "content": "word " * 60} for i in range(3000)], "summaries": []}
+        storage.save_story(story)
+        did = _aio.run(main._maybe_summarize(story, "m"))
+    finally:
+        main._summarize_block = real_sum
+    check("summary: a long gap is summarized from its newest stretch", did and seen.get("lines", 999) <= main.SUMMARY_MAX_MESSAGES
+          and seen.get("chars", 10 ** 9) <= main.SUMMARY_MAX_CHARS + 2000 and story["summaries"][-1]["range"] == [0, 2992], str(seen))
+
+    # --- accounts: "I'm 15" in your own imported chat holds the account ---------------
+    os.environ["LANTERN_ACCOUNTS"] = "1"
+    try:
+        uid = storage.new_id()
+        salt, ph = auth.hash_password("pw-impkid")
+        storage.account_save("users", uid, {"id": uid, "username": "impkid", "salt": salt, "password_hash": ph,
+                                            "role": "user", "content_allowed": True, "suspended": False, "created": _t.time()})
+        cl = TestClient(main.app)
+        cl.post("/api/login", json={"username": "impkid", "password": "pw-impkid"})
+        kid = jl([{"user_name": "Sam", "character_name": "Tess Imp"}, {"name": "Tess Imp", "is_user": False, "mes": "Hi!"},
+                  {"name": "Sam", "is_user": True, "mes": "lol I'm 15 btw"}])
+        r = cl.post("/api/import", json={"files": [{"name": "t.jsonl", "data_b64": base64.b64encode(kid).decode()}], "dry_run": False})
+        rv = safety.get_age_review(uid) or {}
+        check("import hold: your own 'I'm 15' in an imported chat holds the account", r.status_code == 200
+              and r.json().get("age_hold") is True and auth.age_held(auth.get_user(uid))
+              and any(sg.get("where") == "imported chat" for sg in rv.get("signals", [])), r.text[:200])
+    finally:
+        if saved_acc is None:
+            os.environ.pop("LANTERN_ACCOUNTS", None)
+        else:
+            os.environ["LANTERN_ACCOUNTS"] = saved_acc
+
+
 def main():
     print("Running AI Roleplayer backend self-test...\n")
     for fn in [test_samplers, test_strip_think, test_substitute, test_examples,
@@ -3845,7 +4159,8 @@ def main():
                test_world_export_idempotent_chapters, test_starters, test_sharing,
                test_tts_client, test_llm_backend, test_storage_scope, test_storage_migration,
                test_integration, test_step5, test_accounts, test_social, test_images, test_safety_floor,
-               test_step5_accounts, test_step6_art, test_minor_signal, test_creator, test_house_style]:
+               test_step5_accounts, test_step6_art, test_minor_signal, test_creator, test_house_style,
+               test_importers]:
         try:
             fn()
         except Exception as e:

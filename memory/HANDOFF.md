@@ -3,6 +3,36 @@
 LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod via the
 SSH tunnel, built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## Shipped 2026-12-24 — IMPORT FROM OTHER APPS (NOT deployed yet — VPS pull + restart)
+`#/import` (index.html `#page-import`; app.js `renderImport` / `importScan` / `importCommit` / `bindImport`;
+style.css "import from other apps"). Every import button now opens it (Characters › Import, Stories ›
+Import, Preferences › Data, ⌘K, the empty state). Drop files → server lists what's inside → tick, choose
+"Keep both / Replace yours" on name clashes and who each chat is with → Import → results with Open links.
+- **Reader** app/importers.py (pure, size-capped: 25 MB/file, 60 MB/import, 300 zip entries, 5,000
+  messages per chat — newest kept, 10 swipes). Characters: Tavern V1/V2/V3 PNG + JSON, CharX (card.json +
+  embedded icon), Pygmalion JSON, Character.AI-style JSON (title → tagline, definition → example
+  dialogue). Worlds: SillyTavern World Info, a card's character_book (own world item, `parent` = the card),
+  NovelAI, Agnai, RisuAI. Chats: SillyTavern JSONL (+ Chub's {message} objects, exporters' `role` field
+  — JanitorAI tools, CAI Tools' Tavern JSONL; hidden `is_system` notes left out), CAI Tools history JSON
+  (one chat per history), Oobabooga, Agnai, KoboldAI Lite, RisuAI, LANTERN story export. Zips opened one
+  level. Formats verified against SillyTavern's own importer source. Not supported: Character.AI's emailed
+  data export (undocumented), Backyard AI (.byaf), plain text.
+- **Endpoint** `POST /api/import` {files:[{name,data_b64}] ≤20, dry_run, picks:{key:{include,replace,links}}}.
+  Dry run → items with `conflict` (your same-name character, most recently updated; or a LANTERN story
+  whose original still exists) and `links` per chat speaker (batch:KEY / char:ID / new). Commit re-reads
+  the same files (stateless, stable keys "<file>.<n>"). Rules: check_character on cards; worlds + chats
+  scanned for minor-sexual terms (refused); your own "I'm 15" in an imported chat → `_minor_signal`
+  ("imported chat", once). Never overwrites by surprise: default keep both; replace keeps memories, pin,
+  voice, picture. One new character per unknown speaker name, shared by all its chats; group chats →
+  group stories (member_ids, char_id per message). Card pictures saved as avatars (≤8 MB), else painted
+  (≤8 per import, if auto-art). Stories: title "<names> · Mon YYYY", `imported` {from,file,at,messages};
+  memory/bond/goal cursors left at 0 (they read only a recent window) and recall backfills 32/turn.
+- **Fix** `_maybe_summarize`: a long gap is summarized from its newest stretch (≤60 messages, ≤24k chars)
+  instead of the whole history in one 8k call (imports, or summaries dropped after an early edit).
+- Old endpoints `/api/characters/import` (silent same-name overwrite) + `/api/stories/import` kept for API
+  compatibility; the UI no longer uses them.
+- Tests: selftest `test_importers` (51; 941 total), browser suite import section (140 total).
+
 ## Shipped 2026-12-23 — HOUSE ART STYLE A "CANDLELIT GLOW" (LIVE 2026-12-23; CI all 5 jobs green on 1a3da2b)
 The owner picked style A from three Canva-made options (docs/art-style/: options.jpg, the A portrait +
 cover references, README). app/houseart.py `STYLE_PORTRAIT` / `STYLE_COVER` rewritten to A: glowing

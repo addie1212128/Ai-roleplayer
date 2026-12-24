@@ -166,7 +166,7 @@
       <section class="page hidden" data-page="stories" id="page-stories" aria-labelledby="h-stories">
         <div class="page-wrap">
           <header class="page-head"><h1 id="h-stories">Stories</h1><span id="stories-count" class="page-count" role="status"></span><span class="page-head-sp"></span>
-            <button id="import-story-btn" class="ghost" title="Import a story (.json)">Import</button>
+            <button id="import-story-btn" class="ghost" title="Import stories and chats from other apps">Import</button>
             <button id="new-story-btn" type="button" class="primary" title="Start a new story">New story</button>
           </header>
           <div class="lib-tools" role="search" aria-label="Find a story">
@@ -304,10 +304,40 @@
         </div>
       </section>
 
+      <section class="page hidden" data-page="import" id="page-import" aria-labelledby="h-import">
+        <div class="page-wrap import-wrap">
+          <header class="page-head"><h1 id="h-import">Import</h1></header>
+          <p class="imp-lede">Bring your characters, worlds and chats from SillyTavern, Chub, JanitorAI and Character.AI. You'll see what's inside before anything comes over.</p>
+          <div class="imp-drop" id="imp-drop">
+            <svg class="ic" aria-hidden="true"><use href="#ic-download"/></svg>
+            <b>Drop files here</b>
+            <span>or <button type="button" class="link-btn" id="imp-choose">choose files</button></span>
+            <small id="imp-drop-hint">Character cards (.png, .json, .charx), lorebooks (.json), chats (.jsonl, .json), or a .zip of them. Up to 20 files.</small>
+          </div>
+          <input type="file" id="imp-file" multiple accept=".png,.json,.jsonl,.charx,.zip" hidden aria-describedby="imp-drop-hint" />
+          <details class="imp-help" id="imp-help">
+            <summary>How do I get my files out of another app?<svg class="ic cr-chev" aria-hidden="true"><use href="#ic-chevron"/></svg></summary>
+            <div class="imp-help-body">
+              <section><h3>SillyTavern</h3><p>Characters: open one and choose <b>Export</b> (a PNG keeps the picture). Chats: ☰ › <b>Manage chat files</b>, then export (.jsonl). Lorebooks: World Info › export.</p></section>
+              <section><h3>Chub</h3><p>On a character's page, download the card as a PNG or JSON. Lorebooks download as JSON, and chats from Chub's chat site export as .jsonl.</p></section>
+              <section><h3>JanitorAI</h3><p>Janitor has no export button, so people use a backup userscript or extension. Choose its <b>SillyTavern</b> formats: .jsonl for chats, a card for characters.</p></section>
+              <section><h3>Character.AI</h3><p>Use the CAI Tools extension (now called Chatbot Manager): <b>Download chat</b> in the SillyTavern / Tavern format, and download the character as a card. Character.AI's own emailed data export isn't supported yet.</p></section>
+            </div>
+          </details>
+          <div id="imp-status" class="imp-status" role="status" aria-live="polite"></div>
+          <div id="imp-list" class="imp-list"></div>
+          <div class="imp-bar hidden" id="imp-bar">
+            <button type="button" class="link-btn" id="imp-reset">Choose other files</button>
+            <span class="imp-bar-msg" id="imp-bar-msg"></span>
+            <button type="button" class="primary" id="imp-go">Import</button>
+          </div>
+        </div>
+      </section>
+
       <section class="page hidden" data-page="characters" id="page-characters" aria-labelledby="h-characters">
         <div class="page-wrap">
           <header class="page-head"><h1 id="h-characters">Characters</h1><span class="page-head-sp"></span>
-            <span class="page-actions" data-tab-actions="characters"><button id="new-group-btn" class="ghost" title="Start a group scene">Group scene</button><button id="import-char-btn" class="ghost" title="Import Tavern card (.json/.png)">Import card</button><button id="new-char-btn" class="primary" title="Create character">Create</button></span>
+            <span class="page-actions" data-tab-actions="characters"><button id="new-group-btn" class="ghost" title="Start a group scene">Group scene</button><button id="import-char-btn" class="ghost" title="Import characters from other apps">Import</button><button id="new-char-btn" class="primary" title="Create character">Create</button></span>
             <span class="page-actions hidden" data-tab-actions="personas"><button id="new-persona-btn" class="primary" title="Create persona">New persona</button></span>
             <span class="page-actions hidden" data-tab-actions="groups"><button id="new-sgroup-btn" class="primary" title="Create a social group">New group</button></span>
           </header>
@@ -465,8 +495,8 @@
             </section>
             <section class="prefs-group" id="prefs-data" data-group="data"><h2>Data</h2>
               <div class="set-row" data-keys="export download backup data copy zip"><div class="set-lab"><b>Export everything</b><span>Stories, characters, memories, images and voices — one download</span></div><div class="set-ctl"><button type="button" id="prefs-backup" class="ghost">Download</button></div></div>
-              <div class="set-row" data-keys="import story upload"><div class="set-lab"><b>Import a story</b><span>A story you exported from LANTERN (.json)</span></div><div class="set-ctl"><button type="button" id="prefs-import-story" class="ghost">Import</button></div></div>
-              <div class="set-row" data-keys="import card tavern sillytavern character"><div class="set-lab"><b>Import a character card</b><span>Tavern / SillyTavern cards (.json or .png)</span></div><div class="set-ctl"><button type="button" id="prefs-import-char" class="ghost">Import</button></div></div>
+              <div class="set-row" data-keys="import story upload"><div class="set-lab"><b>Import a story</b><span>A story you exported from LANTERN (.json), or a chat from another app</span></div><div class="set-ctl"><button type="button" id="prefs-import-story" class="ghost">Import</button></div></div>
+              <div class="set-row" data-keys="import card tavern sillytavern character chub janitor character.ai chat lorebook"><div class="set-lab"><b>Import from other apps</b><span>Characters, worlds and chats from SillyTavern, Chub, JanitorAI or Character.AI</span></div><div class="set-ctl"><button type="button" id="prefs-import-char" class="ghost">Import</button></div></div>
             </section>
             <section class="prefs-group" id="prefs-help" data-group="help"><h2>Help</h2>
               <div class="set-row" data-keys="help guide manual how"><div class="set-lab"><b>Guide</b><span>How everything in LANTERN works</span></div><div class="set-ctl"><a class="btn ghost" href="/help" target="_blank" rel="noopener">Open guide</a></div></div>
