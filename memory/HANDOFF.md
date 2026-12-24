@@ -3,7 +3,7 @@
 LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod via the
 SSH tunnel, built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
-## Shipped 2026-12-24 — IMPORT FROM OTHER APPS (NOT deployed yet — VPS pull + restart)
+## Shipped 2026-12-24 — IMPORT FROM OTHER APPS (LIVE 2026-12-24; CI all 5 jobs green on 406b4ec)
 `#/import` (index.html `#page-import`; app.js `renderImport` / `importScan` / `importCommit` / `bindImport`;
 style.css "import from other apps"). Every import button now opens it (Characters › Import, Stories ›
 Import, Preferences › Data, ⌘K, the empty state). Drop files → server lists what's inside → tick, choose
