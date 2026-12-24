@@ -874,6 +874,20 @@ def main():
             page.wait_for_function(f"location.hash === '#/story/{target}' && document.body.dataset.page === 'story'", timeout=6000)
             check("UI: tapping the notification opens its story", page.evaluate("state.story && state.story.id") == target)
 
+        # ---- the AI-offline banner: plain words for testers, details for whoever runs it ----
+        words = page.evaluate("""() => {
+          const keep = [state.accounts, state.me], b = document.querySelector('#ollama-banner'), out = {};
+          state.accounts = false; renderOfflineBanner({ ok: false }); out.local = b.innerText;
+          state.accounts = true; state.me = { role: 'user' }; renderOfflineBanner({ ok: false }); out.tester = b.innerText;
+          state.me = { role: 'admin' }; renderOfflineBanner({ ok: false }); out.admin = b.innerText;
+          [state.accounts, state.me] = keep; renderOfflineBanner({ ok: true }); out.hidden = b.classList.contains('hidden');
+          return out; }""")
+        check("UI: offline banner: local mode says how to start Ollama", "ollama serve" in words["local"], words["local"])
+        check("UI: offline banner: testers get plain words", "The storyteller is offline right now" in words["tester"]
+              and "llama" not in words["tester"] and "Try again" in words["tester"], words["tester"])
+        check("UI: offline banner: the admin gets the pod check", "pod_watchdog.sh status" in words["admin"]
+              and "check again" in words["admin"] and words["hidden"], words["admin"])
+
         page.screenshot(path=str(TMP / "ui.png"), full_page=True)
         browser.close()
 

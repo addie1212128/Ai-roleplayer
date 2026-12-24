@@ -6139,10 +6139,29 @@ function setAiStatus(st, sub) {
   const cd = $("#chat-dot"); if (cd) { cd.className = "chat-dot " + st; cd.title = sub; }
 }
 const _modelName = (m) => String(m || "").replace(/:latest$/, "");
+// Whoever runs this LANTERN (single-user mode, or the admin of a hosted one) sees
+// what to fix when the AI is down; testers see plain words.
+function _isOperator() { return !state.accounts || !!(state.me && state.me.role === "admin"); }
+function renderOfflineBanner(res) {
+  const b = $("#ollama-banner"); if (!b) return;
+  b.classList.toggle("hidden", !!res.ok);
+  if (res.ok) return;
+  const text = $("#ollama-banner-text"), retry = $("#retry-ollama");
+  if (!state.accounts) {
+    if (text) text.innerHTML = `⚠️ Can't reach Ollama. Install it and make sure it's running (<code>ollama serve</code>), then`;
+    if (retry) retry.textContent = "retry";
+  } else if (_isOperator()) {
+    if (text) text.innerHTML = `⚠️ The server can't reach the AI. Check the pod and Tailscale (on the pod: <code>bash /root/lantern-pod/pod_watchdog.sh status</code>), then`;
+    if (retry) retry.textContent = "check again";
+  } else {
+    if (text) text.textContent = "The storyteller is offline right now. Your stories are safe, and chats will work again soon.";
+    if (retry) retry.textContent = "Try again";
+  }
+}
 function applyAiStatus(res) {
   const t = $("#ai-status-title"); if (t) t.textContent = res.backend === "openai" ? "Cloud AI" : "Local AI";
-  if (!res.ok) { setAiStatus("offline", "Offline · can't reach the model"); return; }
-  if (!res.models || !res.models.length) { setAiStatus("offline", "Model not found"); return; }
+  if (!res.ok) { setAiStatus("offline", _isOperator() ? "Offline · can't reach the model" : "Offline · back soon"); return; }
+  if (!res.models || !res.models.length) { setAiStatus("offline", _isOperator() ? "Model not found" : "Not ready yet"); return; }
   if (_aiState === "waking") return;           // a reply is loading it right now
   const model = state.model || res.locked || res.models[0];
   if (Array.isArray(res.loaded) && !res.loaded.some((m) => _modelName(m) === _modelName(model))) {
@@ -6173,13 +6192,15 @@ function startAiPolling() {
 async function refreshModels(pre) {
   const res = pre || await api.models();
   _modelsSig = JSON.stringify([res.ok, res.models, res.locked]);
-  $("#ollama-banner").classList.toggle("hidden", res.ok);
+  renderOfflineBanner(res);
   const sel = $("#model-select");
   sel.innerHTML = "";
   if (!res.ok || !res.models.length) {
     sel.innerHTML = `<option value="">— no models —</option>`;
     state.model = null;
-    $("#model-hint").textContent = res.ok ? "Model not found — build my-roleplayer (see TRAINING.md) or set RP_MODEL." : "Ollama offline.";
+    $("#model-hint").textContent = !_isOperator()
+      ? (res.ok ? "The storyteller isn't ready yet." : "The storyteller is offline right now.")
+      : (res.ok ? "Model not found — build my-roleplayer (see TRAINING.md) or set RP_MODEL." : "Ollama offline.");
     applyAiStatus(res);
     return;
   }

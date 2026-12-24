@@ -4847,6 +4847,56 @@ def test_push():
             os.environ["LANTERN_ACCOUNTS"] = saved_acc
 
 
+def test_offline_wording():
+    """When the AI is down, testers on a hosted site get plain words (and never the
+    model server's private address); the admin and single-user mode get details."""
+    import time as _t
+    import app.main as main
+    from fastapi.testclient import TestClient
+    from app import auth, storage
+    saved_acc = os.environ.get("LANTERN_ACCOUNTS")
+    try:
+        os.environ["LANTERN_ACCOUNTS"] = ""
+        check("offline: single-user mode keeps the technical message",
+              main._backend_error(Exception("boom")).startswith("Could not reach Ollama at"))
+        os.environ["LANTERN_ACCOUNTS"] = "1"
+        main.OLLAMA_URL = "http://127.0.0.1:9"                  # the AI is down
+        users = {}
+        for name, role in (("offtester", "user"), ("offadmin", "admin")):
+            uid = storage.new_id()
+            salt, ph = auth.hash_password("pw-" + name)
+            storage.account_save("users", uid, {"id": uid, "username": name, "salt": salt, "password_hash": ph,
+                                                "role": role, "content_allowed": True, "suspended": False,
+                                                "created": _t.time()})
+            c = TestClient(main.app)
+            c.post("/api/login", json={"username": name, "password": "pw-" + name})
+            ch = c.post("/api/characters?paint=0", json={"name": "Off " + name, "description": "Waits."}).json()
+            st = c.post("/api/stories", json={"title": "Down", "character_id": ch["id"], "character_name": ch["name"],
+                                              "model": "mistral-nemo:12b",
+                                              "messages": [{"role": "assistant", "content": "Hello."}]}).json()
+            r = c.post("/api/chat", json={"story_id": st["id"], "action": "send", "user_message": "Hi"})
+            errs = [json.loads(l[6:]).get("error") for l in r.text.splitlines()
+                    if l.startswith("data: ") and json.loads(l[6:]).get("error")]
+            d = c.post("/api/creator/draft", json={"concept": "A lighthouse keeper with a secret.",
+                                                   "model": "mistral-nemo:12b"})
+            users[role] = (errs[0] if errs else "", d.status_code, (d.json() or {}).get("detail", ""))
+        t_chat, t_code, t_draft = users["user"]
+        check("offline: a tester's chat error is plain, with no address", t_chat ==
+              "The storyteller is offline right now. Try again in a little while." and "127.0.0.1" not in t_chat
+              and "Ollama" not in t_chat, t_chat)
+        check("offline: ...and so is the creator's", t_code == 502 and t_draft.startswith("The storyteller is offline")
+              and "127.0.0.1" not in t_draft, f"{t_code} {t_draft}")
+        a_chat, _, a_draft = users["admin"]
+        check("offline: the admin still sees what to fix", a_chat.startswith("Could not reach Ollama at http://127.0.0.1:9")
+              and a_draft.startswith("Could not reach Ollama"), f"{a_chat} | {a_draft}")
+    finally:
+        main.OLLAMA_URL = "http://127.0.0.1:11577"
+        if saved_acc is None:
+            os.environ.pop("LANTERN_ACCOUNTS", None)
+        else:
+            os.environ["LANTERN_ACCOUNTS"] = saved_acc
+
+
 def main():
     print("Running AI Roleplayer backend self-test...\n")
     for fn in [test_samplers, test_strip_think, test_substitute, test_examples,
@@ -4862,7 +4912,7 @@ def main():
                test_tts_client, test_llm_backend, test_storage_scope, test_storage_migration,
                test_integration, test_step5, test_accounts, test_social, test_images, test_safety_floor,
                test_step5_accounts, test_step6_art, test_minor_signal, test_creator, test_house_style,
-               test_importers, test_better_covers, test_checkins, test_push]:
+               test_importers, test_better_covers, test_checkins, test_push, test_offline_wording]:
         try:
             fn()
         except Exception as e:

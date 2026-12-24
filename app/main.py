@@ -62,8 +62,21 @@ def _vault_dir() -> Optional[Path]:
     return Path(env) if env else None
 
 
+def _is_operator() -> bool:
+    """Whoever runs this LANTERN: everyone in single-user mode, the admin in accounts
+    mode. They get the technical details; testers get plain words (and never the
+    model server's private address)."""
+    if not auth.accounts_enabled():
+        return True
+    u = _current_user()
+    return bool(u and u.get("role") == "admin")
+
+
 def _backend_error(e) -> str:
-    """A friendly generation-failure message for whichever backend is live."""
+    """A generation-failure message for whichever backend is live: what to fix for
+    the operator, plain words for everyone else."""
+    if not _is_operator():
+        return "The storyteller is offline right now. Try again in a little while."
     if llm.backend() == "openai":
         return ("The model backend didn't respond — check RP_OPENAI_BASE_URL / "
                 f"RP_OPENAI_API_KEY (or your monthly token cap). ({e})")
@@ -1363,7 +1376,7 @@ async def generate_character(req: GenCharReq):
     try:
         out = await llm.complete_chat(messages, options, model, OLLAMA_URL)
     except Exception as e:
-        raise HTTPException(502, f"Could not reach the model backend ({e}).")
+        raise HTTPException(502, _backend_error(e))
     data = _extract_json(context.strip_think(out))
     if not data:
         raise HTTPException(502, "The model didn't return usable character JSON — try again.")
@@ -1429,7 +1442,7 @@ async def creator_draft(req: CreatorDraftReq):
     try:
         out = await llm.complete_chat(creator.draft_messages(concept), options, model, OLLAMA_URL)
     except Exception as e:
-        raise HTTPException(502, f"Could not reach the model backend ({e}).")
+        raise HTTPException(502, _backend_error(e))
     data = _extract_json(context.strip_think(out))
     if not data:
         raise HTTPException(502, "The model didn't return a usable character — try again.")
@@ -1461,7 +1474,7 @@ async def creator_field(req: CreatorFieldReq):
     try:
         out = await llm.complete_chat(creator.field_messages(field, concept, char), options, model, OLLAMA_URL)
     except Exception as e:
-        raise HTTPException(502, f"Could not reach the model backend ({e}).")
+        raise HTTPException(502, _backend_error(e))
     value = creator.clean_field(field, context.strip_think(out))
     if not value:
         raise HTTPException(502, "The model came back empty — try again.")

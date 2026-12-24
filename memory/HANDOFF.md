@@ -4,6 +4,18 @@ LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod, reac
 Tailscale (pod node `lantern-pod` = 100.109.84.121; /etc/lantern.env OLLAMA_URL / RP_TTS_URL / RP_IMG_URL
 point at :11434 / :5005 / :5006 there), built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## Shipped 2026-12-24 — AI-OFFLINE WORDING FOR TESTERS (NOT deployed yet — VPS pull + restart)
+- Banner (`renderOfflineBanner`, index.html `#ollama-banner-text` + static `#retry-ollama`): single-user mode
+  keeps "install Ollama / ollama serve"; a hosted admin gets "The server can't reach the AI. Check the pod and
+  Tailscale (bash /root/lantern-pod/pod_watchdog.sh status)"; testers get "The storyteller is offline right now.
+  Your stories are safe, and chats will work again soon. Try again". Status card / Preferences › Model follow
+  the same split ("Offline · back soon", "Not ready yet").
+- Server `_is_operator()` (single-user mode or role admin) → `_backend_error`: testers get "The storyteller is
+  offline right now. Try again in a little while." instead of "Could not reach Ollama at http://100.109.84.121…
+  (exception)" — that leaked the pod's private Tailscale address. The character generator + creator (draft,
+  field) now use `_backend_error` too.
+- Tests: selftest `test_offline_wording` (4; 1036 total), browser banner checks (3; 160 total).
+
 ## 2026-12-24 — POD RESTART TOOK THE AI OFFLINE → the watchdog now runs Tailscale (LIVE 2026-12-24: status shows Ollama, TTS, SD up + Tailscale connected)
 Deploy: `ssh root@162.35.163.253 "cd /opt/lantern && sudo -u lantern git pull"` (the site serves
 scripts/pod_watchdog.sh from disk; no restart needed), then on the pod re-run
