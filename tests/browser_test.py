@@ -26,6 +26,12 @@ def _detect_chrome():
     if os.environ.get("CHROME_PATH"):
         return os.environ["CHROME_PATH"]
     hits = sorted(glob.glob("/opt/pw-browsers/chromium-*/chrome-linux/chrome"))
+    if not hits:
+        # CI: Playwright's own full Chromium. Its default headless browser is the
+        # stripped "headless shell", which can't grant notifications (they always
+        # read "denied"), so the phone-notification checks need the full one.
+        base = os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or os.path.expanduser("~/.cache/ms-playwright")
+        hits = sorted(glob.glob(os.path.join(base, "chromium-*", "chrome-linux*", "chrome")))
     return hits[-1] if hits else None
 
 
@@ -812,58 +818,61 @@ def main():
           PushManager.prototype.subscribe = async function () { window.__sub = fake; return fake; };
           PushManager.prototype.getSubscription = async function () { return window.__sub || null; };
         }""", [f"http://127.0.0.1:{oport}/push/dev1", d_pub, d_auth])
-        nav(page, "preferences")
-        page.click('.prefs-nav [data-jump="checkins"]')
-        page.wait_for_selector("#prefs-checkins:not(.hidden)", timeout=3000)
-        page.click("#prefs-checkin-notify")
-        page.wait_for_function("document.querySelector('#prefs-checkin-notify').getAttribute('aria-checked') === 'true'", timeout=8000)
-        page.wait_for_selector("#prefs-push-devices li", timeout=6000)
-        check("UI: notifications on for this device: it's listed, with a test button",
-              page.locator("#prefs-push-devices li").count() == 1 and page.is_visible("#prefs-push-test")
-              and "even when LANTERN is closed" in page.inner_text("#prefs-push-sub"), page.inner_text("#prefs-push-sub"))
-        PUSHES.clear()
-        page.click("#prefs-push-test")
-        for _ in range(50):
-            if PUSHES:
-                break
-            time.sleep(0.1)
-        got = PUSHES[0] if PUSHES else {}
-        payload = json.loads(_wp.decrypt(got["body"], d_priv, d_auth)) if got else {}
-        check("UI: a test notification reaches the device, encrypted and signed",
-              payload.get("title") == "LANTERN" and got["headers"].get("content-encoding") == "aes128gcm"
-              and got["headers"].get("authorization", "").startswith("vapid t="), json.dumps(payload))
-        page.click("#prefs-push-preview")
-        page.wait_for_function("state.uprefs && state.uprefs.push_preview === true", timeout=4000)
-        check("UI: the lock-screen preview is a choice", page.get_attribute("#prefs-push-preview", "aria-checked") == "true")
-        page.click("#prefs-checkin-notify")
-        page.wait_for_function("document.querySelector('#prefs-checkin-notify').getAttribute('aria-checked') === 'false'", timeout=6000)
-        page.wait_for_function("document.querySelector('#prefs-push-devices-row').classList.contains('hidden')", timeout=6000)
-        left = page.evaluate("fetch('/api/push/devices').then(r => r.json()).then(j => j.items.length)")
-        check("UI: turning it off removes the device", left == 0, str(left))
-        # The service worker: a push becomes a notification; tapping it opens the story.
-        sw = page.context.service_workers[0] if page.context.service_workers else None
-        shown = sw.evaluate("""async (pls) => {
-            const out = [];
-            for (const [d, tag] of pls) {
-              self.dispatchEvent(new PushEvent('push', { data: d }));
-              await new Promise(r => setTimeout(r, 300));
-              out.push((await self.registration.getNotifications({ tag })).map(n => [n.title, n.body, n.data.hash, !!n.icon]));
-            }
-            return out;
-        }""", [[json.dumps({"title": "Nell checked in", "body": "Tap to read it.", "hash": "#/story/x", "tag": "t1"}), "t1"],
-               [json.dumps({"title": "New message", "body": "", "hash": "#/story/x", "tag": "t2", "discreet": True}), "t2"]]) if sw else None
-        check("UI: the service worker shows a push (discreet: no name, no icon)",
-              shown == [[["Nell checked in", "Tap to read it.", "#/story/x", True]], [["New message", "", "#/story/x", False]]],
-              json.dumps(shown))
-        target = page.evaluate("state.stories.find(s => !(s.member_ids || []).length).id")
-        nav(page, "home")
-        sw.evaluate("""async (hash) => {
-            await self.registration.showNotification('Open me', { tag: 'tclick', data: { hash } });
-            const [n] = await self.registration.getNotifications({ tag: 'tclick' });
-            self.dispatchEvent(new NotificationEvent('notificationclick', { notification: n }));
-        }""", "#/story/" + target)
-        page.wait_for_function(f"location.hash === '#/story/{target}' && document.body.dataset.page === 'story'", timeout=6000)
-        check("UI: tapping the notification opens its story", page.evaluate("state.story && state.story.id") == target)
+        perm = page.evaluate("'Notification' in window ? Notification.permission : 'missing'")
+        check("UI: this browser can grant notifications (full Chromium, not the headless shell)", perm == "granted", perm)
+        if perm == "granted":
+            nav(page, "preferences")
+            page.click('.prefs-nav [data-jump="checkins"]')
+            page.wait_for_selector("#prefs-checkins:not(.hidden)", timeout=3000)
+            page.click("#prefs-checkin-notify")
+            page.wait_for_function("document.querySelector('#prefs-checkin-notify').getAttribute('aria-checked') === 'true'", timeout=8000)
+            page.wait_for_selector("#prefs-push-devices li", timeout=6000)
+            check("UI: notifications on for this device: it's listed, with a test button",
+                  page.locator("#prefs-push-devices li").count() == 1 and page.is_visible("#prefs-push-test")
+                  and "even when LANTERN is closed" in page.inner_text("#prefs-push-sub"), page.inner_text("#prefs-push-sub"))
+            PUSHES.clear()
+            page.click("#prefs-push-test")
+            for _ in range(50):
+                if PUSHES:
+                    break
+                time.sleep(0.1)
+            got = PUSHES[0] if PUSHES else {}
+            payload = json.loads(_wp.decrypt(got["body"], d_priv, d_auth)) if got else {}
+            check("UI: a test notification reaches the device, encrypted and signed",
+                  payload.get("title") == "LANTERN" and got["headers"].get("content-encoding") == "aes128gcm"
+                  and got["headers"].get("authorization", "").startswith("vapid t="), json.dumps(payload))
+            page.click("#prefs-push-preview")
+            page.wait_for_function("state.uprefs && state.uprefs.push_preview === true", timeout=4000)
+            check("UI: the lock-screen preview is a choice", page.get_attribute("#prefs-push-preview", "aria-checked") == "true")
+            page.click("#prefs-checkin-notify")
+            page.wait_for_function("document.querySelector('#prefs-checkin-notify').getAttribute('aria-checked') === 'false'", timeout=6000)
+            page.wait_for_function("document.querySelector('#prefs-push-devices-row').classList.contains('hidden')", timeout=6000)
+            left = page.evaluate("fetch('/api/push/devices').then(r => r.json()).then(j => j.items.length)")
+            check("UI: turning it off removes the device", left == 0, str(left))
+            # The service worker: a push becomes a notification; tapping it opens the story.
+            sw = page.context.service_workers[0] if page.context.service_workers else None
+            shown = sw.evaluate("""async (pls) => {
+                const out = [];
+                for (const [d, tag] of pls) {
+                  self.dispatchEvent(new PushEvent('push', { data: d }));
+                  await new Promise(r => setTimeout(r, 300));
+                  out.push((await self.registration.getNotifications({ tag })).map(n => [n.title, n.body, n.data.hash, !!n.icon]));
+                }
+                return out;
+            }""", [[json.dumps({"title": "Nell checked in", "body": "Tap to read it.", "hash": "#/story/x", "tag": "t1"}), "t1"],
+                   [json.dumps({"title": "New message", "body": "", "hash": "#/story/x", "tag": "t2", "discreet": True}), "t2"]]) if sw else None
+            check("UI: the service worker shows a push (discreet: no name, no icon)",
+                  shown == [[["Nell checked in", "Tap to read it.", "#/story/x", True]], [["New message", "", "#/story/x", False]]],
+                  json.dumps(shown))
+            target = page.evaluate("state.stories.find(s => !(s.member_ids || []).length).id")
+            nav(page, "home")
+            sw.evaluate("""async (hash) => {
+                await self.registration.showNotification('Open me', { tag: 'tclick', data: { hash } });
+                const [n] = await self.registration.getNotifications({ tag: 'tclick' });
+                self.dispatchEvent(new NotificationEvent('notificationclick', { notification: n }));
+            }""", "#/story/" + target)
+            page.wait_for_function(f"location.hash === '#/story/{target}' && document.body.dataset.page === 'story'", timeout=6000)
+            check("UI: tapping the notification opens its story", page.evaluate("state.story && state.story.id") == target)
 
         page.screenshot(path=str(TMP / "ui.png"), full_page=True)
         browser.close()

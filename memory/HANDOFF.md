@@ -28,11 +28,15 @@ Without it: webpush.AVAILABLE False → /api/push/key enabled:false → the UI f
   test notification", device list with Remove. Opening LANTERN re-syncs the subscription (rotation, key
   change). In-tab notifications skip when this device has push. sw.js: `push` → showNotification (discreet:
   no icon), `pushsubscriptionchange` → resubscribe + POST, `notificationclick` → open the story.
-- Tests: selftest `test_push` (24; 1032 total), browser suite push section (156 total: stubbed PushManager
+- Tests: selftest `test_push` (24; 1032 total), browser suite push section (157 total: stubbed PushManager
   with a real device key + local push endpoint, server crypto real, decrypt on the "device"; the service
   worker shows a dispatched push; tapping a notification opens the story). Not testable here: delivery
   through the real push services (Google/Apple/Mozilla). First real test: Preferences › Check-ins →
   Notifications on this device → Send a test.
+- CI note: the browser suite now runs on Playwright's FULL Chromium (`_detect_chrome` also looks in
+  ~/.cache/ms-playwright/chromium-*/chrome-linux*/chrome). Playwright's default headless browser is the
+  "headless shell", where notification permission always reads "denied" (first CI run on c4e4f6b failed
+  there); a guard check now says so plainly instead of timing out.
 
 ## Shipped 2026-12-24 — CHARACTER CHECK-INS (LIVE 2026-12-24; CI all 5 jobs green on 8ecb8df)
 Opt-in (Preferences › Check-ins, off by default): after a quiet stretch a character sends one short
