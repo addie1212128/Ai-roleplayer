@@ -4,7 +4,7 @@ LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod, reac
 Tailscale (pod node `lantern-pod` = 100.109.84.121; /etc/lantern.env OLLAMA_URL / RP_TTS_URL / RP_IMG_URL
 point at :11434 / :5005 / :5006 there), built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
-## 2026-12-24 — POD RESTART TOOK THE AI OFFLINE → the watchdog now runs Tailscale (NOT deployed yet)
+## 2026-12-24 — POD RESTART TOOK THE AI OFFLINE → the watchdog now runs Tailscale (LIVE 2026-12-24: status shows Ollama, TTS, SD up + Tailscale connected)
 Deploy: `ssh root@162.35.163.253 "cd /opt/lantern && sudo -u lantern git pull"` (the site serves
 scripts/pod_watchdog.sh from disk; no restart needed), then on the pod re-run
 `curl -fsS https://playlantern.world/pod/pod_watchdog.sh | bash`.
