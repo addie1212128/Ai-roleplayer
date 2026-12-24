@@ -4,6 +4,18 @@ LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod, reac
 Tailscale (pod node `lantern-pod` = 100.109.84.121; /etc/lantern.env OLLAMA_URL / RP_TTS_URL / RP_IMG_URL
 point at :11434 / :5005 / :5006 there), built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## 2026-12-24 — SITE WENT DOWN (502 from Caddy), BACK AFTER A MANUAL RESTART; cause not known yet
+- Symptom: whole site down; the pod's watchdog fetch got 502 (Caddy up, uvicorn not listening). The owner first
+  saw "Local AI offline" (the status card can't tell the server from the pod being down). `systemctl restart
+  lantern` brought it back. The pre-restart log wasn't shared yet, so the cause is unknown: ask for
+  `journalctl -u lantern --since yesterday` (lifecycle lines: grep 'systemd\[1\]|traceback|error|killed').
+  Checked here: no startup hook waits on the pod (all spawn background tasks), every pod call has a timeout,
+  and nothing deployed today changes how the server starts (39e9594 ran fine; 65ee295 is static files only).
+- Safety net: the unit had `Restart=on-failure` (no restart after a clean exit; gives up after 5 fast
+  failures). deploy/lantern.service now has `Restart=always` + `StartLimitIntervalSec=0`. For the live VPS, a
+  drop-in `/etc/systemd/system/lantern.service.d/restart.conf` with the same settings (command in
+  deploy/README.md Troubleshooting; leaves the installed unit file alone). Applied on the VPS: not confirmed yet.
+
 ## Shipped 2026-12-24 — HOME BANNER SHOWS THE WHOLE PICTURE ON BIG SCREENS (NOT deployed yet — VPS pull)
 The owner's "fix the banner" meant the Home hero art, not the offline warning (that got fixed too, see below).
 On a 4K screen at 100% the hero was ~3500x300 px (11:1) while static/banner.jpg is 2388x520 (4.6:1), so

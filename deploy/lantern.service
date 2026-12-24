@@ -2,6 +2,8 @@
 Description=LANTERN roleplay server
 After=network-online.target
 Wants=network-online.target
+# Never stop retrying (by default systemd gives up after 5 failed starts in 10 s).
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -11,7 +13,8 @@ WorkingDirectory=/opt/lantern
 EnvironmentFile=/etc/lantern.env
 # Accounts mode: auth is via sessions (LANTERN_ACCOUNTS), bound to loopback for Caddy.
 ExecStart=/opt/lantern/.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
-Restart=on-failure
+# Always come back: after a crash, a kill (e.g. out of memory) or a clean exit.
+Restart=always
 RestartSec=3
 # Light hardening
 NoNewPrivileges=true

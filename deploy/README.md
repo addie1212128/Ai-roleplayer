@@ -168,6 +168,10 @@ app, so keep an eye on free space (`df -h /srv`).
 
 ## Troubleshooting
 - **502 from Caddy** → `systemctl status lantern` / `journalctl -u lantern -e`.
+- **The site stayed down until a manual restart** → installs set up before Dec 2026 have
+  `Restart=on-failure`, which never restarts after a clean exit and gives up after a few
+  quick failures. Add the safety net once (it leaves your unit file alone):
+  `sudo mkdir -p /etc/systemd/system/lantern.service.d && printf '[Unit]\nStartLimitIntervalSec=0\n[Service]\nRestart=always\nRestartSec=3\n' | sudo tee /etc/systemd/system/lantern.service.d/restart.conf && sudo systemctl daemon-reload`
 - **"Could not reach Ollama"** → from the VPS, test the configured endpoint as the
   **`lantern`** user that owns `/etc/lantern.env` (mode 600): `sudo -u lantern bash -c
   'set -a; . /etc/lantern.env; set +a; curl "$OLLAMA_URL/api/tags"'`. Check Tailscale is
