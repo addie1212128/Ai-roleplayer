@@ -23,6 +23,12 @@ scripts/pod_watchdog.sh from disk; no restart needed), then on the pod re-run
 - Tested in a sandbox with stand-in tailscale/tailscaled (12 checks, scratchpad, not in CI): start + copy,
   no second daemon, lock not inherited, identity refresh, status lines, opt-out, restart on the saved
   identity, binary log. Not testable here: the real tailscaled on the pod.
+- Confirmed on the pod: the copy landed in /workspace/lantern-pod/tailscale/tailscaled.state (2742 B). RunPod's
+  /workspace network volume ignores Unix permissions (files show nobody:nogroup, rw-rw-rw-), so chmod 600 is
+  a no-op there: the pod's Tailscale keys are readable by anything with that volume (the owner's own pods /
+  RunPod account). Low risk; if the pod is ever retired, remove `lantern-pod` in the Tailscale admin console.
+  Follow-up (4dc1992 → next commit): the copy goes through a temp file + rename (never half-written) and
+  chmod is best effort. Rides along with the next VPS pull; nothing to re-run now.
 
 ## Shipped 2026-12-24 — PHONE NOTIFICATIONS / WEB PUSH (LIVE 2026-12-24; CI all 5 jobs green on 50c39d3)
 Deploy: `ssh root@162.35.163.253 "cd /opt/lantern && sudo -u lantern git pull && sudo -u lantern bash

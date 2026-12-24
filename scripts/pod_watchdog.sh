@@ -278,6 +278,14 @@ ts_backend() {   # Running, NeedsLogin, Starting, Stopped… ("" = no daemon ans
   tailscale status --json 2>/dev/null | grep -o '"BackendState": *"[A-Za-z]*"' | head -n1 \
     | grep -o '"[A-Za-z]*"$' | tr -d '"'
 }
+# Copy the identity whole (temp file, then rename), so it's never half-written.
+# chmod is best effort: RunPod's /workspace volume ignores Unix permissions.
+ts_save_identity() {
+  mkdir -p "$(dirname "$TS_STATE")" || return 1
+  cp "$TS_OLD_STATE" "$TS_STATE.tmp" 2>/dev/null && mv -f "$TS_STATE.tmp" "$TS_STATE" || { rm -f "$TS_STATE.tmp"; return 1; }
+  chmod 600 "$TS_STATE" 2>/dev/null
+  return 0
+}
 check_tailscale() {
   [ "$TS_ON" = 0 ] && return 0
   ts_installed || return 0
@@ -285,13 +293,12 @@ check_tailscale() {
     # Running (never start a second daemon on the same identity). Keep a fresh copy of
     # a hand-started daemon's identity on /workspace for the next pod restart.
     if [ -f "$TS_OLD_STATE" ] && [ "$TS_OLD_STATE" != "$TS_STATE" ] && [ "$TS_OLD_STATE" -nt "$TS_STATE" ]; then
-      mkdir -p "$(dirname "$TS_STATE")" && cp -p "$TS_OLD_STATE" "$TS_STATE" && chmod 600 "$TS_STATE" \
-        && log "Tailscale: kept a copy of its identity in $TS_STATE"
+      ts_save_identity && log "Tailscale: kept a copy of its identity in $TS_STATE"
     fi
     return 0
   fi
   mkdir -p "$(dirname "$TS_STATE")"
-  if [ ! -f "$TS_STATE" ] && [ -f "$TS_OLD_STATE" ]; then cp -p "$TS_OLD_STATE" "$TS_STATE"; chmod 600 "$TS_STATE"; fi
+  if [ ! -f "$TS_STATE" ] && [ -f "$TS_OLD_STATE" ]; then ts_save_identity; fi
   log "Tailscale: not running — starting it (identity: $TS_STATE, log: $LOGS/tailscale.log)"
   if have setsid; then setsid tailscaled --tun=userspace-networking --state="$TS_STATE" >> "$LOGS/tailscale.log" 2>&1 < /dev/null 8>&- &
   else nohup tailscaled --tun=userspace-networking --state="$TS_STATE" >> "$LOGS/tailscale.log" 2>&1 < /dev/null 8>&- & fi
