@@ -1,7 +1,28 @@
 # Handoff — next session
 
-LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod via the
-SSH tunnel, built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
+LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod, reached over
+Tailscale (pod node `lantern-pod` = 100.109.84.121; /etc/lantern.env OLLAMA_URL / RP_TTS_URL / RP_IMG_URL
+point at :11434 / :5005 / :5006 there), built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
+
+## 2026-12-24 — POD RESTART TOOK THE AI OFFLINE → the watchdog now runs Tailscale (NOT deployed yet)
+Deploy: `ssh root@162.35.163.253 "cd /opt/lantern && sudo -u lantern git pull"` (the site serves
+scripts/pod_watchdog.sh from disk; no restart needed), then on the pod re-run
+`curl -fsS https://playlantern.world/pod/pod_watchdog.sh | bash`.
+- What happened: the pod restarted; RunPod has no systemd, so tailscaled didn't come back and the VPS lost
+  Ollama/TTS/SD (banner "Can't reach Ollama"). Fixed by hand: `tailscaled --tun=userspace-networking
+  --state=/var/lib/tailscale/tailscaled.state` (the identity survived on the container disk, so it rejoined
+  as lantern-pod at the same address; nothing changed on the VPS).
+- scripts/pod_watchdog.sh `check_tailscale` (every pass, before the services): tailscaled not answering AND
+  no tailscaled process → start it (setsid, userspace networking, 8>&- so it never holds the watchdog lock)
+  with its identity at /workspace/lantern-pod/tailscale/tailscaled.state (on the network volume; copied once
+  from /var/lib/tailscale, and a hand-started daemon's state is re-copied whenever newer). No identity →
+  TS_AUTHKEY (+ TS_HOSTNAME, default lantern-pod) signs in, else `status` says to run `tailscale up
+  --hostname=lantern-pod`. LANTERN_TAILSCALE=0 opts out. `status` gains a Tailscale line (connected + IP /
+  signed out / not running / not installed). Also fixed the "grep: binary file matches" noise in `status`
+  (last_line: tr -d '\000' + grep -a; pip progress bars in the SD log).
+- Tested in a sandbox with stand-in tailscale/tailscaled (12 checks, scratchpad, not in CI): start + copy,
+  no second daemon, lock not inherited, identity refresh, status lines, opt-out, restart on the saved
+  identity, binary log. Not testable here: the real tailscaled on the pod.
 
 ## Shipped 2026-12-24 — PHONE NOTIFICATIONS / WEB PUSH (LIVE 2026-12-24; CI all 5 jobs green on 50c39d3)
 Deploy: `ssh root@162.35.163.253 "cd /opt/lantern && sudo -u lantern git pull && sudo -u lantern bash

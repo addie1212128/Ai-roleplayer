@@ -24,6 +24,10 @@
 #     (1, 2, 4… up to 15 minutes), so a broken install doesn't loop every minute.
 #   - Ollama is restarted with the OLLAMA_* settings it was last seen running with
 #     (saved on /workspace, so they survive a pod restart).
+#   - Tailscale (how the site reaches all three) is started too when it isn't
+#     running: RunPod has no systemd, so after a pod restart nothing else does.
+#     Its identity is kept on /workspace (copied from /var/lib/tailscale the first
+#     time), so the pod rejoins with the same name and address.
 #   - Logs: /root/lantern-pod/logs/ (watchdog.log, ollama.log, tts.log, sd.log).
 #
 # Env:
@@ -33,6 +37,9 @@
 #   SERVICES            which to watch (default "ollama tts sd")
 #   LANTERN_POD_STATE   state + logs (default /root/lantern-pod, on the container disk)
 #   LANTERN_TTS_PORT, LANTERN_SD_PORT, LANTERN_OLLAMA_URL   where to check each service
+#   LANTERN_TAILSCALE=0 leave Tailscale alone
+#   TS_AUTHKEY          a Tailscale auth key, used only if the pod has no identity to rejoin with
+#   TS_HOSTNAME         its name on the tailnet when it signs in again (default lantern-pod)
 #   WATCH=0             same as `once`: a single check pass, e.g. from cron
 set -uo pipefail
 
@@ -62,6 +69,10 @@ elif [ -d /workspace ] && [ -w /workspace ]; then
 else
   PERSIST="$STATE"
 fi
+TS_ON="${LANTERN_TAILSCALE:-1}"
+TS_STATE="${LANTERN_TS_STATE:-$PERSIST/tailscale/tailscaled.state}"        # survives pod restarts
+TS_OLD_STATE="${LANTERN_TS_OLD_STATE:-/var/lib/tailscale/tailscaled.state}" # where a hand-started one keeps it
+TS_HOSTNAME="${TS_HOSTNAME:-lantern-pod}"
 
 mkdir -p "$STATE" "$LOGS" 2>/dev/null
 
@@ -261,12 +272,43 @@ check_svc() {
   start_svc "$name"
 }
 
-check_all() { local name; for name in $SERVICES; do check_svc "$name"; done; }
+# --- Tailscale: the way the site reaches these services -----------------------------
+ts_installed() { have tailscale && have tailscaled; }
+ts_backend() {   # Running, NeedsLogin, Starting, Stopped… ("" = no daemon answering)
+  tailscale status --json 2>/dev/null | grep -o '"BackendState": *"[A-Za-z]*"' | head -n1 \
+    | grep -o '"[A-Za-z]*"$' | tr -d '"'
+}
+check_tailscale() {
+  [ "$TS_ON" = 0 ] && return 0
+  ts_installed || return 0
+  if [ -n "$(ts_backend)" ] || pgrep -x tailscaled >/dev/null 2>&1; then
+    # Running (never start a second daemon on the same identity). Keep a fresh copy of
+    # a hand-started daemon's identity on /workspace for the next pod restart.
+    if [ -f "$TS_OLD_STATE" ] && [ "$TS_OLD_STATE" != "$TS_STATE" ] && [ "$TS_OLD_STATE" -nt "$TS_STATE" ]; then
+      mkdir -p "$(dirname "$TS_STATE")" && cp -p "$TS_OLD_STATE" "$TS_STATE" && chmod 600 "$TS_STATE" \
+        && log "Tailscale: kept a copy of its identity in $TS_STATE"
+    fi
+    return 0
+  fi
+  mkdir -p "$(dirname "$TS_STATE")"
+  if [ ! -f "$TS_STATE" ] && [ -f "$TS_OLD_STATE" ]; then cp -p "$TS_OLD_STATE" "$TS_STATE"; chmod 600 "$TS_STATE"; fi
+  log "Tailscale: not running — starting it (identity: $TS_STATE, log: $LOGS/tailscale.log)"
+  if have setsid; then setsid tailscaled --tun=userspace-networking --state="$TS_STATE" >> "$LOGS/tailscale.log" 2>&1 < /dev/null 8>&- &
+  else nohup tailscaled --tun=userspace-networking --state="$TS_STATE" >> "$LOGS/tailscale.log" 2>&1 < /dev/null 8>&- & fi
+  # With an identity it rejoins by itself. Without one it needs signing in once.
+  if [ -n "${TS_AUTHKEY:-}" ] && [ ! -s "$TS_STATE" ]; then
+    sleep 3
+    tailscale up --authkey="$TS_AUTHKEY" --hostname="$TS_HOSTNAME" >> "$LOGS/tailscale.log" 2>&1 \
+      || log "Tailscale: signing in with TS_AUTHKEY failed (see $LOGS/tailscale.log)"
+  fi
+}
+
+check_all() { local name; check_tailscale; for name in $SERVICES; do check_svc "$name"; done; }
 
 last_line() {
   [ -f "$1" ] || return 0
-  tail -c 3000 "$1" | tr '\r' '\n' | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' \
-    | grep -v '^[[:space:]]*$' | tail -n1 | cut -c1-110
+  tail -c 3000 "$1" | tr -d '\000' | tr '\r' '\n' | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' \
+    | grep -a -v '^[[:space:]]*$' | tail -n1 | cut -c1-110
 }
 
 watchdog_pid() {  # pid of the running watch loop; fails if there is none
@@ -302,6 +344,17 @@ cmd_status() {
       printf '  %-14s down\n' "$label"
     fi
   done
+  if [ "$TS_ON" != 0 ]; then
+    if ! ts_installed; then printf '  %-14s not installed here\n' "Tailscale"
+    else
+      case "$(ts_backend)" in
+        Running)    printf '  %-14s connected (%s)\n' "Tailscale" "$(tailscale ip -4 2>/dev/null | head -n1)" ;;
+        NeedsLogin) printf '  %-14s signed out — run:  tailscale up --hostname=%s\n' "Tailscale" "$TS_HOSTNAME" ;;
+        "")         printf '  %-14s not running (the watchdog starts it)\n' "Tailscale" ;;
+        *)          printf '  %-14s %s\n' "Tailscale" "$(ts_backend)" ;;
+      esac
+    fi
+  fi
   if pid=$(watchdog_pid); then
     echo "Watchdog: running (pid $pid, checks every ${EVERY}s). Log: $LOGS/watchdog.log"
   else
