@@ -28,7 +28,10 @@ PACINGS = ("slow", "natural", "fast")
 LIST_KEYS = ("lines", "veils", "ask_first")
 LIST_MAX_ITEMS = 30
 ITEM_MAX_CHARS = 120
-BOOL_KEYS = ("blur_nsfw", "discreet_title", "privacy_cover", "auto_art")
+BOOL_KEYS = ("blur_nsfw", "discreet_title", "privacy_cover", "auto_art", "checkins")
+CHECKIN_AFTERS = ("day", "days", "week")        # see app/checkins.py AFTER_HOURS
+_HHMM = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
+_TZ_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_+\-]*(?:/[A-Za-z0-9_+\-]+){0,2}")
 
 DEFAULTS = {
     "intensity": "explicit",    # the ceiling the user chooses; approval caps it further
@@ -40,7 +43,26 @@ DEFAULTS = {
     "discreet_title": False,
     "privacy_cover": False,
     "auto_art": True,           # paint a portrait for each new character, a cover for each new story
+    # Check-ins (app/checkins.py): opt-in messages from characters after a quiet stretch.
+    "checkins": False,
+    "checkin_after": "day",     # day / days / week
+    "quiet_start": "22:00",     # no check-ins from…
+    "quiet_end": "08:00",       # …until (your own clock)
+    "tz": "",                   # your timezone, as the browser reports it
+    "tz_offset": 0,             # minutes east of UTC (used when the name isn't known here)
 }
+
+
+def _tz_name(v) -> str:
+    v = str(v or "").strip()
+    return v if len(v) <= 64 and _TZ_NAME.fullmatch(v) else ""
+
+
+def _tz_offset(v) -> int:
+    try:
+        return max(-840, min(840, int(v)))
+    except (TypeError, ValueError):
+        return 0
 
 
 def clean_list(raw) -> list[str]:
@@ -71,6 +93,15 @@ def _normalize(doc: dict) -> dict:
     for k in BOOL_KEYS:
         if k in doc:
             out[k] = bool(doc.get(k))
+    if doc.get("checkin_after") in CHECKIN_AFTERS:
+        out["checkin_after"] = doc["checkin_after"]
+    for k in ("quiet_start", "quiet_end"):
+        if _HHMM.fullmatch(str(doc.get(k) or "")):
+            out[k] = doc[k]
+    if "tz" in doc:
+        out["tz"] = _tz_name(doc.get("tz"))
+    if "tz_offset" in doc:
+        out["tz_offset"] = _tz_offset(doc.get("tz_offset"))
     return out
 
 
@@ -95,6 +126,18 @@ def update(patch: dict) -> dict:
             cur[k] = clean_list(v)
         elif k in BOOL_KEYS:
             cur[k] = bool(v)
+        elif k == "checkin_after":
+            if v not in CHECKIN_AFTERS:
+                raise ValueError("Check-ins come after a day, a few days or a week.")
+            cur[k] = v
+        elif k in ("quiet_start", "quiet_end"):
+            if not _HHMM.fullmatch(str(v or "")):
+                raise ValueError("Quiet hours look like 22:00.")
+            cur[k] = v
+        elif k == "tz":
+            cur[k] = _tz_name(v)        # an odd value just falls back to the offset
+        elif k == "tz_offset":
+            cur[k] = _tz_offset(v)
         # unknown keys are ignored (forward-compatible clients)
     storage.save_user_prefs(cur)
     return cur

@@ -60,6 +60,10 @@ def start_fake_ollama(port):
         body = await request.json()
         if not body.get("stream"):
             sysmsg = (body.get("messages") or [{}])[0].get("content", "")
+            if str((body.get("messages") or [{}])[-1].get("content", "")).startswith("[Check-in:"):
+                return JSONResponse({"message": {"content": (
+                    "*A folded note slides under your door.* \"I kept the lantern lit by the window. "
+                    "Come find me when the storm passes.\"")}, "done": True})
             if "design characters" in sysmsg:
                 return JSONResponse({"message": {"content": (
                     '{"name":"Ember","description":"A fire mage.","personality":"Bold.",'
@@ -729,6 +733,57 @@ def main():
         page.wait_for_function("document.body.dataset.page === 'story'", timeout=8000)
         check("UI: the imported story opens with its history",
               page.locator("#messages .msg").count() >= 3 and "Then walk with me" in page.inner_text("#messages"))
+
+        # ---- check-ins (Preferences › Check-ins) ----------------------------------------
+        nav(page, "preferences")
+        page.click('.prefs-nav [data-jump="checkins"]')
+        page.wait_for_selector("#prefs-checkins:not(.hidden)", timeout=3000)
+        check("UI: check-ins are off until you turn them on",
+              page.get_attribute("#prefs-checkins-on", "aria-checked") == "false"
+              and page.input_value("#prefs-quiet-start") == "22:00" and page.input_value("#prefs-quiet-end") == "08:00")
+        page.click("#prefs-checkins-on")
+        page.wait_for_function("document.querySelector('#prefs-checkins-on').getAttribute('aria-checked') === 'true'", timeout=4000)
+        page.click('#prefs-checkin-after [data-after="days"]')
+        page.wait_for_function("state.uprefs && state.uprefs.checkin_after === 'days'", timeout=4000)
+        page.fill("#prefs-quiet-start", "23:00")
+        page.dispatch_event("#prefs-quiet-start", "change")
+        page.wait_for_function("state.uprefs && state.uprefs.quiet_start === '23:00'", timeout=4000)
+        up = page.evaluate("({on: state.uprefs.checkins, tz: state.uprefs.tz, end: state.uprefs.quiet_end})")
+        check("UI: check-in settings save, with your timezone", up["on"] is True and up["end"] == "08:00" and bool(up["tz"]), str(up))
+        page.click("#prefs-checkin-now")
+        page.wait_for_function("document.body.dataset.page === 'story' && document.querySelector('#messages .msg.checkin')",
+                               timeout=10000)
+        tag = page.inner_text("#messages .msg.checkin .checkin-tag")
+        check("UI: Try one now lands in the story, marked as a check-in", tag.startswith("Checked in")
+              and "lantern lit" in page.inner_text("#messages .msg.checkin .bubble"), tag)
+        page.click("#story-more-btn")
+        page.wait_for_selector("#checkins-btn", state="visible", timeout=3000)
+        check("UI: the story menu has this story's check-ins switch", page.get_attribute("#checkins-btn", "aria-checked") == "true")
+        page.click("#checkins-btn")
+        page.wait_for_function("state.story && state.story.checkins_off === true", timeout=4000)
+        page.click("#story-more-btn")
+        page.wait_for_selector("#checkins-btn", state="visible", timeout=3000)
+        page.click("#checkins-btn")
+        page.wait_for_function("state.story && state.story.checkins_off === false", timeout=4000)
+        check("UI: pausing one story's check-ins toggles back and forth", True)
+        # One arrives while you're elsewhere: Home shows it, Stories gets a dot, the tab counts it.
+        r = page.request.post(base + "/api/checkins/now")
+        check("UI: a check-in can arrive while you're away", r.status == 200, r.text()[:200])
+        nav(page, "home")
+        page.evaluate("pollCheckins(true, true)")
+        page.wait_for_selector(".checkin-card", timeout=5000)
+        card = page.inner_text(".checkin-card")
+        check("UI: Home shows who checked in, with a preview", "Imported Wren" in card and "checked in" in card
+              and "A folded note" in card, card)
+        check("UI: Stories gets a dot and the tab counts it",
+              page.evaluate("document.querySelector('#nav [data-nav=\"stories\"]').classList.contains('has-dot')")
+              and page.title().startswith("(1) "), page.title())
+        check("UI: the story's cover says there's a new message", page.locator(".cover-card .cover-new").count() >= 1)
+        page.click(".checkin-card")
+        page.wait_for_function("document.body.dataset.page === 'story'", timeout=8000)
+        page.wait_for_function("!document.querySelector('#nav [data-nav=\"stories\"]').classList.contains('has-dot')", timeout=4000)
+        left = page.evaluate("fetch('/api/checkins').then(r => r.json()).then(j => j.items.length)")
+        check("UI: opening it marks it read", left == 0 and not page.title().startswith("("), f"{left} {page.title()}")
 
         page.screenshot(path=str(TMP / "ui.png"), full_page=True)
         browser.close()

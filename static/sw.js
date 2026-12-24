@@ -48,3 +48,18 @@ self.addEventListener("fetch", (e) => {
     );
   }
 });
+
+// A check-in notification was tapped: bring LANTERN forward on that story.
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  const hash = (e.notification.data && e.notification.data.hash) || "#/home";
+  e.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
+    for (const c of list) {
+      if (new URL(c.url).origin === location.origin && "focus" in c) {
+        c.postMessage({ type: "open", hash });
+        return c.focus();
+      }
+    }
+    return self.clients.openWindow("/" + hash);
+  }));
+});

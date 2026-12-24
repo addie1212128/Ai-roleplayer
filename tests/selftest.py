@@ -1211,6 +1211,11 @@ def _start_fake_ollama(port):
         if not body.get("stream"):  # non-streaming paths — don't record them
             _fake_ctl["aux_calls"] = _fake_ctl.get("aux_calls", 0) + 1   # memory / bond / goals / summaries
             sysmsg = (body.get("messages") or [{}])[0].get("content", "")
+            if str((body.get("messages") or [{}])[-1].get("content", "")).startswith("[Check-in:"):
+                _fake_ctl["checkin_req"] = body                 # a character reaching out
+                return JSONResponse({"message": {"content": _fake_ctl.get("checkin_reply") or (
+                    "Wren Ck: *A folded note slides under your door.* \"I kept the lantern lit by the window. "
+                    "Come find me when the storm passes.\"")}, "done": True})
             if "You describe places for book-cover paintings" in sysmsg:   # the cover's place line
                 _fake_ctl["cover_req"] = body
                 return JSONResponse({"message": {"content": _fake_ctl.get("cover_scene") or (
@@ -4318,6 +4323,301 @@ def test_better_covers():
                 os.environ[k] = v
 
 
+def test_checkins():
+    """Character check-ins: opt-in, after a quiet stretch, outside quiet hours,
+    one a day, never twice without a reply; written with the story's own prompt
+    and posted as the character's turn, unread until opened."""
+    import asyncio as _aio
+    import time as _t
+    from datetime import datetime, timezone
+    import app.main as main
+    from fastapi.testclient import TestClient
+    from app import auth, checkins as ck, storage, userprefs
+
+    # --- the clock (unit) ---------------------------------------------------------
+    ny = {"checkins": True, "checkin_after": "day", "quiet_start": "22:00", "quiet_end": "08:00",
+          "tz": "America/New_York", "tz_offset": -300}
+    t10 = datetime(2026, 12, 24, 15, 0, tzinfo=timezone.utc).timestamp()      # 10:00 in New York
+    t2330 = datetime(2026, 12, 25, 4, 30, tzinfo=timezone.utc).timestamp()    # 23:30 there
+    t0700 = datetime(2026, 12, 25, 12, 0, tzinfo=timezone.utc).timestamp()    # 07:00 there
+    check("checkins: quiet hours run across midnight, on your own clock",
+          not ck.in_quiet_hours(ny, t10) and ck.in_quiet_hours(ny, t2330) and ck.in_quiet_hours(ny, t0700))
+    check("checkins: the same start and end means no quiet hours", not ck.in_quiet_hours(dict(ny, quiet_end="22:00"), t2330))
+    day = dict(ny, quiet_start="09:00", quiet_end="11:00")
+    check("checkins: a daytime window works too", ck.in_quiet_hours(day, t10) and not ck.in_quiet_hours(day, t2330))
+    check("checkins: an unknown timezone falls back to the offset",
+          ck.local_dt(dict(ny, tz="Mars/Olympus"), t10).hour == 10 and ck.local_dt({"tz_offset": 60}, t10).hour == 16)
+
+    now = t10
+
+    def S(**kw):
+        return dict({"id": "s-due", "character_id": "c1", "user_turns": 5}, **kw)
+    due = S(last_turn_at=now - 30 * 3600)
+    d = ck.due_at(due, ny) - due["last_turn_at"]
+    check("checkins: due a day later, plus up to three hours", 24 * 3600 <= d < 27 * 3600, str(d))
+    reasons = {
+        "group story": S(last_turn_at=now - 30 * 3600, member_ids=["a", "b"]),
+        "no character": S(last_turn_at=now - 30 * 3600, character_id=None),
+        "off the record": S(last_turn_at=now - 30 * 3600, off_record=True),
+        "paused": S(last_turn_at=now - 30 * 3600, checkins_off=True),
+        "not played since check-ins began": S(),
+        "too few turns": S(last_turn_at=now - 30 * 3600, user_turns=2),
+        "last check-in unanswered": S(last_turn_at=now - 30 * 3600, last_checkin_at=now - 29 * 3600),
+        "too long ago": S(last_turn_at=now - 40 * 86400),
+        "not yet": S(last_turn_at=now - 12 * 3600),
+        "retrying later": S(last_turn_at=now - 30 * 3600, checkin_try_at=now - 600),
+    }
+    got = {k: ck.why_not(v, ny, now) for k, v in reasons.items()}
+    check("checkins: each rule says why not", all(got[k] == k for k in reasons) and ck.why_not(due, ny, now) == "",
+          json.dumps(got))
+    check("checkins: 'a week' waits a week", ck.why_not(due, dict(ny, checkin_after="week"), now) == "not yet")
+    a, b = S(id="s-a", last_turn_at=now - 30 * 3600), S(id="s-b", last_turn_at=now - 28 * 3600)
+    check("checkins: the most recently played due story goes first", (ck.pick([a, b], ny, now) or {}).get("id") == "s-b")
+    c_today = S(id="s-c", last_turn_at=now - 1800, last_checkin_at=now - 3600)
+    c_yday = S(id="s-c", last_turn_at=now - 1800, last_checkin_at=now - 26 * 3600)
+    check("checkins: one a day, by your own date", ck.pick([a, b, c_today], ny, now) is None
+          and (ck.pick([a, b, c_yday], ny, now) or {}).get("id") == "s-b")
+    check("checkins: none during quiet hours, none when they're off",
+          ck.pick([a, b], ny, t2330) is None and ck.pick([a, b], dict(ny, checkins=False), now) is None)
+    morning = datetime(2026, 12, 24, 13, 45, tzinfo=timezone.utc).timestamp()   # 08:45, quiet hours just over
+    late = datetime(2026, 12, 24, 14, 31, tzinfo=timezone.utc).timestamp()      # 09:31
+    waits = [ck._morning_wait({"id": f"m{i}"}, ny, morning) for i in range(40)]
+    check("checkins: the ones held overnight spread across the morning", any(waits) and not all(waits)
+          and not any(ck._morning_wait({"id": f"m{i}"}, ny, late) for i in range(40)), str(sum(waits)))
+    old = S(id="s-old", updated=now - 5 * 86400, user_turns=1)     # played before check-ins existed
+    check("checkins: Try one now skips the clock rules, not the story rules",
+          (ck.manual_pick([old, S(id="s-off", off_record=True, last_turn_at=now)]) or {}).get("id") == "s-old"
+          and ck.manual_pick([S(id="s-g", member_ids=["x"], last_turn_at=now), S(id="s-0", user_turns=0, last_turn_at=now)]) is None)
+
+    ins = ck.instruction("Wren", "Sam", 30 * 3600)
+    check("checkins: the note asks for warm, low-pressure, non-explicit words", all(w in ins for w in (
+        "A day has passed", "no guilt", "no pleading", "no urgency", "never suggest Wren suffered", "non-explicit",
+        "don't narrate Sam's actions")), ins)
+    check("checkins: the name label goes; an echoed note or a scrap is refused",
+          ck.clean('Wren: *She leaves a note.* "Come back soon."', "Wren") == '*She leaves a note.* "Come back soon."'
+          and ck.clean("[Check-in: A day has passed since…]", "Wren") == "" and ck.clean("Hi!", "Wren") == "")
+    cl = ck.clean(("The lanterns are lit. " * 60).strip(), "Wren")
+    check("checkins: a long reply is cut at a sentence end", len(cl) <= ck.MAX_CHARS and cl.endswith("."), str(len(cl)))
+    pv = ck.preview("word " * 60)
+    check("checkins: the Home preview is one plain line",
+          ck.preview("*She smiles.* Hello.") == "She smiles. Hello." and pv.endswith("…") and len(pv) <= ck.PREVIEW_CHARS + 1)
+
+    # --- the real thing, in one account of its own ----------------------------------
+    saved_acc = os.environ.get("LANTERN_ACCOUNTS")
+    os.environ["LANTERN_ACCOUNTS"] = "1"
+    main.OLLAMA_URL = "http://127.0.0.1:11577"
+    orig_complete = main.llm.complete_chat
+    try:
+        uid = storage.new_id()
+        salt, ph = auth.hash_password("pw-ckuser")
+        storage.account_save("users", uid, {"id": uid, "username": "ckuser", "salt": salt, "password_hash": ph,
+                                            "role": "user", "content_allowed": True, "suspended": False, "created": _t.time()})
+        cl = TestClient(main.app)
+        cl.post("/api/login", json={"username": "ckuser", "password": "pw-ckuser"})
+        p0 = cl.get("/api/prefs").json()
+        check("checkins: off unless you turn them on", p0.get("checkins") is False and p0.get("quiet_start") == "22:00"
+              and p0.get("checkin_after") == "day", json.dumps(p0)[:300])
+        bad = [cl.put("/api/prefs", json=x).status_code for x in
+               ({"checkin_after": "month"}, {"quiet_start": "25:00"}, {"quiet_end": "8pm"})]
+        r = cl.put("/api/prefs", json={"tz": "<script>", "tz_offset": 99999})
+        check("checkins: odd settings are refused or tidied", bad == [400, 400, 400]
+              and r.json().get("tz") == "" and r.json().get("tz_offset") == 840, f"{bad} {r.text[:200]}")
+
+        ch = cl.post("/api/characters?paint=0", json={"name": "Wren Ck", "description": "A lighthouse keeper.",
+                                                       "personality": "Warm and wry."}).json()
+        st = cl.post("/api/stories", json={"title": "Lighthouse", "character_id": ch["id"], "character_name": "Wren Ck",
+                                           "model": "mistral-nemo:12b",
+                                           "messages": [{"role": "assistant", "content": "*The lamp turns.* You made it."}]}).json()
+        sid = st["id"]
+        for line in ("I brought the oil.", "Tell me about the storm.", "I'll come back tomorrow."):
+            cl.post("/api/chat", json={"story_id": sid, "action": "send", "user_message": line})
+        with storage.using_scope(uid):
+            doc = storage.get_story(sid)
+        check("checkins: a chat turn stamps when you last played",
+              doc.get("last_turn_at") and _t.time() - doc["last_turn_at"] < 120, str(doc.get("last_turn_at")))
+
+        def set_story(**kw):
+            with storage.using_scope(uid):
+                dd = storage.get_story(sid)
+                for k, v in kw.items():
+                    if v is None:
+                        dd.pop(k, None)
+                    else:
+                        dd[k] = v
+                storage.save_story(dd)
+
+        def story():
+            with storage.using_scope(uid):
+                return storage.get_story(sid)
+
+        set_story(last_turn_at=_t.time() - 30 * 3600)          # the story went quiet 30 hours ago
+        check("checkins: nothing goes out while they're off", _aio.run(main._checkins_tick()) == 0
+              and not story()["messages"][-1].get("checkin"))
+        r = cl.put("/api/prefs", json={"checkins": True, "checkin_after": "day", "quiet_start": "00:00",
+                                       "quiet_end": "00:00", "tz": "UTC", "tz_offset": 0})
+        check("checkins: turned on", r.status_code == 200 and r.json().get("checkins") is True, r.text[:200])
+        _fake_ctl.pop("checkin_req", None)
+        sent = _aio.run(main._checkins_tick())
+        doc = story()
+        last = doc["messages"][-1]
+        check("checkins: a quiet story's character reaches out", sent == 1 and last.get("checkin") is True
+              and last.get("role") == "assistant" and "lantern lit" in last.get("content", "")
+              and not last["content"].startswith("Wren Ck:") and last.get("at") and last.get("swipes") == [last["content"]],
+              json.dumps(last)[:300])
+        req = _fake_ctl.get("checkin_req") or {}
+        msgs = req.get("messages") or [{}]
+        check("checkins: written with the story's own prompt, the note last, briefly",
+              "Wren Ck" in msgs[0].get("content", "") and "I'll come back tomorrow." in json.dumps(msgs)
+              and str(msgs[-1].get("content", "")).startswith("[Check-in: A day has passed")
+              and (req.get("options") or {}).get("num_predict") == main.CHECKIN_MAX_TOKENS, json.dumps(req)[:300])
+        check("checkins: unread until opened, with a preview", doc.get("checkin_unread") and doc.get("last_checkin_at")
+              and str(doc.get("checkin_preview", "")).startswith("A folded note"), str(doc.get("checkin_preview")))
+        items = cl.get("/api/checkins").json()
+        mine = [x for x in items.get("items", []) if x["story_id"] == sid]
+        check("checkins: Home lists it", items.get("enabled") is True and len(mine) == 1
+              and mine[0]["character_name"] == "Wren Ck" and mine[0]["preview"].startswith("A folded note"), json.dumps(items)[:300])
+        summ = next(x for x in cl.get("/api/stories").json() if x["id"] == sid)
+        check("checkins: the story list marks it", summ.get("checkin_unread") and summ.get("user_turns") == 3
+              and summ.get("last_checkin_at"))
+        check("checkins: never twice without a reply (even days later)",
+              _aio.run(main._checkins_tick(_t.time() + 2 * 86400)) == 0 and len(story()["messages"]) == len(doc["messages"]))
+        r = cl.post(f"/api/stories/{sid}/checkin/seen")
+        check("checkins: opening the story marks it read", r.status_code == 200 and not story().get("checkin_unread")
+              and not [x for x in cl.get("/api/checkins").json()["items"] if x["story_id"] == sid])
+        cl.post("/api/chat", json={"story_id": sid, "action": "send", "user_message": "I found your note."})
+        doc = story()
+        check("checkins: your reply answers it", doc["last_turn_at"] > doc["last_checkin_at"] and not ck.unanswered(doc))
+
+        # one a day: another story is quiet and due, but this one's check-in went out today
+        st2 = cl.post("/api/stories", json={"title": "Harbour", "character_id": ch["id"], "character_name": "Wren Ck",
+                                            "model": "mistral-nemo:12b",
+                                            "messages": [{"role": "assistant", "content": "*Gulls.* Morning."}]}).json()
+        with storage.using_scope(uid):
+            d2 = storage.get_story(st2["id"])
+            d2["messages"] += [{"role": "user", "content": f"Line {i}."} for i in range(3)]
+            d2["last_turn_at"] = _t.time() - 30 * 3600
+            storage.save_story(d2)
+        set_story(last_checkin_at=_t.time() - 60, last_turn_at=_t.time() - 30)      # sent today, and answered
+        n2 = len(d2["messages"])
+        r_cap = _aio.run(main._checkins_tick())
+        with storage.using_scope(uid):
+            after_cap = len(storage.get_story(st2["id"])["messages"])
+        set_story(last_checkin_at=_t.time() - 3 * 86400)                            # that one went out days ago
+        r_next = _aio.run(main._checkins_tick())
+        with storage.using_scope(uid):
+            d2 = storage.get_story(st2["id"])
+            storage.delete_story(st2["id"])
+        check("checkins: one a day across your stories", r_cap == 0 and after_cap == n2
+              and r_next == 1 and d2["messages"][-1].get("checkin"), f"{r_cap} {after_cap} {n2} {r_next}")
+        set_story(last_turn_at=_t.time() - 30 * 3600 + 120, last_checkin_at=_t.time() - 3 * 86400)   # this one quiet again
+        cl.put(f"/api/stories/{sid}/meta", json={"checkins_off": True})
+        check("checkins: a paused story stays quiet", _aio.run(main._checkins_tick()) == 0
+              and next(x for x in cl.get("/api/stories").json() if x["id"] == sid).get("checkins_off") is True)
+        cl.put(f"/api/stories/{sid}/meta", json={"checkins_off": False})
+
+        # the model asleep: no message, a try mark, and no hammering
+        main.OLLAMA_URL = "http://127.0.0.1:9"
+        n0 = len(story()["messages"])
+        r_dead = _aio.run(main._checkins_tick())
+        main.OLLAMA_URL = "http://127.0.0.1:11577"
+        check("checkins: the model asleep → nothing posted, tried later", r_dead == 0 and len(story()["messages"]) == n0
+              and story().get("checkin_try_at"))
+        check("checkins: ...and not retried on the next tick", _aio.run(main._checkins_tick()) == 0
+              and len(story()["messages"]) == n0)
+        set_story(checkin_try_at=None)
+
+        # an unusable reply (the note echoed back) posts nothing
+        _fake_ctl["checkin_reply"] = "[Check-in: A day has passed since Sam and Wren last spoke.]"
+        r_echo = _aio.run(main._checkins_tick())
+        _fake_ctl.pop("checkin_reply", None)
+        check("checkins: an unusable reply posts nothing", r_echo == 0 and len(story()["messages"]) == n0)
+        set_story(checkin_try_at=None)
+
+        # you came back while it was being written: it's dropped
+        async def busy(*a, **k):
+            set_story(last_turn_at=_t.time())
+            return await orig_complete(*a, **k)
+        main.llm.complete_chat = busy
+        r_busy = _aio.run(main._checkins_tick())
+        main.llm.complete_chat = orig_complete
+        check("checkins: you came back meanwhile → dropped", r_busy == 0 and len(story()["messages"]) == n0)
+
+        # Re-rolling a check-in asks for another check-in (not a scene reply), labelled the same
+        with storage.using_scope(uid):
+            dd = storage.get_story(sid)
+            ci_at = _t.time()
+            dd["messages"].append({"role": "assistant", "content": "A note.", "swipes": ["A note."], "swipe_id": 0,
+                                   "checkin": True, "at": ci_at})
+            dd["last_checkin_at"] = ci_at                  # as the writer stamps it
+            storage.save_story(dd)
+        _fake_ctl["reply"] = "Wren Ck: *Another note, this one sealed with wax.* \"The gulls miss you.\""
+        played_before = story().get("last_turn_at")
+        cl.post("/api/chat", json={"story_id": sid, "action": "swipe"})
+        sw = story()["messages"][-1]
+        sysm = [m.get("content", "") for m in _last_payload.get("messages", []) if m.get("role") == "system"]
+        check("checkins: a swipe on a check-in asks for another check-in", sysm and sysm[-1].startswith("[Check-in:")
+              and sw.get("checkin") is True and len(sw.get("swipes") or []) == 2
+              and sw["content"].startswith("*Another note") and (_last_payload.get("options") or {}).get("num_predict")
+              == main.CHECKIN_MAX_TOKENS, json.dumps(sysm[-1:])[:200])
+        cl.post("/api/chat", json={"story_id": sid, "action": "regenerate", "note": "No wax seals."})
+        rg = story()["messages"][-1]
+        sysm = [m.get("content", "") for m in _last_payload.get("messages", []) if m.get("role") == "system"]
+        check("checkins: Skip this / regenerate keeps it a check-in, your note last", rg.get("checkin") is True
+              and rg.get("at") == sw.get("at") and sysm[-1].startswith("[Director's note")
+              and sysm[-2].startswith("[Check-in:"), json.dumps(sysm[-2:])[:300])
+        check("checkins: re-rolling a check-in isn't replying to it", story().get("last_turn_at") == played_before
+              and ck.unanswered(story()), f"{story().get('last_turn_at')} {played_before} {story().get('last_checkin_at')}")
+        _fake_ctl.pop("reply", None)
+        with storage.using_scope(uid):
+            dd = storage.get_story(sid)
+            dd["messages"].pop()
+            storage.save_story(dd)
+
+        # Try one now: straight away, whatever the clock
+        r = cl.post("/api/checkins/now")
+        doc = story()
+        check("checkins: Try one now writes one straight away", r.status_code == 200 and r.json().get("status") == "sent"
+              and r.json().get("story_id") == sid and doc["messages"][-1].get("checkin") and doc.get("checkin_unread"), r.text[:200])
+
+        # a story whose character was deleted is never picked; one without a model borrows yours
+        with storage.using_scope(uid):
+            gone_ch = storage.save_character({"name": "Gone Ck", "description": "Soon deleted."})
+            orphan = storage.save_story({"title": "Orphan", "character_id": gone_ch["id"], "character_name": "Gone Ck",
+                                         "messages": [{"role": "user", "content": f"Hi {i}"} for i in range(3)],
+                                         "last_turn_at": _t.time() + 5})
+            storage.delete_character(gone_ch["id"])
+            summ_o = next(x for x in main._checkin_summaries() if x["id"] == orphan["id"])
+            picked = ck.manual_pick(main._checkin_summaries()) or {}
+            nomodel = storage.save_story({"title": "No model", "character_id": ch["id"], "character_name": "Wren Ck",
+                                          "messages": [{"role": "user", "content": "Hi"}]})
+            r_nm = _aio.run(main._write_checkin(nomodel["id"], manual=True))
+            storage.delete_story(orphan["id"])
+            storage.delete_story(nomodel["id"])
+        check("checkins: a deleted character's story is never picked", summ_o.get("character_id") is None
+              and picked.get("id") != orphan["id"], str(picked.get("title")))
+        check("checkins: a story without its own model borrows your latest one", r_nm.get("status") == "sent", json.dumps(r_nm))
+
+        # an account held for saying it's under 18 gets none
+        set_story(last_turn_at=_t.time() - 30 * 3600, last_checkin_at=_t.time() - 3 * 86400, checkin_unread=None)
+        auth.set_age_hold(uid, True)
+        n1 = len(story()["messages"])
+        r_held = _aio.run(main._checkins_tick())
+        rn = cl.post("/api/checkins/now")
+        check("checkins: a held account gets none", r_held == 0 and len(story()["messages"]) == n1 and rn.status_code == 403,
+              rn.text[:200])
+        auth.set_age_hold(uid, False)
+        check("checkins: ...and they resume once it's cleared", _aio.run(main._checkins_tick()) == 1
+              and story()["messages"][-1].get("checkin"))
+    finally:
+        main.llm.complete_chat = orig_complete
+        main.OLLAMA_URL = "http://127.0.0.1:11577"
+        _fake_ctl.pop("checkin_reply", None)
+        if saved_acc is None:
+            os.environ.pop("LANTERN_ACCOUNTS", None)
+        else:
+            os.environ["LANTERN_ACCOUNTS"] = saved_acc
+
+
 def main():
     print("Running AI Roleplayer backend self-test...\n")
     for fn in [test_samplers, test_strip_think, test_substitute, test_examples,
@@ -4333,7 +4633,7 @@ def main():
                test_tts_client, test_llm_backend, test_storage_scope, test_storage_migration,
                test_integration, test_step5, test_accounts, test_social, test_images, test_safety_floor,
                test_step5_accounts, test_step6_art, test_minor_signal, test_creator, test_house_style,
-               test_importers, test_better_covers]:
+               test_importers, test_better_covers, test_checkins]:
         try:
             fn()
         except Exception as e:

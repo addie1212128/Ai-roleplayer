@@ -2328,3 +2328,48 @@ body.reduce-motion .cr-wand.busy .ic, body.reduce-motion #cr-draft .ic { animati
   .imp-row, .imp-res { padding: 10px 12px; gap: 10px; }
   .imp-extra select { flex: 1 1 100%; }
 }
+
+/* ---------- check-ins: a character reaches out after a quiet stretch ---------- */
+.checkin-list { display: grid; gap: 12px; }
+.checkin-card { position: relative; display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; gap: 14px; align-items: center;
+  padding: 14px 16px; border-radius: 16px; cursor: pointer; background: var(--surface-2);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line)); transition: border-color .15s, background .15s; }
+.checkin-card:hover, .checkin-card:focus-visible { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--surface-2)); }
+.checkin-ava { position: relative; width: 56px; height: 56px; border-radius: 50%; overflow: hidden;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent), 0 0 18px color-mix(in srgb, var(--gold) 25%, transparent); }
+.checkin-ava .av { width: 100%; height: 100%; object-fit: cover; display: block; }
+body.blur-nsfw .checkin-ava.nsfw-art:not(.revealed) img { filter: blur(10px) saturate(.6); }
+.checkin-head { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; font: 600 15px/1.3 var(--font-ui); color: var(--ink); }
+.checkin-head span { font-weight: 500; font-size: 13px; color: var(--ink-3); }
+.checkin-text { margin: 4px 0 6px; font: 17px/1.45 var(--font-story); color: var(--ink);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.checkin-story { display: flex; align-items: center; gap: 6px; font: 500 12.5px/1.2 var(--font-ui); color: var(--ink-3); min-width: 0; }
+.checkin-story span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.checkin-story .ic { width: 14px; height: 14px; flex: none; }
+.checkin-go { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 14px; border-radius: 999px;
+  background: var(--accent); color: #fff; font: 600 14px/1 var(--font-ui); }
+.checkin-go .ic { width: 16px; height: 16px; }
+@media (max-width: 640px) {
+  .checkin-card { grid-template-columns: 44px minmax(0, 1fr); gap: 12px; padding: 12px 14px; }
+  .checkin-ava { width: 44px; height: 44px; }
+  .checkin-go { display: none; }
+  .checkin-text { font-size: 16px; }
+}
+/* a story with an unread check-in */
+.cover-mark.cover-new { background: var(--accent); color: #fff; box-shadow: 0 0 14px color-mix(in srgb, var(--accent) 60%, transparent); }
+/* the Stories nav item and phone tab: a small lantern-gold dot */
+.nav-item.has-dot, .mtab.has-dot { position: relative; }
+.nav-item.has-dot::after { content: ""; position: absolute; top: 10px; left: 26px; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--gold); box-shadow: 0 0 0 2px var(--surface-1), 0 0 8px color-mix(in srgb, var(--gold) 70%, transparent); }
+.mtab.has-dot::after { content: ""; position: absolute; top: 6px; left: calc(50% + 6px); width: 8px; height: 8px; border-radius: 50%;
+  background: var(--gold); box-shadow: 0 0 0 2px var(--surface-1); }
+/* in the chat: the message the character sent on their own */
+.msg.checkin .checkin-tag { display: inline-flex; align-items: center; gap: 6px; margin: 2px 0 6px; font: 600 12px/1 var(--font-ui);
+  letter-spacing: .02em; color: var(--violet-ink); }
+.msg.checkin .checkin-tag .ic { width: 14px; height: 14px; }
+.msg.checkin .bubble { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--gold) 70%, transparent); }
+/* Preferences › Check-ins */
+.quiet-ctl { display: flex; align-items: center; gap: 8px; color: var(--ink-3); }
+.quiet-ctl input[type="time"] { width: auto; min-width: 116px; background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+  border-radius: 8px; padding: 8px 10px; font: inherit; font-size: 14px; color-scheme: dark light; }
+.prefs-group.checkins-off .checkin-dep { opacity: .55; }

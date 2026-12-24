@@ -432,6 +432,15 @@ def list_stories() -> list[dict]:
             "art_pending": s.get("art_pending"),       # a cover is being painted
             "cover_auto": s.get("cover_auto"),         # the cover was painted here (repaintable)
             "art_error": s.get("art_error"),
+            # Check-ins (app/checkins.py): when you last played, and the last message
+            # a character sent on its own (unread until you open the story).
+            "last_turn_at": s.get("last_turn_at"),
+            "user_turns": sum(1 for m in s.get("messages", []) if m.get("role") == "user"),
+            "last_checkin_at": s.get("last_checkin_at"),
+            "checkin_unread": s.get("checkin_unread"),
+            "checkin_preview": s.get("checkin_preview"),
+            "checkin_try_at": s.get("checkin_try_at"),
+            "checkins_off": bool(s.get("checkins_off")),
         })
     # Pinned first, then most-recently-updated.
     out.sort(key=lambda s: (not s["pinned"], -s.get("updated", 0)))

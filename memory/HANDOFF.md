@@ -3,6 +3,43 @@
 LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod via the
 SSH tunnel, built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## Shipped 2026-12-24 — CHARACTER CHECK-INS (NOT deployed yet — VPS pull + restart)
+Opt-in (Preferences › Check-ins, off by default): after a quiet stretch a character sends one short
+message, in character, into the story.
+- **Rules** app/checkins.py (pure, tested without a model): single-character stories played since this
+  shipped (`last_turn_at`, stamped on every chat commit except re-rolls of a check-in), not off the
+  record, not paused (`checkins_off`: story ⋯ / meta), ≥3 of your own turns, played within 30 days. Due
+  after a day / a few days / a week (`checkin_after`) + 0–3 h jitter. Never in quiet hours (`quiet_start`
+  / `quiet_end` on your clock: `tz` = the browser's IANA name, `tz_offset` as fallback). Never twice
+  without a reply (`last_checkin_at >= last_turn_at`). One a day per account (local date). Ones held
+  overnight spread over 90 min after quiet hours end. A failed try backs off 2 h (`checkin_try_at`).
+- **Writer** main.py `_write_checkin`: the story's own prompt (assemble_prompt: memory, summaries,
+  lorebook, limits, adults-only rule) + `checkins.instruction` last (warm; no guilt, pleading or urgency;
+  never "I suffered while you were away"; non-explicit, and content_allowed is forced off). 220 tokens,
+  180 s timeout. Re-checks under the story lock (you came back meanwhile → dropped). Posted as an
+  assistant message {checkin: true, at}; the story gets checkin_unread / last_checkin_at /
+  checkin_preview. With the model unpinned, a story with no model borrows your latest story's. A story
+  whose character was deleted is never picked.
+- **Clock** `_checkins_tick` every 10 min (startup loop, first look after 90 s; RP_CHECKINS=0 stops it):
+  every account (skips suspended and age-held), at most one message per account. Assumes ONE uvicorn
+  worker (as deployed); more workers would double-send.
+- **Endpoints** GET /api/checkins (unread, newest first) · POST /api/stories/{sid}/checkin/seen ·
+  POST /api/checkins/now ("Try one now": skips the clock rules; rate-limited; 403 when held) ·
+  PUT /api/stories/{sid}/meta {checkins_off} · prefs keys through /api/prefs.
+- **Chat** swipe / regenerate / Skip this on a check-in re-asks for a check-in (its note goes before any
+  director's note), keeps the label and time, skips the memory/bond/goal/summary hooks, and isn't a
+  reply (no last_turn_at stamp). A real reply clears unread.
+- **UI** Preferences › Check-ins (toggle, After, Quiet hours, Notify me while open, Try one now); Home
+  "Checked in" cards (preview hidden with a discreet title); "New message" badge on story covers; gold
+  dot on Stories (sidebar + phone tab); "(n)" in the tab title; "Checked in · time" tag in chat; story ⋯
+  "Check-ins from this character". Polls /api/checkins every 4 min while visible (or always, when
+  notifications are on); browser notifications go through the service worker (sw.js notificationclick
+  opens the story; discreet → "New message", no icon or preview).
+- **Not built**: real phone push while LANTERN is closed (Web Push needs VAPID keys + pywebpush + a pip
+  install on the VPS; iOS only for an installed PWA). That's the natural next step if wanted.
+- Tests: selftest `test_checkins` (43; 1008 total), browser suite check-ins section (150 total). The real
+  model's check-in wording is untested (fake model only): try "Try one now" after deploying.
+
 ## Shipped 2026-12-24 — BETTER STORY COVERS (LIVE 2026-12-24; CI all 5 jobs green on 5375e75)
 - **Place line**: before a cover is painted, `_cover_scene` (main.py) asks the story's model (the pinned
   one) to describe where the story opens in one line (houseart `COVER_SCENE_SYSTEM` /

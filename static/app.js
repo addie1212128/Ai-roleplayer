@@ -42,7 +42,8 @@ const NEUTRAL_ICON = "data:image/svg+xml," + encodeURIComponent("<svg xmlns='htt
 function _flag(k, dflt) { try { const v = localStorage.getItem(k); return v == null ? dflt : v === "1"; } catch { return dflt; } }
 function _setFlag(k, on) { try { localStorage.setItem(k, on ? "1" : "0"); } catch {} }
 let _lastTitle = "LANTERN";
-function setTitle(t) { _lastTitle = t || "LANTERN"; document.title = _flag("rp-discreet", false) ? DISCREET_TITLE : _lastTitle; }
+let _titleCount = 0;   // unread check-ins: "(2) LANTERN" (never with a discreet title)
+function setTitle(t) { _lastTitle = t || "LANTERN"; document.title = _flag("rp-discreet", false) ? DISCREET_TITLE : (_titleCount ? `(${_titleCount}) ` : "") + _lastTitle; }
 if (_flag("rp-discreet", false)) document.title = DISCREET_TITLE;
 const _rawFetch = window.fetch.bind(window);
 window.fetch = async (input, init) => {
@@ -519,7 +520,7 @@ function renderMessages() {
   }
   const char = currentCharacter();
   box.insertAdjacentHTML("afterbegin", aiNoticeHtml());
-  msgs.forEach((m, i) => box.appendChild(buildBubble(m, i, char, i === msgs.length - 1, !_sameSpeaker(msgs[i - 1], m))));
+  msgs.forEach((m, i) => box.appendChild(buildBubble(m, i, char, i === msgs.length - 1, !_sameSpeaker(msgs[i - 1], m) || !!m.checkin)));
   box.scrollTop = follow ? box.scrollHeight : prevTop;
   updateJumpLatest();
   if (sceneOn()) renderScene();   // keep the visual-novel caption in sync
@@ -528,7 +529,7 @@ function renderMessages() {
 function buildBubble(m, i, char, isLast, first = true) {
   const isUser = m.role === "user";
   const wrap = document.createElement("article");
-  wrap.className = `msg ${isUser ? "user" : "ai"}${first ? " first" : " cont"}${m.ooc ? " ooc" : ""}${isLast ? " last" : ""}`;
+  wrap.className = `msg ${isUser ? "user" : "ai"}${first ? " first" : " cont"}${m.ooc ? " ooc" : ""}${m.checkin ? " checkin" : ""}${isLast ? " last" : ""}`;
   wrap.tabIndex = -1;   // a tap focuses the message, which shows its actions on touch screens
   const speaker = isUser ? null : ((isGroupStory() ? msgCharacter(m) : null) || char);
   const name = isUser ? "You" : (m.ooc ? "The narrator" : (m.name || (speaker && speaker.name) || "Character"));
@@ -545,6 +546,12 @@ function buildBubble(m, i, char, isLast, first = true) {
     const sp = document.createElement("div"); sp.className = "speaker"; sp.textContent = m.name;
     sp.setAttribute("aria-hidden", "true");
     col.appendChild(sp);
+  }
+  if (m.checkin && !isUser) {            // a message the character sent on their own
+    const tag = document.createElement("div");
+    tag.className = "checkin-tag";
+    tag.innerHTML = `${_icon("bell")}<span>Checked in${m.at ? " · " + escapeHtml(timeAgo(m.at)) : ""}</span>`;
+    col.appendChild(tag);
   }
   const bubble = document.createElement("div");
   bubble.className = "bubble";
@@ -943,6 +950,7 @@ function updateHeader() {
    "#scene-btn", "#scene-art-btn", "#story-more-btn"].forEach((sel) => { const el = $(sel); if (el) el.classList.toggle("hidden", !open); });
   $("#composer").classList.toggle("hidden", !open);
   const orb = $("#off-record-btn"); if (orb) orb.setAttribute("aria-checked", open && state.story.off_record ? "true" : "false");
+  syncCheckinsBtn();
   const mb = $("#moment-btn"); if (mb) mb.classList.toggle("hidden", !(open && state.imagesEnabled));
   if (open) {
     $("#an-input").value = (state.story.authors_note || {}).text || "";
@@ -1986,6 +1994,7 @@ async function openStory(id) {
   state.story = await api.getStory(id);
   renderStories(); renderMessages(); updateHeader();
   $("#ctx-meter").classList.add("hidden");
+  if (state.story && state.story.checkin_unread) markCheckinSeen(state.story.id);
 }
 
 // ---------- home hub (dashboard landing) ----------
@@ -2361,6 +2370,13 @@ function coverCard(s, glow) {
     mark.innerHTML = `${_icon("eye")}<span>Off the record</span>`;
     c.appendChild(mark);
   }
+  if (s.checkin_unread) {
+    const mark = document.createElement("span");
+    mark.className = "cover-mark cover-new"; mark.title = `${s.character_name || "Your character"} checked in`;
+    mark.innerHTML = `${_icon("bell")}<span>New message</span>`;
+    c.appendChild(mark);
+    c.setAttribute("aria-label", c.getAttribute("aria-label") + ", new message");
+  }
   if (s.background_image && isAdultChar((state.characters || []).find((x) => x.id === s.character_id))) markAdultArt(c);
   _cardAction(c, () => navigate("#/story/" + encodeURIComponent(s.id)));
   return c;
@@ -2589,6 +2605,8 @@ function renderHub() {
   if (!hub) return;
   hub.innerHTML = "";
   hub.appendChild(homeHero());
+  const checkedIn = checkinsSection();
+  if (checkedIn) hub.appendChild(checkedIn);
   const recent = [...(state.stories || [])].sort((a, b) => (b.updated || 0) - (a.updated || 0)).slice(0, 4);
   if (recent.length) {
     const grid = document.createElement("div");
@@ -3911,6 +3929,8 @@ function storyMenuEntries(s) {
     { label: "Rename…", icon: "edit", fn: () => renameStory(s) },
     { label: "Edit tags…", icon: "tag", fn: () => editStoryTags(s) },
     { label: s.off_record ? "Back on the record" : "Off the record", icon: "eye", fn: () => setOffRecord(!s.off_record, s.id) },
+    (state.uprefs && state.uprefs.checkins && s.character_id && !(s.member_ids || []).length && !s.off_record)
+      ? { label: s.checkins_off ? "Allow check-ins" : "Pause check-ins", icon: "bell", fn: () => setStoryCheckins(s.id, !!s.checkins_off) } : null,
     state.imagesEnabled ? { label: s.background_image ? "Paint a new cover" : "Paint a cover", icon: "wand", fn: () => paintCover(s) } : null,
     { sep: true },
     { label: "Export (.json)", icon: "download", fn: () => window.open(`/api/stories/${s.id}/export${tokenQ()}`, "_blank") },
@@ -5150,7 +5170,7 @@ function wireMobileTabs() {
 }
 
 // --- Preferences: grouped pages (one at a time) and a search across every label ---
-const PREF_GROUPS = ["appearance", "content", "privacy", "voice", "model", "account", "data", "help"];
+const PREF_GROUPS = ["appearance", "content", "checkins", "privacy", "voice", "model", "account", "data", "help"];
 let _prefGroup = "appearance";
 function renderPreferences(group) {
   applyTheme(_theme());
@@ -5171,6 +5191,7 @@ function renderPreferences(group) {
   syncAppearancePrefs();
   renderContentPrefs();
   renderPrivacyPrefs();
+  renderCheckinPrefs();
   const q = $("#prefs-search");
   filterPrefs(q ? q.value : "");
   const pg = $("#page-preferences"); if (pg) pg.scrollTop = 0;
@@ -5244,6 +5265,7 @@ function syncAppearancePrefs() {
 async function loadUserPrefs() {
   try { state.uprefs = await api.prefs(); } catch (e) { /* keep what we had */ }
   applyUserPrefs();
+  _syncCheckinTz();
 }
 function applyUserPrefs() {
   const p = state.uprefs || {};
@@ -5261,7 +5283,7 @@ function renderContentPrefs() {
   const p = state.uprefs;
   const box = $("#prefs-content"); if (!box) return;
   box.classList.toggle("is-loading", !p);
-  if (!p) { if (!renderContentPrefs._busy) { renderContentPrefs._busy = true; loadUserPrefs().finally(() => { renderContentPrefs._busy = false; if (state.uprefs) { renderContentPrefs(); renderPrivacyPrefs(); } }); } return; }
+  if (!p) { if (!renderContentPrefs._busy) { renderContentPrefs._busy = true; loadUserPrefs().finally(() => { renderContentPrefs._busy = false; if (state.uprefs) { renderContentPrefs(); renderPrivacyPrefs(); renderCheckinPrefs(); } }); } return; }
   const shown = p.effective_intensity || p.intensity;
   document.querySelectorAll("#prefs-intensity [data-intensity]").forEach((b) => {
     b.setAttribute("aria-checked", b.dataset.intensity === shown ? "true" : "false");
@@ -5294,7 +5316,7 @@ function renderContentPrefs() {
 async function savePrefsPatch(patch, msg) {
   try {
     state.uprefs = await api.savePrefs(patch);
-    applyUserPrefs(); renderContentPrefs(); renderPrivacyPrefs();
+    applyUserPrefs(); renderContentPrefs(); renderPrivacyPrefs(); renderCheckinPrefs(); syncCheckinsBtn();
     if (state.story) renderMessages();     // the notice line says what applies
     if (msg) { showToast(msg); announce(msg); }
   } catch (e) { showToast("⚠️ " + e.message); }
@@ -5544,6 +5566,14 @@ function wirePreferences() {
   });
   on("#prefs-paint-missing", () => paintMissing());
   on("#prefs-repaint-covers", () => repaintCovers());
+  // check-ins
+  on("#prefs-checkins-on", () => toggleCheckins());
+  document.querySelectorAll("#prefs-checkin-after [data-after]").forEach((b) => {
+    b.onclick = () => savePrefsPatch({ checkin_after: b.dataset.after, ..._tzPatch() }, `Check-ins come after ${CHECKIN_AFTER_LABEL[b.dataset.after]}`);
+  });
+  ["#prefs-quiet-start", "#prefs-quiet-end"].forEach((sel) => { const el = $(sel); if (el) el.onchange = () => saveQuietHours(); });
+  on("#prefs-checkin-notify", () => toggleCheckinNotify());
+  on("#prefs-checkin-now", () => tryCheckinNow());
   // privacy & lock
   on("#prefs-cover", () => savePrefsPatch({ privacy_cover: !(state.uprefs && state.uprefs.privacy_cover) },
     !(state.uprefs && state.uprefs.privacy_cover) ? "Privacy cover on — press Esc twice to cover the screen" : "Privacy cover off"));
@@ -6549,6 +6579,187 @@ function wireStudio() {
   });
 }
 
+// ---------- check-ins ----------
+// After a quiet stretch a character can send you a short message, in character,
+// into your story (Preferences › Check-ins, off unless turned on). The server
+// writes them on its own clock (app/checkins.py); the page polls for unread
+// ones, shows them on Home, marks their stories, and can raise a browser
+// notification while LANTERN is open in another tab.
+const CHECKIN_NOTIFY_KEY = "rp-checkin-notify";
+const CHECKIN_AFTER_LABEL = { day: "a quiet day", days: "a few quiet days", week: "a quiet week" };
+let _checkinPoll = null, _checkinKnown = null, _checkinLast = 0;
+
+function _tzPatch() {
+  let tz = "";
+  try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch {}
+  return { tz, tz_offset: -new Date().getTimezoneOffset() };
+}
+function _syncCheckinTz() {               // you travelled: quiet hours follow your clock
+  const p = state.uprefs;
+  if (!p || !p.checkins) return;
+  const t = _tzPatch();
+  if (t.tz !== (p.tz || "") || t.tz_offset !== (p.tz_offset || 0)) api.savePrefs(t).then((np) => { state.uprefs = np; }).catch(() => {});
+}
+function _checkinNotifyOn() {
+  return _flag(CHECKIN_NOTIFY_KEY, false) && "Notification" in window && Notification.permission === "granted";
+}
+function renderCheckinPrefs() {
+  const p = state.uprefs || {};
+  _setSwitch("#prefs-checkins-on", !!p.checkins);
+  document.querySelectorAll("#prefs-checkin-after [data-after]").forEach((b) =>
+    b.setAttribute("aria-checked", b.dataset.after === (p.checkin_after || "day") ? "true" : "false"));
+  const qs = $("#prefs-quiet-start"), qe = $("#prefs-quiet-end");
+  if (qs && document.activeElement !== qs) qs.value = p.quiet_start || "22:00";
+  if (qe && document.activeElement !== qe) qe.value = p.quiet_end || "08:00";
+  const tz = $("#prefs-checkin-tz"); if (tz) tz.textContent = _tzPatch().tz || "your time";
+  _setSwitch("#prefs-checkin-notify", _checkinNotifyOn());
+  const g = $("#prefs-checkins"); if (g) g.classList.toggle("checkins-off", !p.checkins);
+}
+async function toggleCheckins() {
+  const next = !(state.uprefs && state.uprefs.checkins);
+  const after = CHECKIN_AFTER_LABEL[(state.uprefs && state.uprefs.checkin_after) || "day"];
+  await savePrefsPatch({ checkins: next, ..._tzPatch() },
+    next ? `Check-ins on: a character can reach out after ${after}` : "Check-ins off");
+}
+async function saveQuietHours() {
+  const qs = $("#prefs-quiet-start"), qe = $("#prefs-quiet-end");
+  if (!qs || !qe || !qs.value || !qe.value) return;
+  await savePrefsPatch({ quiet_start: qs.value, quiet_end: qe.value, ..._tzPatch() },
+    qs.value === qe.value ? "No quiet hours" : `Quiet hours: ${qs.value} to ${qe.value}`);
+}
+async function toggleCheckinNotify() {
+  if (_checkinNotifyOn()) {
+    _setFlag(CHECKIN_NOTIFY_KEY, false); renderCheckinPrefs();
+    showToast("Check-in notifications off on this device"); return;
+  }
+  if (!("Notification" in window)) { showToast("This browser can't show notifications."); return; }
+  let perm = Notification.permission;
+  if (perm === "default") { try { perm = await Notification.requestPermission(); } catch { perm = "denied"; } }
+  if (perm !== "granted") {
+    renderCheckinPrefs();
+    showToast("Notifications are blocked for this site. Allow them in your browser's site settings."); return;
+  }
+  _setFlag(CHECKIN_NOTIFY_KEY, true); renderCheckinPrefs();
+  showToast("You'll get a notification when a check-in arrives while LANTERN is open");
+}
+async function tryCheckinNow() {
+  const b = $("#prefs-checkin-now");
+  if (b) { b.disabled = true; b.textContent = "Writing…"; }
+  try {
+    const r = await jsend("/api/checkins/now", "POST");
+    showToast(`${r.character_name || "Your character"} checked in`);
+    await refreshStories();
+    navigate("#/story/" + encodeURIComponent(r.story_id));    // see it where it landed
+  } catch (e) { showToast("⚠️ " + e.message); }
+  finally { if (b) { b.disabled = false; b.textContent = "Try one now"; } }
+}
+function syncCheckinsBtn() {
+  const b = $("#checkins-btn"); if (!b) return;
+  const open = !!state.story;
+  b.setAttribute("aria-checked", open && !state.story.checkins_off ? "true" : "false");
+  b.classList.toggle("hidden", !open || isGroupStory() || !!state.story.off_record || !(state.uprefs && state.uprefs.checkins));
+}
+async function setStoryCheckins(sid, allow) {
+  try {
+    const st = await api.storyMeta(sid, { checkins_off: !allow });
+    if (state.story && state.story.id === sid) { state.story = st; syncCheckinsBtn(); }
+    showToast(allow ? "Check-ins on for this story" : "Check-ins paused for this story");
+    await refreshStories();
+  } catch (e) { showToast("⚠️ " + e.message); }
+}
+
+async function pollCheckins(force, quiet) {
+  if (state.accounts && !state.me) return;
+  if (!force && Date.now() - _checkinLast < 45000) return;
+  _checkinLast = Date.now();
+  let r;
+  try { r = await jget("/api/checkins"); } catch { return; }
+  const items = r.items || [];
+  const key = (x) => x.story_id + ":" + x.at;
+  const fresh = _checkinKnown ? items.filter((x) => !_checkinKnown.has(key(x))) : [];
+  _checkinKnown = new Set(items.map(key));
+  const changed = items.map(key).join("|") !== (state.checkins || []).map(key).join("|");
+  state.checkins = items;
+  if (fresh.length && !quiet) announceCheckins(fresh);
+  if (!changed) return;
+  renderCheckinBadges();
+  if (fresh.length) { try { await refreshStories(); } catch {} }   // story cards get their mark
+  if (document.body.dataset.page === "home") renderHub();
+}
+function startCheckinPolling() {
+  if (_checkinPoll) return;
+  pollCheckins(true, true);
+  // Every 4 minutes while you're looking (or always, if you asked to be notified).
+  _checkinPoll = setInterval(() => { if (document.visibilityState === "visible" || _checkinNotifyOn()) pollCheckins(); }, 240000);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") pollCheckins(); });
+}
+function announceCheckins(list) {
+  const x = list[0];
+  const who = x.character_name || "A character";
+  const more = list.length > 1 ? ` (and ${list.length - 1} more)` : "";
+  showToast(`${who} checked in${more}`);
+  announce(`${who} checked in${more}.`);
+  if (!_checkinNotifyOn() || document.visibilityState === "visible") return;
+  const discreet = _flag("rp-discreet", false);
+  const title = discreet ? "New message" : `${who} checked in`;
+  const hash = "#/story/" + encodeURIComponent(x.story_id);
+  const opts = { body: discreet ? "" : (x.preview || ""), tag: "lantern-checkin", data: { hash } };
+  if (!discreet) opts.icon = "/static/media/icon-192.png";
+  const plain = () => {
+    try {
+      const n = new Notification(title, opts);
+      n.onclick = () => { window.focus(); navigate(hash); n.close(); };
+    } catch {}
+  };
+  if (navigator.serviceWorker && navigator.serviceWorker.controller) {
+    navigator.serviceWorker.ready.then((reg) => reg.showNotification(title, opts)).catch(plain);
+  } else plain();
+}
+function renderCheckinBadges() {
+  const n = (state.checkins || []).length;
+  document.querySelectorAll('[data-nav="stories"], [data-mtab="stories"]').forEach((el) => {
+    el.classList.toggle("has-dot", n > 0);
+    if (n) el.setAttribute("aria-label", `Stories, ${n} new ${_plural(n, "message", "messages")}`);
+    else el.removeAttribute("aria-label");
+  });
+  _titleCount = n; setTitle(_lastTitle);
+}
+async function markCheckinSeen(sid) {
+  state.checkins = (state.checkins || []).filter((x) => x.story_id !== sid);
+  const s = (state.stories || []).find((x) => x.id === sid); if (s) s.checkin_unread = null;
+  if (state.story && state.story.id === sid) state.story.checkin_unread = null;
+  renderCheckinBadges();
+  try { await jsend(`/api/stories/${encodeURIComponent(sid)}/checkin/seen`, "POST"); } catch {}
+}
+// Home: who checked in, newest first.
+function checkinsSection() {
+  const list = state.checkins || [];
+  if (!list.length) return null;
+  const discreet = _flag("rp-discreet", false);
+  const box = document.createElement("div");
+  box.className = "checkin-list";
+  list.slice(0, 3).forEach((x) => {
+    const ch = (state.characters || []).find((c) => c.id === x.character_id)
+      || { name: x.character_name, avatar_image: x.avatar_image, avatar_v: x.avatar_v, avatar: x.avatar };
+    const card = document.createElement("article");
+    card.className = "checkin-card";
+    card.setAttribute("aria-label", `${x.character_name || "A character"} checked in, in “${x.title || "Untitled"}”. Open the story`);
+    card.innerHTML =
+      `<div class="checkin-ava">${portraitHtml(ch)}</div>` +
+      `<div class="checkin-body">` +
+        `<div class="checkin-head"><b>${escapeHtml(x.character_name || "A character")}</b><span>checked in · ${escapeHtml(timeAgo(x.at))}</span></div>` +
+        `<p class="checkin-text">${escapeHtml(discreet ? "A new message is waiting in your story." : (x.preview || ""))}</p>` +
+        `<div class="checkin-story">${_icon("book")}<span>${escapeHtml(x.title || "Untitled")}</span></div>` +
+      `</div>` +
+      `<span class="checkin-go" aria-hidden="true">${_icon("chat")}Reply</span>`;
+    if (ch.avatar_image && isAdultChar(ch)) markAdultArt(card.querySelector(".checkin-ava"));
+    _cardAction(card, () => navigate("#/story/" + encodeURIComponent(x.story_id)));
+    box.appendChild(card);
+  });
+  const more = list.length > 3 ? `${list.length - 3} more in Stories` : "";
+  return homeSection(list.length === 1 ? "Checked in" : "New messages", more, "#/stories", box);
+}
+
 // --- notifications ---
 const _NOTIF_ICON = { follow: "👤", favorite: "⭐", clone: "⇩" };
 async function refreshNotifBadge() {
@@ -6867,6 +7078,8 @@ function init() {
   { const wc = $("#welcome-close"); if (wc) wc.onclick = () => $("#welcome-modal").classList.add("hidden"); }
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
+    // A check-in notification was tapped: open its story here.
+    navigator.serviceWorker.addEventListener("message", (e) => { const d = e.data || {}; if (d.type === "open" && typeof d.hash === "string" && d.hash.startsWith("#/")) navigate(d.hash); });
   }
   $("#community-refresh").onclick = loadCommunity;
   { const cs = $("#community-search"); if (cs) cs.addEventListener("input", renderCommunityCards); }
@@ -7174,6 +7387,8 @@ function init() {
   if (offRec) offRec.addEventListener("change", () => setOffRecord(offRec.checked));
   const offBtn = $("#off-record-btn");
   if (offBtn) offBtn.addEventListener("click", () => { if (state.story) setOffRecord(!state.story.off_record); });
+  const ciBtn = $("#checkins-btn");
+  if (ciBtn) ciBtn.addEventListener("click", () => { if (state.story) setStoryCheckins(state.story.id, !!state.story.checkins_off); });
 
   // author's note (save on blur)
   $("#an-input").addEventListener("change", async () => {
@@ -7245,6 +7460,7 @@ async function loadInitialData() {
   api.imagesStatus().then((s) => { state.imagesEnabled = !!s.enabled; applyImagesEnabled(); }).catch(() => {});
   await Promise.all([refreshCharacters(), refreshStories(), refreshPersonas(), refreshLorebooks(), refreshItems(), refreshGroups(), refreshLocations(), refreshStarters()]);
   await renderRoute();   // land on whatever page the URL names (default: Home)
+  startCheckinPolling();  // characters who checked in while you were away
 }
 
 // ---------- accounts (dormant unless the server has LANTERN_ACCOUNTS on) ----------

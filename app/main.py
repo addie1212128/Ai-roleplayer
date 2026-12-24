@@ -30,7 +30,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 
-from . import auth, cards, chapters, context, creator, houseart, images, importers, llm, memory, objectives, rag, recall, relationship, safety, sharing, social, starters, storage, tts, userprefs, vault, worldvault
+from . import auth, cards, chapters, checkins, context, creator, houseart, images, importers, llm, memory, objectives, rag, recall, relationship, safety, sharing, social, starters, storage, tts, userprefs, vault, worldvault
 from .samplers import DEFAULTS, build_options, pick_sampler_fields, preset_for
 
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
@@ -213,6 +213,7 @@ class StoryMeta(BaseModel):
     intensity: Optional[str] = None   # "" = the account default; fade / suggestive / explicit
     pacing: Optional[str] = None      # "" = the account default; slow / natural / fast
     off_record: Optional[bool] = None  # kept out of long-term memory and chapter exports
+    checkins_off: Optional[bool] = None  # this story's character never checks in
 
 
 class ChapterReq(BaseModel):
@@ -1606,6 +1607,14 @@ async def chat(req: ChatReq):
             # narrator (an OOC send, or a regenerate / swipe / continue of one).
             ooc_turn = (action in ("send", "regenerate", "swipe", "continue")
                         and bool(ctx_msgs and ctx_msgs[-1].get("ooc")))
+            # Re-rolling a check-in (swipe, regenerate, Skip this) asks for another
+            # check-in, not a reply to the scene, and keeps it non-explicit.
+            checkin_turn = (action in ("swipe", "regenerate") and bool(msgs)
+                            and msgs[-1].get("role") == "assistant" and bool(msgs[-1].get("checkin")))
+            checkin_at = msgs[-1].get("at") if checkin_turn else None
+            if checkin_turn:
+                settings["content_allowed"] = False
+                settings["num_predict"] = CHECKIN_MAX_TOKENS
 
             # Group scenes: one member speaks per turn. Pick the active speaker
             # and swap in their card; label past turns so speakers are distinct.
@@ -1682,6 +1691,10 @@ async def chat(req: ChatReq):
                 messages.append({"role": "system", "content": (
                     f"[Director's note — apply this to the reply you are about to write; "
                     f"do not mention or quote this note: {note}]")})
+            if checkin_turn:
+                quiet = float(checkin_at or time.time()) - float(story.get("last_turn_at") or checkin_at or time.time())
+                messages.insert(len(messages) - (1 if note else 0), {"role": "system", "content": checkins.instruction(
+                    character.get("name"), user_name, quiet)})
             if ooc_turn:
                 messages.append({"role": "system", "content": context.ooc_instruction(
                     character.get("name", "the character"), user_name)})
@@ -1710,6 +1723,8 @@ async def chat(req: ChatReq):
             clean = context.strip_think(full)
             if active and clean.startswith(active["name"] + ":"):
                 clean = clean[len(active["name"]) + 1:].lstrip()  # model echoed the name
+            if checkin_turn:
+                clean = checkins.clean(clean, character.get("name")) or clean
             if not clean.strip():
                 yield _sse({"error": "The model returned an empty reply. Try again, "
                                      "lower the temperature, or pick another model."})
@@ -1728,6 +1743,9 @@ async def chat(req: ChatReq):
                     msg["name"] = active["name"]
                 if ooc_turn:
                     msg["ooc"] = True        # an out-of-character answer from the narrator
+                if checkin_turn:             # still the message they sent on their own
+                    msg["checkin"] = True
+                    msg["at"] = checkin_at or time.time()
                 return msg
 
             # Which remembered facts / earlier moments this reply drew on (the spark).
@@ -1776,6 +1794,9 @@ async def chat(req: ChatReq):
                 _attach(last)
                 idx = len(msgs) - 1
 
+            if not msgs[-1].get("checkin"):          # re-rolling a check-in isn't replying to it
+                story["last_turn_at"] = time.time()  # when you last played (check-ins wait on it)
+            story.pop("checkin_unread", None)        # you're here: any check-in has been seen
             storage.save_story(story)
             summarized = False
             memorized = False
@@ -1783,7 +1804,7 @@ async def chat(req: ChatReq):
             obj_changed = None
             # OOC talk is about the story, not part of it: it doesn't feed memory,
             # the relationship, objectives or summaries.
-            if action in ("send", "regenerate", "group_speak") and not ooc_turn:
+            if action in ("send", "regenerate", "group_speak") and not ooc_turn and not checkin_turn:
                 summarized = await _maybe_summarize(story, model)
                 if settings.get("auto_memory", True) and not story.get("off_record"):
                     try:
@@ -3596,6 +3617,8 @@ async def update_story_meta(sid: str, meta: StoryMeta):
                 raise HTTPException(400, "Pacing must be slow, natural or fast.")
         if "off_record" in patch:
             patch["off_record"] = bool(patch["off_record"])
+        if "checkins_off" in patch:
+            patch["checkins_off"] = bool(patch["checkins_off"])
         story.update(patch)
         return _story_response(storage.save_story(story))
 
@@ -4895,6 +4918,182 @@ async def repaint_covers():
             await _art_request("cover", summ["id"], force="auto")
             covers += 1
     return {"ok": True, "covers": covers}
+
+
+# --- check-ins: a character reaches out after a quiet stretch --------------------
+# Opt-in (Preferences › Check-ins). app/checkins.py holds the rules: when, which
+# story, quiet hours, one a day, never twice without a reply. Here the message is
+# written with the story's own prompt (memory, summaries, lorebook, your limits,
+# the adults-only rule) plus a note asking for a short, warm, low-pressure,
+# non-explicit message, and posted as the character's turn: flagged `checkin`,
+# unread until you open the story.
+
+CHECKIN_TICK = 600             # seconds between looks at the clock
+CHECKIN_TIMEOUT = 180          # a check-in never waits longer on the model
+CHECKIN_MAX_TOKENS = 220
+
+
+def _recent_model() -> str:
+    """The model of your most recently updated story that names one ("" if none)."""
+    for s in sorted(storage.list_stories(), key=lambda x: -float(x.get("updated") or 0)):
+        if s.get("model"):
+            return s["model"]
+    return ""
+
+
+def _checkin_summaries() -> list:
+    """Your story list for the check-in rules. A story whose character was deleted
+    has no one to write: it reads as having no character (and still counts toward
+    today's one check-in)."""
+    have = {c.get("id") for c in storage.list_characters()}
+    return [s if s.get("character_id") in have else dict(s, character_id=None) for s in storage.list_stories()]
+
+
+async def _write_checkin(sid: str, manual: bool = False) -> dict:
+    """Write one check-in into a story (current scope). Returns {status: sent |
+    skipped | failed, ...}; never raises."""
+    story = storage.get_story(sid)
+    if not story:
+        return {"status": "skipped", "why": "story not found"}
+    character, persona, lorebook = _resolve_actors(story)
+    if not character.get("id") or _is_group(story):
+        return {"status": "skipped", "why": "no single character"}
+    # With the model unpinned, the chat page names the model each turn; a story that
+    # never saved one uses the model of your most recent story that did.
+    override = {} if (locked_model() or story.get("model")) else {"model": _recent_model()}
+    settings = effective_settings(story, override, character.get("default_settings"))
+    settings["content_allowed"] = False            # it arrives unasked: never explicit
+    model = settings.get("model")
+    if not model:
+        return {"status": "failed", "error": "No model available."}
+    user_name = (persona or {}).get("name") or settings.get("user_name") or "You"
+    seen_turn = story.get("last_turn_at")
+    quiet = time.time() - float(seen_turn or story.get("updated") or time.time())
+    text, err = "", ""
+    try:
+        built = context.assemble_prompt(dict(story), _enrich_char(character), persona, lorebook, settings,
+                                        items=storage.list_items(), locations=storage.list_locations())
+        messages = built["messages"] + [{"role": "system", "content": checkins.instruction(
+            character.get("name"), user_name, quiet)}]
+        opts = build_options(settings)
+        opts["num_predict"] = CHECKIN_MAX_TOKENS
+        out = await asyncio.wait_for(
+            llm.complete_chat(messages, opts, model, OLLAMA_URL, keep_alive=settings.get("keep_alive", "30m")),
+            CHECKIN_TIMEOUT)
+        text = checkins.clean(context.strip_think(out), character.get("name"))
+        if not text:
+            err = "The model's reply couldn't be used. Try again in a moment."
+    except Exception as e:             # the model asleep, slow or unreachable
+        err = _backend_error(e)
+    async with _lock(sid):             # a chat turn saves the story too
+        st = storage.get_story(sid)
+        if not st:
+            return {"status": "skipped", "why": "story not found"}
+        if err:
+            if not manual:
+                st["checkin_try_at"] = time.time()      # try later, not every tick
+                storage.save_story(st)
+            return {"status": "failed", "error": err}
+        if st.get("last_turn_at") != seen_turn:
+            return {"status": "skipped", "why": "you came back meanwhile"}
+        if not manual and checkins.unanswered(st):
+            return {"status": "skipped", "why": "last check-in unanswered"}
+        now = time.time()
+        st.setdefault("messages", []).append({"role": "assistant", "content": text, "swipes": [text],
+                                              "swipe_id": 0, "checkin": True, "at": now})
+        st.update(checkin_unread=now, last_checkin_at=now, checkin_preview=checkins.preview(text))
+        st.pop("checkin_try_at", None)
+        storage.save_story(st)
+    return {"status": "sent", "story_id": sid, "title": story.get("title"),
+            "character_name": character.get("name"), "preview": checkins.preview(text)}
+
+
+async def _checkins_tick(now: Optional[float] = None) -> int:
+    """One look at the clock for every account that turned check-ins on: at most
+    one message each. Returns how many went out."""
+    now = time.time() if now is None else now
+    if auth.accounts_enabled():
+        scopes = [u.get("id") for u in auth.list_users() if u.get("id") and not u.get("suspended")]
+    else:
+        scopes = [None]
+    sent = 0
+    for uid in scopes:
+        try:
+            with storage.using_scope(uid):
+                if uid and auth.age_held(auth.get_user(uid)):
+                    continue
+                prefs = userprefs.get()
+                if not prefs.get("checkins"):
+                    continue
+                s = checkins.pick(_checkin_summaries(), prefs, now)
+                if s and (await _write_checkin(s["id"])).get("status") == "sent":
+                    sent += 1
+        except Exception:
+            continue                   # one account's trouble never stops the others
+    return sent
+
+
+async def _checkin_loop():
+    await asyncio.sleep(90)            # let a restart settle first
+    while True:
+        try:
+            await _checkins_tick()
+        except Exception:
+            pass
+        await asyncio.sleep(CHECKIN_TICK)
+
+
+@app.on_event("startup")
+async def _start_checkins():
+    """Check-ins are per account and off by default; RP_CHECKINS=0 stops the clock."""
+    if os.environ.get("RP_CHECKINS", "1").strip() != "0":
+        _spawn_bg(_checkin_loop())
+
+
+@app.get("/api/checkins")
+async def get_checkins():
+    """Unread check-ins, newest first (Home and the badges)."""
+    items = []
+    for s in storage.list_stories():
+        if not s.get("checkin_unread"):
+            continue
+        ch = storage.get_character(s.get("character_id")) if s.get("character_id") else None
+        items.append({"story_id": s["id"], "title": s.get("title"), "character_id": s.get("character_id"),
+                      "character_name": (ch or {}).get("name") or s.get("character_name") or "",
+                      "avatar_image": (ch or {}).get("avatar_image"), "avatar_v": (ch or {}).get("avatar_v"),
+                      "avatar": (ch or {}).get("avatar"), "preview": s.get("checkin_preview") or "",
+                      "at": s.get("checkin_unread")})
+    items.sort(key=lambda x: float(x.get("at") or 0), reverse=True)
+    return {"enabled": bool(userprefs.get().get("checkins")), "items": items}
+
+
+@app.post("/api/stories/{sid}/checkin/seen")
+async def checkin_seen(sid: str):
+    async with _lock(sid):
+        st = storage.get_story(sid)
+        if not st:
+            raise HTTPException(404, "Story not found")
+        if st.pop("checkin_unread", None):
+            storage.save_story(st)
+    return {"ok": True}
+
+
+@app.post("/api/checkins/now")
+async def checkin_now():
+    """"Try one now": a check-in from the story you played most recently, straight
+    away. The clock rules don't apply when you ask; the story rules do."""
+    if _rate_limited(storage.get_scope()):
+        raise HTTPException(429, "Give it a moment before trying again.")
+    if _age_held():
+        raise HTTPException(403, "Check-ins are paused while your account is being reviewed.")
+    s = checkins.manual_pick(_checkin_summaries())
+    if not s:
+        raise HTTPException(404, "No story can take a check-in yet. Play a few turns with one character "
+                                 "(group and off-the-record stories don't get check-ins).")
+    r = await _write_checkin(s["id"], manual=True)
+    if r.get("status") != "sent":
+        raise HTTPException(503, r.get("error") or r.get("why") or "The check-in couldn't be written.")
+    return r
 
 
 # --- auto chapter export ("morning save") ------------------------------------
