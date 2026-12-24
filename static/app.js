@@ -5192,6 +5192,7 @@ function renderPreferences(group) {
   renderContentPrefs();
   renderPrivacyPrefs();
   renderCheckinPrefs();
+  loadPushDevices();
   const q = $("#prefs-search");
   filterPrefs(q ? q.value : "");
   const pg = $("#page-preferences"); if (pg) pg.scrollTop = 0;
@@ -5573,6 +5574,9 @@ function wirePreferences() {
   });
   ["#prefs-quiet-start", "#prefs-quiet-end"].forEach((sel) => { const el = $(sel); if (el) el.onchange = () => saveQuietHours(); });
   on("#prefs-checkin-notify", () => toggleCheckinNotify());
+  on("#prefs-push-test", () => testPush());
+  on("#prefs-push-preview", () => savePrefsPatch({ push_preview: !(state.uprefs && state.uprefs.push_preview) },
+    !(state.uprefs && state.uprefs.push_preview) ? "Notifications will show the message itself" : "Notifications will say who checked in, not what they wrote"));
   on("#prefs-checkin-now", () => tryCheckinNow());
   // privacy & lock
   on("#prefs-cover", () => savePrefsPatch({ privacy_cover: !(state.uprefs && state.uprefs.privacy_cover) },
@@ -6585,7 +6589,8 @@ function wireStudio() {
 // writes them on its own clock (app/checkins.py); the page polls for unread
 // ones, shows them on Home, marks their stories, and can raise a browser
 // notification while LANTERN is open in another tab.
-const CHECKIN_NOTIFY_KEY = "rp-checkin-notify";
+const CHECKIN_NOTIFY_KEY = "rp-checkin-notify";   // this device wants check-in notifications
+const PUSH_KEY = "rp-push-on";                     // …and has a push subscription (works while closed)
 const CHECKIN_AFTER_LABEL = { day: "a quiet day", days: "a few quiet days", week: "a quiet week" };
 let _checkinPoll = null, _checkinKnown = null, _checkinLast = 0;
 
@@ -6613,7 +6618,13 @@ function renderCheckinPrefs() {
   if (qe && document.activeElement !== qe) qe.value = p.quiet_end || "08:00";
   const tz = $("#prefs-checkin-tz"); if (tz) tz.textContent = _tzPatch().tz || "your time";
   _setSwitch("#prefs-checkin-notify", _checkinNotifyOn());
+  _setSwitch("#prefs-push-preview", !!p.push_preview);
+  const pv = $("#prefs-push-preview"); if (pv) pv.disabled = !!p.discreet_title;
+  const pvs = $("#prefs-push-preview-sub");
+  if (pvs) pvs.textContent = p.discreet_title ? "Your discreet tab title keeps notifications to “New message”."
+    : "Off: a notification says who checked in, not what they wrote. An app lock keeps it off.";
   const g = $("#prefs-checkins"); if (g) g.classList.toggle("checkins-off", !p.checkins);
+  _renderPushSub();
 }
 async function toggleCheckins() {
   const next = !(state.uprefs && state.uprefs.checkins);
@@ -6627,10 +6638,52 @@ async function saveQuietHours() {
   await savePrefsPatch({ quiet_start: qs.value, quiet_end: qe.value, ..._tzPatch() },
     qs.value === qe.value ? "No quiet hours" : `Quiet hours: ${qs.value} to ${qe.value}`);
 }
+// Phone notifications (Web Push): this device subscribes with the server's key and
+// the server pushes check-ins to it, even while LANTERN is closed. Where push
+// isn't available, the page itself raises a notification while it's open.
+let _pushInfo = null;
+async function _pushServer() {
+  if (!_pushInfo) { try { _pushInfo = await jget("/api/push/key"); } catch { return { enabled: false, key: "" }; } }
+  return _pushInfo;
+}
+function _pushSupported() { return "serviceWorker" in navigator && "PushManager" in window && "Notification" in window; }
+function _isIOS() { return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1); }
+function _standalone() { return !!((window.matchMedia && matchMedia("(display-mode: standalone)").matches) || navigator.standalone === true); }
+function _iosNeedsHomeScreen() { return _isIOS() && !_standalone() && !("PushManager" in window); }
+function _b64uBytes(str) {
+  const b = atob((str + "=".repeat((4 - str.length % 4) % 4)).replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(b, (ch) => ch.charCodeAt(0));
+}
+function _swReady() {
+  return Promise.race([navigator.serviceWorker.ready,
+    new Promise((_, rej) => setTimeout(() => rej(new Error("the app's background helper isn't running")), 5000))]);
+}
+async function _subscribePush(key) {
+  const reg = await _swReady();
+  const want = _b64uBytes(key);
+  const cur = await reg.pushManager.getSubscription();
+  if (cur) {
+    const k = cur.options && cur.options.applicationServerKey ? new Uint8Array(cur.options.applicationServerKey) : null;
+    if (!k || (k.length === want.length && k.every((x, i) => x === want[i]))) return cur;
+    await cur.unsubscribe();            // made with another server key: start over
+  }
+  return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: want });
+}
+async function _renderPushSub() {
+  const el = $("#prefs-push-sub"); if (!el) return;
+  const srv = await _pushServer();
+  el.textContent = _iosNeedsHomeScreen()
+    ? "On iPhone and iPad, add LANTERN to your Home Screen first (Share › Add to Home Screen), then turn this on from there."
+    : !("Notification" in window) ? "This browser can't show notifications."
+    : (srv.enabled && _pushSupported())
+      ? (_checkinNotifyOn() && _flag(PUSH_KEY, false) ? "On: check-ins reach this device even when LANTERN is closed."
+        : "Check-ins reach this phone or computer even when LANTERN is closed.")
+      : "A notification from your browser when a check-in arrives while LANTERN is open in another tab.";
+}
 async function toggleCheckinNotify() {
-  if (_checkinNotifyOn()) {
-    _setFlag(CHECKIN_NOTIFY_KEY, false); renderCheckinPrefs();
-    showToast("Check-in notifications off on this device"); return;
+  if (_checkinNotifyOn()) { await pushOff(); return; }
+  if (_iosNeedsHomeScreen()) {
+    showToast("On iPhone and iPad: in Safari, tap Share › Add to Home Screen, open LANTERN from there, then turn this on."); return;
   }
   if (!("Notification" in window)) { showToast("This browser can't show notifications."); return; }
   let perm = Notification.permission;
@@ -6639,8 +6692,75 @@ async function toggleCheckinNotify() {
     renderCheckinPrefs();
     showToast("Notifications are blocked for this site. Allow them in your browser's site settings."); return;
   }
-  _setFlag(CHECKIN_NOTIFY_KEY, true); renderCheckinPrefs();
-  showToast("You'll get a notification when a check-in arrives while LANTERN is open");
+  const srv = await _pushServer();
+  if (srv.enabled && _pushSupported()) {
+    try {
+      const sub = await _subscribePush(srv.key);
+      await jsend("/api/push/subscribe", "POST", sub.toJSON());
+      _setFlag(CHECKIN_NOTIFY_KEY, true); _setFlag(PUSH_KEY, true);
+      renderCheckinPrefs(); loadPushDevices();
+      showToast("Notifications on for this device. Send a test to see one.");
+      return;
+    } catch (e) {
+      console.warn("push subscribe failed", e);   // fall through: notifications while open
+    }
+  }
+  _setFlag(CHECKIN_NOTIFY_KEY, true); _setFlag(PUSH_KEY, false); renderCheckinPrefs();
+  showToast(srv.enabled ? "This browser can't get notifications while LANTERN is closed, so they'll come while it's open in another tab."
+    : "You'll get a notification when a check-in arrives while LANTERN is open");
+}
+async function pushOff() {
+  if (_pushSupported()) {
+    try {
+      const reg = await _swReady();
+      const sub = await reg.pushManager.getSubscription();
+      if (sub) {
+        try { await jsend("/api/push/unsubscribe", "POST", { endpoint: sub.endpoint }); } catch {}
+        try { await sub.unsubscribe(); } catch {}
+      }
+    } catch {}
+  }
+  _setFlag(CHECKIN_NOTIFY_KEY, false); _setFlag(PUSH_KEY, false);
+  renderCheckinPrefs(); loadPushDevices();
+  showToast("Notifications off on this device");
+}
+// Opening LANTERN refreshes this device's subscription (browsers rotate them).
+async function syncPushSubscription() {
+  if (!_flag(PUSH_KEY, false) || !_pushSupported() || Notification.permission !== "granted") return;
+  const srv = await _pushServer(); if (!srv.enabled) return;
+  try { const sub = await _subscribePush(srv.key); await jsend("/api/push/subscribe", "POST", sub.toJSON()); } catch {}
+}
+async function loadPushDevices() {
+  const row = $("#prefs-push-devices-row"), ul = $("#prefs-push-devices"), test = $("#prefs-push-test-row");
+  if (!row || !ul) return;
+  let items = [];
+  try { items = (await jget("/api/push/devices")).items || []; } catch {}
+  row.classList.toggle("hidden", !items.length);
+  if (test) test.classList.toggle("hidden", !items.length);
+  ul.innerHTML = "";
+  items.forEach((d) => {
+    const li = document.createElement("li");
+    li.innerHTML = `<span class="pd-name">${_icon("bell")}<b>${escapeHtml(d.label || "A device")}</b></span>` +
+      `<span class="pd-when">${escapeHtml(d.last_ok ? "notified " + timeAgo(d.last_ok) : "added " + timeAgo(d.created))}</span>`;
+    const x = document.createElement("button");
+    x.type = "button"; x.className = "ghost sm"; x.textContent = "Remove";
+    x.setAttribute("aria-label", `Remove ${d.label || "this device"}`);
+    x.onclick = async () => {
+      try { await jsend(`/api/push/devices/${encodeURIComponent(d.id)}`, "DELETE"); showToast("Removed"); }
+      catch (e) { showToast("⚠️ " + e.message); }
+      loadPushDevices();
+    };
+    li.appendChild(x); ul.appendChild(li);
+  });
+}
+async function testPush() {
+  const b = $("#prefs-push-test"); if (b) b.disabled = true;
+  try {
+    const r = await jsend("/api/push/test", "POST");
+    showToast(`Sent to ${r.sent} ${_plural(r.sent, "device", "devices")}. It should arrive in a moment.`);
+    loadPushDevices();
+  } catch (e) { showToast("⚠️ " + e.message); }
+  finally { if (b) b.disabled = false; }
 }
 async function tryCheckinNow() {
   const b = $("#prefs-checkin-now");
@@ -6689,6 +6809,7 @@ async function pollCheckins(force, quiet) {
 function startCheckinPolling() {
   if (_checkinPoll) return;
   pollCheckins(true, true);
+  syncPushSubscription();
   // Every 4 minutes while you're looking (or always, if you asked to be notified).
   _checkinPoll = setInterval(() => { if (document.visibilityState === "visible" || _checkinNotifyOn()) pollCheckins(); }, 240000);
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") pollCheckins(); });
@@ -6699,7 +6820,8 @@ function announceCheckins(list) {
   const more = list.length > 1 ? ` (and ${list.length - 1} more)` : "";
   showToast(`${who} checked in${more}`);
   announce(`${who} checked in${more}.`);
-  if (!_checkinNotifyOn() || document.visibilityState === "visible") return;
+  // A device with push gets the server's notification; this one is for the others.
+  if (!_checkinNotifyOn() || _flag(PUSH_KEY, false) || document.visibilityState === "visible") return;
   const discreet = _flag("rp-discreet", false);
   const title = discreet ? "New message" : `${who} checked in`;
   const hash = "#/story/" + encodeURIComponent(x.story_id);

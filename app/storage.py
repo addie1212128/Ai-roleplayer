@@ -735,6 +735,28 @@ def find_profile_photo(uid: str) -> Optional[Path]:
 
 # ----- per-account preferences (SCOPED — Content & limits, discretion) ---------
 
+# --- phone notifications: one Web Push subscription per device -------------------
+# Scoped to the account (so deleting the account removes them) and kept out of
+# the data export (device addresses, not anything you wrote).
+PUSH_COLLECTION = Path("push_subs")
+
+
+def list_push_subs() -> list[dict]:
+    return _list(PUSH_COLLECTION)
+
+
+def get_push_sub(pid: str) -> Optional[dict]:
+    return _doc_get(PUSH_COLLECTION, pid)
+
+
+def save_push_sub(doc: dict) -> dict:
+    return _doc_save(PUSH_COLLECTION, doc)
+
+
+def delete_push_sub(pid: str) -> bool:
+    return _doc_delete(PUSH_COLLECTION, pid)
+
+
 def get_user_prefs() -> Optional[dict]:
     """The signed-in user's preferences doc (the flat store in single-user mode)."""
     return _db_get("user_prefs", _scope_key(), "prefs")

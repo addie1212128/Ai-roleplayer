@@ -45,6 +45,9 @@ import app.storage as storage  # noqa: E402
 storage.use_data_dir(TMP / "data")
 
 
+PUSHES = []      # what the stand-in push service received
+
+
 def start_fake_ollama(port):
     from fastapi import FastAPI, Request
     from fastapi.responses import StreamingResponse, JSONResponse
@@ -54,6 +57,11 @@ def start_fake_ollama(port):
     @fake.get("/api/tags")
     async def tags():
         return {"models": [{"name": "mistral-nemo:12b"}]}
+
+    @fake.post("/push/{token}")
+    async def push_in(token: str, request: Request):     # a stand-in push service
+        PUSHES.append({"token": token, "headers": dict(request.headers), "body": await request.body()})
+        return JSONResponse({}, status_code=201)
 
     @fake.post("/api/chat")
     async def chat(request: Request):
@@ -784,6 +792,78 @@ def main():
         page.wait_for_function("!document.querySelector('#nav [data-nav=\"stories\"]').classList.contains('has-dot')", timeout=4000)
         left = page.evaluate("fetch('/api/checkins').then(r => r.json()).then(j => j.items.length)")
         check("UI: opening it marks it read", left == 0 and not page.title().startswith("("), f"{left} {page.title()}")
+
+        # ---- phone notifications (Preferences › Check-ins) ----------------------------------
+        # No real push service here: the browser's PushManager is stood in for with a real
+        # P-256 device key pointing at a local endpoint, so the page code, the server's
+        # encryption and VAPID signature, and decryption on the "device" are all real.
+        import app.webpush as _wp
+        from cryptography.hazmat.primitives import serialization as _ser
+        from cryptography.hazmat.primitives.asymmetric import ec as _ec
+        _wp.EXTRA_HOSTS.add(f"127.0.0.1:{oport}")
+        dk = _ec.generate_private_key(_ec.SECP256R1())
+        d_pub = _wp.b64u(dk.public_key().public_bytes(_ser.Encoding.X962, _ser.PublicFormat.UncompressedPoint))
+        d_priv, d_auth = dk.private_numbers().private_value.to_bytes(32, "big"), _wp.b64u(os.urandom(16))
+        page.context.grant_permissions(["notifications"], origin=base)
+        page.evaluate("""([ep, p256dh, auth]) => {
+          const fake = { endpoint: ep, options: { applicationServerKey: null },
+            toJSON() { return { endpoint: ep, keys: { p256dh, auth } }; },
+            unsubscribe: async () => { window.__sub = null; return true; } };
+          PushManager.prototype.subscribe = async function () { window.__sub = fake; return fake; };
+          PushManager.prototype.getSubscription = async function () { return window.__sub || null; };
+        }""", [f"http://127.0.0.1:{oport}/push/dev1", d_pub, d_auth])
+        nav(page, "preferences")
+        page.click('.prefs-nav [data-jump="checkins"]')
+        page.wait_for_selector("#prefs-checkins:not(.hidden)", timeout=3000)
+        page.click("#prefs-checkin-notify")
+        page.wait_for_function("document.querySelector('#prefs-checkin-notify').getAttribute('aria-checked') === 'true'", timeout=8000)
+        page.wait_for_selector("#prefs-push-devices li", timeout=6000)
+        check("UI: notifications on for this device: it's listed, with a test button",
+              page.locator("#prefs-push-devices li").count() == 1 and page.is_visible("#prefs-push-test")
+              and "even when LANTERN is closed" in page.inner_text("#prefs-push-sub"), page.inner_text("#prefs-push-sub"))
+        PUSHES.clear()
+        page.click("#prefs-push-test")
+        for _ in range(50):
+            if PUSHES:
+                break
+            time.sleep(0.1)
+        got = PUSHES[0] if PUSHES else {}
+        payload = json.loads(_wp.decrypt(got["body"], d_priv, d_auth)) if got else {}
+        check("UI: a test notification reaches the device, encrypted and signed",
+              payload.get("title") == "LANTERN" and got["headers"].get("content-encoding") == "aes128gcm"
+              and got["headers"].get("authorization", "").startswith("vapid t="), json.dumps(payload))
+        page.click("#prefs-push-preview")
+        page.wait_for_function("state.uprefs && state.uprefs.push_preview === true", timeout=4000)
+        check("UI: the lock-screen preview is a choice", page.get_attribute("#prefs-push-preview", "aria-checked") == "true")
+        page.click("#prefs-checkin-notify")
+        page.wait_for_function("document.querySelector('#prefs-checkin-notify').getAttribute('aria-checked') === 'false'", timeout=6000)
+        page.wait_for_function("document.querySelector('#prefs-push-devices-row').classList.contains('hidden')", timeout=6000)
+        left = page.evaluate("fetch('/api/push/devices').then(r => r.json()).then(j => j.items.length)")
+        check("UI: turning it off removes the device", left == 0, str(left))
+        # The service worker: a push becomes a notification; tapping it opens the story.
+        sw = page.context.service_workers[0] if page.context.service_workers else None
+        shown = sw.evaluate("""async (pls) => {
+            const out = [];
+            for (const [d, tag] of pls) {
+              self.dispatchEvent(new PushEvent('push', { data: d }));
+              await new Promise(r => setTimeout(r, 300));
+              out.push((await self.registration.getNotifications({ tag })).map(n => [n.title, n.body, n.data.hash, !!n.icon]));
+            }
+            return out;
+        }""", [[json.dumps({"title": "Nell checked in", "body": "Tap to read it.", "hash": "#/story/x", "tag": "t1"}), "t1"],
+               [json.dumps({"title": "New message", "body": "", "hash": "#/story/x", "tag": "t2", "discreet": True}), "t2"]]) if sw else None
+        check("UI: the service worker shows a push (discreet: no name, no icon)",
+              shown == [[["Nell checked in", "Tap to read it.", "#/story/x", True]], [["New message", "", "#/story/x", False]]],
+              json.dumps(shown))
+        target = page.evaluate("state.stories.find(s => !(s.member_ids || []).length).id")
+        nav(page, "home")
+        sw.evaluate("""async (hash) => {
+            await self.registration.showNotification('Open me', { tag: 'tclick', data: { hash } });
+            const [n] = await self.registration.getNotifications({ tag: 'tclick' });
+            self.dispatchEvent(new NotificationEvent('notificationclick', { notification: n }));
+        }""", "#/story/" + target)
+        page.wait_for_function(f"location.hash === '#/story/{target}' && document.body.dataset.page === 'story'", timeout=6000)
+        check("UI: tapping the notification opens its story", page.evaluate("state.story && state.story.id") == target)
 
         page.screenshot(path=str(TMP / "ui.png"), full_page=True)
         browser.close()

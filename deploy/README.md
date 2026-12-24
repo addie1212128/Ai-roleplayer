@@ -143,6 +143,9 @@ cd /opt/lantern && sudo -u lantern git pull
 sudo -u lantern bash deploy/setup.sh          # refresh deps
 sudo systemctl restart lantern
 ```
+Run `setup.sh` whenever `requirements.txt` changed (phone notifications, for
+example, need `cryptography`). Without it the app still starts; that feature
+just stays off.
 
 ## Backups
 `data/` holds every account + world, and `/srv/lantern-vault` holds the exported

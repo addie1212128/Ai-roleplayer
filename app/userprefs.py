@@ -28,7 +28,7 @@ PACINGS = ("slow", "natural", "fast")
 LIST_KEYS = ("lines", "veils", "ask_first")
 LIST_MAX_ITEMS = 30
 ITEM_MAX_CHARS = 120
-BOOL_KEYS = ("blur_nsfw", "discreet_title", "privacy_cover", "auto_art", "checkins")
+BOOL_KEYS = ("blur_nsfw", "discreet_title", "privacy_cover", "auto_art", "checkins", "push_preview")
 CHECKIN_AFTERS = ("day", "days", "week")        # see app/checkins.py AFTER_HOURS
 _HHMM = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 _TZ_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_+\-]*(?:/[A-Za-z0-9_+\-]+){0,2}")
@@ -50,6 +50,7 @@ DEFAULTS = {
     "quiet_end": "08:00",       # …until (your own clock)
     "tz": "",                   # your timezone, as the browser reports it
     "tz_offset": 0,             # minutes east of UTC (used when the name isn't known here)
+    "push_preview": False,      # phone notifications show the message itself (off: just who)
 }
 
 

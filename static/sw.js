@@ -63,3 +63,25 @@ self.addEventListener("notificationclick", (e) => {
     return self.clients.openWindow("/" + hash);
   }));
 });
+
+// A push from the server (a check-in, or a test): always shown, as browsers require.
+self.addEventListener("push", (e) => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch { d = {}; }
+  const opts = { body: d.body || "", tag: d.tag || "lantern", renotify: true, data: { hash: d.hash || "#/home" } };
+  if (!d.discreet) opts.icon = "/static/media/icon-192.png";
+  e.waitUntil(self.registration.showNotification(d.title || "New message", opts));
+});
+
+// The browser replaced this device's subscription: subscribe again and tell the server.
+self.addEventListener("pushsubscriptionchange", (e) => {
+  e.waitUntil((async () => {
+    const k = await (await fetch("/api/push/key", { credentials: "same-origin" })).json();
+    if (!k.enabled) return;
+    const raw = atob((k.key + "=".repeat((4 - k.key.length % 4) % 4)).replace(/-/g, "+").replace(/_/g, "/"));
+    const sub = await self.registration.pushManager.subscribe({
+      userVisibleOnly: true, applicationServerKey: Uint8Array.from(raw, (ch) => ch.charCodeAt(0)) });
+    await fetch("/api/push/subscribe", { method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify(sub.toJSON()) });
+  })().catch(() => {}));
+});

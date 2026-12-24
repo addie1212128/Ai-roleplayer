@@ -1205,6 +1205,13 @@ def _start_fake_ollama(port):
             return [1.0 if w in tl else 0.0 for w in vocab] + [0.05]
         return {"embeddings": [vec(t) for t in inp]}
 
+    @fake.post("/push/{token}")
+    async def push_in(token: str, request: Request):   # a stand-in push service (Web Push tests)
+        _fake_ctl.setdefault("pushes", []).append({"token": token, "headers": dict(request.headers),
+                                                    "body": await request.body()})
+        code = 410 if token.startswith("gone") else 500 if token.startswith("flaky") else 201
+        return JSONResponse({}, status_code=code)
+
     @fake.post("/api/chat")
     async def chat(request: Request):
         body = await request.json()
@@ -4618,6 +4625,228 @@ def test_checkins():
             os.environ["LANTERN_ACCOUNTS"] = saved_acc
 
 
+def test_push():
+    """Phone notifications (Web Push): RFC 8291 encryption, VAPID signatures, only
+    real push services, devices per account, and check-ins pushed with wording
+    that follows your privacy settings."""
+    import asyncio as _aio
+    import time as _t
+    import app.main as main
+    from fastapi.testclient import TestClient
+    from app import auth, storage, webpush as wp
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
+
+    # --- the standard (unit) -------------------------------------------------------
+    rfc_body = ("DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzA"
+                "C8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN")
+    out = wp.encrypt(b"When I grow up, I want to be a watermelon",
+                     "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
+                     "BTBZMqHH6r4Tts7J_aSIgg", salt=wp.unb64u("DGv6ra1nlYgDCS1FRnbzlw"),
+                     server_private=wp.unb64u("yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw"))
+    check("push: encryption matches RFC 8291's worked example byte for byte", wp.b64u(out) == rfc_body)
+    check("push: ...and its receiving side reads it", wp.decrypt(wp.unb64u(rfc_body),
+          wp.unb64u("q1dXpw3UpT5VOmu_cf_v6ih07Aems3njxI-JWgLcM94"), "BTBZMqHH6r4Tts7J_aSIgg")
+          == b"When I grow up, I want to be a watermelon")
+
+    def device():
+        k = ec.generate_private_key(ec.SECP256R1())
+        pub = k.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+        return k.private_numbers().private_value.to_bytes(32, "big"), wp.b64u(pub), wp.b64u(os.urandom(16))
+    d_priv, d_pub, d_auth = device()
+    msg = "Wren checked in — ✨ ünïcode".encode()
+    check("push: a fresh message decrypts on the device", wp.decrypt(wp.encrypt(msg, d_pub, d_auth), d_priv, d_auth) == msg)
+
+    vapid = wp.generate_vapid()
+    hdr = wp.vapid_authorization("https://fcm.googleapis.com/fcm/send/abc", vapid, "https://playlantern.example", now=1000)
+    t_part, k_part = hdr[len("vapid t="):].split(", k=")
+    h64, c64, s64 = t_part.split(".")
+    claims = json.loads(wp.unb64u(c64))
+    sig = wp.unb64u(s64)
+    pubkey = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), wp.unb64u(k_part))
+    try:
+        pubkey.verify(encode_dss_signature(int.from_bytes(sig[:32], "big"), int.from_bytes(sig[32:], "big")),
+                      f"{h64}.{c64}".encode(), ec.ECDSA(hashes.SHA256()))
+        verified = True
+    except Exception:
+        verified = False
+    check("push: the VAPID signature verifies, for that push service, briefly",
+          verified and k_part == vapid["public"] and json.loads(wp.unb64u(h64)) == {"typ": "JWT", "alg": "ES256"}
+          and claims == {"aud": "https://fcm.googleapis.com", "exp": 1000 + wp.JWT_LIFETIME, "sub": "https://playlantern.example"},
+          json.dumps(claims))
+    h443 = wp.vapid_authorization("https://fcm.googleapis.com:443/fcm/send/abc", vapid, "https://x.example", now=1000)
+    check("push: the audience is the push service's origin (no default port)",
+          json.loads(wp.unb64u(h443[len("vapid t="):].split(", k=")[0].split(".")[1]))["aud"] == "https://fcm.googleapis.com")
+    good = ["https://fcm.googleapis.com/fcm/send/x", "https://updates.push.services.mozilla.com/wpush/v2/x",
+            "https://web.push.apple.com/QX", "https://wns2-par02p.notify.windows.com/w/?token=x"]
+    bad = ["http://fcm.googleapis.com/fcm/send/x", "https://127.0.0.1/push", "https://169.254.169.254/latest",
+           "https://evil.example/fcm.googleapis.com", "https://user@fcm.googleapis.com/x",
+           "https://fcm.googleapis.com:8443/x", "javascript:alert(1)", "https://fcm.googleapis.com.evil.example/x", ""]
+    check("push: only real push services (nothing else can be made a target)",
+          all(wp.endpoint_ok(u) for u in good) and not any(wp.endpoint_ok(u) for u in bad),
+          json.dumps([u for u in good if not wp.endpoint_ok(u)] + [u for u in bad if wp.endpoint_ok(u)]))
+    sub_ok = {"endpoint": good[0], "keys": {"p256dh": d_pub, "auth": d_auth}}
+    check("push: a subscription's keys are checked", wp.clean_subscription(sub_ok)
+          and wp.clean_subscription(dict(sub_ok, keys={"p256dh": d_pub[:-4], "auth": d_auth})) is None
+          and wp.clean_subscription(dict(sub_ok, keys={"p256dh": wp.b64u(b"\x04" + b"\x01" * 64), "auth": d_auth})) is None
+          and wp.clean_subscription(dict(sub_ok, keys={"p256dh": d_pub, "auth": wp.b64u(b"x" * 8)})) is None
+          and wp.clean_subscription("nope") is None)
+    check("push: the contact is the site, never a person",
+          wp.contact_for("playlantern.world:443") == "https://playlantern.world"
+          and wp.contact_for("127.0.0.1:8000").startswith("https://localhost"))
+
+    # --- the real thing, in one account of its own ------------------------------------
+    saved_acc = os.environ.get("LANTERN_ACCOUNTS")
+    os.environ["LANTERN_ACCOUNTS"] = "1"
+    main.OLLAMA_URL = "http://127.0.0.1:11577"
+    wp.EXTRA_HOSTS.add("127.0.0.1:11577")
+    try:
+        uid = storage.new_id()
+        salt, ph = auth.hash_password("pw-pushuser")
+        storage.account_save("users", uid, {"id": uid, "username": "pushuser", "salt": salt, "password_hash": ph,
+                                            "role": "user", "content_allowed": True, "suspended": False, "created": _t.time()})
+        cl = TestClient(main.app)
+        cl.post("/api/login", json={"username": "pushuser", "password": "pw-pushuser"})
+        k1 = cl.get("/api/push/key").json()
+        k2 = cl.get("/api/push/key").json()
+        check("push: the server has one VAPID key, kept", k1.get("enabled") is True and len(wp.unb64u(k1["key"])) == 65
+              and k1 == k2, json.dumps(k1))
+        r = cl.post("/api/push/test")
+        check("push: a test with no devices says so", r.status_code == 404, r.text)
+
+        ua = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"
+        ep = "http://127.0.0.1:11577/push/phone1"
+        r = cl.post("/api/push/subscribe", json={"endpoint": ep, "keys": {"p256dh": d_pub, "auth": d_auth}},
+                    headers={"user-agent": ua})
+        r2 = cl.post("/api/push/subscribe", json={"endpoint": ep, "keys": {"p256dh": d_pub, "auth": d_auth}},
+                     headers={"user-agent": ua})
+        devs = cl.get("/api/push/devices").json()["items"]
+        check("push: a device subscribes (again = same device), named for you", r.status_code == 200 and r2.status_code == 200
+              and len(devs) == 1 and devs[0]["label"] == "Android · Chrome" and "endpoint" not in devs[0]
+              and "keys" not in devs[0] and _t.time() - float(devs[0].get("created") or 0) < 60, json.dumps(devs))
+        bad_sub = cl.post("/api/push/subscribe", json={"endpoint": "https://evil.example/x", "keys": {"p256dh": d_pub, "auth": d_auth}})
+        check("push: a subscription elsewhere is refused", bad_sub.status_code == 400, bad_sub.text)
+
+        _fake_ctl["pushes"] = []
+        r = cl.post("/api/push/test")
+        got = _fake_ctl.get("pushes") or [{}]
+        h = got[0].get("headers") or {}
+        payload = json.loads(wp.decrypt(got[0].get("body") or b"", d_priv, d_auth)) if got[0].get("body") else {}
+        check("push: a test notification arrives, encrypted and signed", r.status_code == 200 and r.json().get("sent") == 1
+              and len(got) == 1 and h.get("content-encoding") == "aes128gcm" and h.get("ttl") == "86400"
+              and h.get("authorization", "").startswith("vapid t=") and h["authorization"].endswith("k=" + k1["key"])
+              and payload.get("title") == "LANTERN" and payload.get("hash") == "#/preferences/checkins",
+              json.dumps({"r": r.text[:120], "payload": payload, "h": {k: v for k, v in h.items() if k != "authorization"}}))
+
+        # a gone device is dropped; a failing one is let go after a few tries
+        g_priv, g_pub, g_auth = device()
+        cl.post("/api/push/subscribe", json={"endpoint": "http://127.0.0.1:11577/push/gone1", "keys": {"p256dh": g_pub, "auth": g_auth}})
+        cl.post("/api/push/subscribe", json={"endpoint": "http://127.0.0.1:11577/push/flaky1", "keys": {"p256dh": g_pub, "auth": g_auth}})
+        r = cl.post("/api/push/test")
+        names = sorted(d["label"] for d in cl.get("/api/push/devices").json()["items"])
+        check("push: a device the push service says is gone is dropped", r.json().get("removed") == 1 and len(names) == 2,
+              f"{r.text} {names}")
+        removed_total = 0
+        for _ in range(main.PUSH_MAX_FAILS):
+            with storage.using_scope(uid):
+                removed_total += _aio.run(main._push_to_account({"title": "x", "body": "", "hash": "#/home"}))["removed"]
+        left = [d["id"] for d in cl.get("/api/push/devices").json()["items"]]
+        check("push: a device that keeps failing is let go", len(left) == 1 and removed_total == 1, f"{removed_total} {left}")
+
+        # at most ten devices; the oldest go first
+        for i in range(12):
+            _, p_pub, p_auth = device()
+            cl.post("/api/push/subscribe", json={"endpoint": f"http://127.0.0.1:11577/push/many{i}", "keys": {"p256dh": p_pub, "auth": p_auth}})
+        devs = cl.get("/api/push/devices").json()["items"]
+        check("push: at most ten devices", len(devs) == main.PUSH_MAX_DEVICES)
+        with storage.using_scope(uid):
+            for d in storage.list_push_subs():
+                if d["endpoint"] != ep:
+                    storage.delete_push_sub(d["id"])
+        if not any(True for _ in cl.get("/api/push/devices").json()["items"]):
+            cl.post("/api/push/subscribe", json={"endpoint": ep, "keys": {"p256dh": d_pub, "auth": d_auth}})
+        one = cl.get("/api/push/devices").json()["items"]
+        r = cl.delete(f"/api/push/devices/{one[0]['id']}")
+        check("push: a device can be removed from the list", r.status_code == 200 and not cl.get("/api/push/devices").json()["items"])
+        cl.post("/api/push/subscribe", json={"endpoint": ep, "keys": {"p256dh": d_pub, "auth": d_auth}})
+        r = cl.post("/api/push/unsubscribe", json={"endpoint": ep})
+        check("push: turning it off on the device removes it", r.json().get("removed") is True
+              and not cl.get("/api/push/devices").json()["items"])
+        cl.post("/api/push/subscribe", json={"endpoint": ep, "keys": {"p256dh": d_pub, "auth": d_auth}})
+
+        # a check-in reaches the phone, worded by your privacy settings
+        ch = cl.post("/api/characters?paint=0", json={"name": "Nell Push", "description": "A ferry pilot."}).json()
+        st = cl.post("/api/stories", json={"title": "Ferry", "character_id": ch["id"], "character_name": "Nell Push",
+                                           "model": "mistral-nemo:12b",
+                                           "messages": [{"role": "assistant", "content": "*Horn.* All aboard."}]}).json()
+        sid = st["id"]
+
+        def make_due():
+            with storage.using_scope(uid):
+                dd = storage.get_story(sid)
+                if sum(1 for m in dd["messages"] if m.get("role") == "user") < 3:
+                    dd["messages"] += [{"role": "user", "content": f"Line {i}."} for i in range(3)]
+                dd["last_turn_at"] = _t.time() - 30 * 3600
+                dd.pop("last_checkin_at", None)
+                dd.pop("checkin_try_at", None)
+                storage.save_story(dd)
+
+        def tick_push():
+            _fake_ctl["pushes"] = []
+            make_due()
+            sent = _aio.run(main._checkins_tick())
+            mine = [x for x in _fake_ctl.get("pushes") or [] if x["token"] == "phone1"]
+            return sent, (json.loads(wp.decrypt(mine[0]["body"], d_priv, d_auth)) if mine else {}), mine
+        cl.put("/api/prefs", json={"checkins": True, "quiet_start": "00:00", "quiet_end": "00:00", "tz": "UTC",
+                                   "push_preview": False, "discreet_title": False})
+        _fake_ctl["checkin_reply"] = 'Nell Push: *A paper boat bumps your window.* "The ferry runs late tonight. Save me a seat?"'
+        sent, pl, raw = tick_push()
+        check("push: a check-in reaches the phone (who, not what, by default)", sent >= 1 and pl.get("title") == "Nell Push checked in"
+              and pl.get("body") == "Tap to read it." and pl.get("hash") == f"#/story/{sid}" and pl.get("discreet") is False
+              and (raw[0]["headers"].get("topic") == "checkin"), json.dumps(pl))
+        cl.put("/api/prefs", json={"push_preview": True})
+        sent, pl, _ = tick_push()
+        check("push: with the preview on, the message itself", pl.get("body", "").startswith("A paper boat bumps your window."),
+              json.dumps(pl))
+        u = storage.account_get("users", uid)
+        u["lock_pin_hash"] = "x"
+        storage.account_save("users", uid, u)
+        sent, pl, _ = tick_push()
+        check("push: an app lock keeps the message off the lock screen", pl.get("body") == "Tap to read it.", json.dumps(pl))
+        u.pop("lock_pin_hash", None)
+        storage.account_save("users", uid, u)
+        cl.put("/api/prefs", json={"discreet_title": True})
+        sent, pl, _ = tick_push()
+        check("push: a discreet tab title → just “New message”", pl.get("title") == "New message" and pl.get("body") == ""
+              and pl.get("discreet") is True and "Nell" not in json.dumps(pl), json.dumps(pl))
+        cl.put("/api/prefs", json={"discreet_title": False})
+        _fake_ctl["pushes"] = []
+        r = cl.post("/api/checkins/now")
+        check("push: Try one now doesn't buzz your phone (you're looking at it)", r.status_code == 200
+              and not [x for x in _fake_ctl.get("pushes") or [] if x["token"] == "phone1"], r.text[:120])
+
+        # without the crypto library: no phone notifications, nothing breaks
+        wp.AVAILABLE = False
+        try:
+            k = cl.get("/api/push/key").json()
+            r = cl.post("/api/push/subscribe", json={"endpoint": ep, "keys": {"p256dh": d_pub, "auth": d_auth}})
+            make_due()
+            sent_off = _aio.run(main._checkins_tick())
+        finally:
+            wp.AVAILABLE = True
+        check("push: without the crypto library it's simply off", k == {"enabled": False, "key": ""}
+              and r.status_code == 503 and sent_off >= 1, f"{k} {r.status_code} {sent_off}")
+    finally:
+        _fake_ctl.pop("checkin_reply", None)
+        wp.EXTRA_HOSTS.discard("127.0.0.1:11577")
+        main.OLLAMA_URL = "http://127.0.0.1:11577"
+        if saved_acc is None:
+            os.environ.pop("LANTERN_ACCOUNTS", None)
+        else:
+            os.environ["LANTERN_ACCOUNTS"] = saved_acc
+
+
 def main():
     print("Running AI Roleplayer backend self-test...\n")
     for fn in [test_samplers, test_strip_think, test_substitute, test_examples,
@@ -4633,7 +4862,7 @@ def main():
                test_tts_client, test_llm_backend, test_storage_scope, test_storage_migration,
                test_integration, test_step5, test_accounts, test_social, test_images, test_safety_floor,
                test_step5_accounts, test_step6_art, test_minor_signal, test_creator, test_house_style,
-               test_importers, test_better_covers, test_checkins]:
+               test_importers, test_better_covers, test_checkins, test_push]:
         try:
             fn()
         except Exception as e:

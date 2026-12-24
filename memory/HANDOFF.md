@@ -3,6 +3,37 @@
 LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod via the
 SSH tunnel, built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## Shipped 2026-12-24 — PHONE NOTIFICATIONS / WEB PUSH (NOT deployed yet — needs setup.sh: new dependency)
+Deploy: `ssh root@162.35.163.253 "cd /opt/lantern && sudo -u lantern git pull && sudo -u lantern bash
+deploy/setup.sh && sudo systemctl restart lantern"`. setup.sh installs `cryptography` (requirements.txt).
+Without it: webpush.AVAILABLE False → /api/push/key enabled:false → the UI falls back to in-tab notifications.
+- **app/webpush.py**: RFC 8030 + 8291 (aes128gcm: ECDH P-256, HKDF-SHA-256, AES-128-GCM) + 8292 (VAPID ES256
+  JWT, 1 h, aud = push origin, sub = https://<site host>, never an email) with `cryptography` + httpx only.
+  Verified byte for byte against RFC 8291's worked example (in selftest) and cross-checked with http-ece
+  (pywebpush's library) decrypting our output. Algorithms are fixed by the standard (browsers make P-256
+  keys; push services take only ES256) — a security hook flagged P-256/SHA-256; can't change without
+  breaking delivery. Endpoints limited to real push services (fcm.googleapis.com, Mozilla, web.push.apple.com,
+  *.notify.windows.com) → no SSRF; `EXTRA_HOSTS` is a test-only escape hatch (plain http allowed there).
+- **Server** main.py: VAPID pair made on first use in the account store ("push","vapid"); env
+  LANTERN_VAPID_PRIVATE/PUBLIC override. Subscriptions per account in collection `push_subs` (storage
+  *_push_sub; wiped by purge_scope; not in the data export), id = sha256(endpoint)[:32], ≤10 devices
+  (oldest dropped), label from the User-Agent ("Android · Chrome"). 404/410 → dropped; 5 failures → dropped.
+  Endpoints: GET /api/push/key · POST /api/push/subscribe · POST /api/push/unsubscribe · GET /api/push/devices
+  · DELETE /api/push/devices/{id} · POST /api/push/test (rate-limited). Automatic check-ins push to every
+  device (Topic "checkin", TTL 1 day); "Try one now" doesn't. Wording (`_checkin_push`): discreet tab title →
+  "New message", no body/icon; else "<name> checked in" + "Tap to read it.", or the message itself only
+  with prefs `push_preview` (default off) and no app lock.
+- **UI** Preferences › Check-ins: "Notifications on this device" (push via PushManager; else in-tab fallback;
+  iPhone/iPad not installed → "add to Home Screen" hint), "Show the message on the lock screen", "Send a
+  test notification", device list with Remove. Opening LANTERN re-syncs the subscription (rotation, key
+  change). In-tab notifications skip when this device has push. sw.js: `push` → showNotification (discreet:
+  no icon), `pushsubscriptionchange` → resubscribe + POST, `notificationclick` → open the story.
+- Tests: selftest `test_push` (24; 1032 total), browser suite push section (156 total: stubbed PushManager
+  with a real device key + local push endpoint, server crypto real, decrypt on the "device"; the service
+  worker shows a dispatched push; tapping a notification opens the story). Not testable here: delivery
+  through the real push services (Google/Apple/Mozilla). First real test: Preferences › Check-ins →
+  Notifications on this device → Send a test.
+
 ## Shipped 2026-12-24 — CHARACTER CHECK-INS (LIVE 2026-12-24; CI all 5 jobs green on 8ecb8df)
 Opt-in (Preferences › Check-ins, off by default): after a quiet stretch a character sends one short
 message, in character, into the story.

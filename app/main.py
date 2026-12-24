@@ -14,6 +14,7 @@ import asyncio
 import base64
 import binascii
 import copy
+import hashlib
 import io
 import json
 import os
@@ -25,12 +26,13 @@ from pathlib import Path
 from typing import List, Optional
 from urllib.parse import quote
 
+import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 
-from . import auth, cards, chapters, checkins, context, creator, houseart, images, importers, llm, memory, objectives, rag, recall, relationship, safety, sharing, social, starters, storage, tts, userprefs, vault, worldvault
+from . import auth, cards, chapters, checkins, context, creator, houseart, images, importers, llm, memory, objectives, rag, recall, relationship, safety, sharing, social, starters, storage, tts, userprefs, vault, webpush, worldvault
 from .samplers import DEFAULTS, build_options, pick_sampler_fields, preset_for
 
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
@@ -5004,6 +5006,11 @@ async def _write_checkin(sid: str, manual: bool = False) -> dict:
         st.update(checkin_unread=now, last_checkin_at=now, checkin_preview=checkins.preview(text))
         st.pop("checkin_try_at", None)
         storage.save_story(st)
+    if not manual:                      # "Try one now" is on your screen already
+        try:
+            await _push_to_account(_checkin_push(st, character), topic="checkin")
+        except Exception:
+            pass                        # a notification never undoes the check-in
     return {"status": "sent", "story_id": sid, "title": story.get("title"),
             "character_name": character.get("name"), "preview": checkins.preview(text)}
 
@@ -5094,6 +5101,168 @@ async def checkin_now():
     if r.get("status") != "sent":
         raise HTTPException(503, r.get("error") or r.get("why") or "The check-in couldn't be written.")
     return r
+
+
+# --- phone notifications (Web Push) ------------------------------------------------
+# A device turns notifications on in Preferences › Check-ins: the browser hands
+# over a subscription, kept per account (storage.*_push_sub). When a check-in goes
+# out on its own, every device gets an end-to-end encrypted push (app/webpush.py),
+# and the service worker shows it. What it says follows your privacy settings:
+# a discreet tab title → just "New message"; otherwise who checked in, and the
+# message itself only if you chose that and no app lock is set.
+
+PUSH_MAX_DEVICES = 10
+PUSH_MAX_FAILS = 5          # a device that keeps failing is let go
+
+
+def _vapid() -> Optional[dict]:
+    """This server's VAPID key pair, made on first use and kept in the account
+    store (LANTERN_VAPID_PRIVATE/PUBLIC override it). None without `cryptography`."""
+    if not webpush.AVAILABLE:
+        return None
+    priv, pub = os.environ.get("LANTERN_VAPID_PRIVATE", "").strip(), os.environ.get("LANTERN_VAPID_PUBLIC", "").strip()
+    if priv and pub:
+        return {"private": priv, "public": pub}
+    doc = storage.account_get("push", "vapid")
+    if not (doc and doc.get("private") and doc.get("public")):
+        doc = dict(webpush.generate_vapid(), created=time.time())
+        storage.account_save("push", "vapid", doc)
+    return {"private": doc["private"], "public": doc["public"]}
+
+
+def _device_label(ua: str) -> str:
+    ua = ua or ""
+    device = next((n for k, n in (("iPhone", "iPhone"), ("iPad", "iPad"), ("Android", "Android"),
+                                  ("Macintosh", "Mac"), ("Windows", "Windows"), ("CrOS", "Chromebook"),
+                                  ("Linux", "Linux")) if k in ua), "A device")
+    browser = next((n for k, n in (("Edg/", "Edge"), ("OPR/", "Opera"), ("SamsungBrowser", "Samsung Internet"),
+                                   ("Firefox/", "Firefox"), ("CriOS", "Chrome"), ("Chrome/", "Chrome"),
+                                   ("Safari/", "Safari")) if k in ua), "")
+    return f"{device} · {browser}" if browser else device
+
+
+def _checkin_push(st: dict, character: dict) -> dict:
+    prefs = userprefs.get()
+    user = _current_user()
+    discreet = bool(prefs.get("discreet_title"))
+    show_text = bool(prefs.get("push_preview")) and not discreet and not (user and user.get("lock_pin_hash"))
+    name = character.get("name") or "A character"
+    if discreet:
+        title, body = "New message", ""
+    elif show_text:
+        title, body = f"{name} checked in", (st.get("checkin_preview") or "")[:300]
+    else:
+        title, body = f"{name} checked in", "Tap to read it."
+    return {"title": title, "body": body, "hash": "#/story/" + st["id"], "tag": "lantern-checkin",
+            "discreet": discreet}
+
+
+async def _push_to_account(payload: dict, topic: str = "") -> dict:
+    """Send one notification to every device of the current account. Gone devices
+    (404/410) are dropped; ones that keep failing are dropped after a few tries."""
+    vapid = _vapid()
+    subs = storage.list_push_subs()
+    out = {"sent": 0, "failed": 0, "removed": 0}
+    if not vapid or not subs:
+        return out
+    async with httpx.AsyncClient() as client:
+        for sub in subs:
+            status = await webpush.send(client, sub, payload, vapid, sub.get("contact") or webpush.contact_for(""),
+                                        topic=topic)
+            if status in (200, 201, 202):
+                sub.update(last_ok=time.time(), fails=0)
+                storage.save_push_sub(sub)
+                out["sent"] += 1
+            elif status in (404, 410):
+                storage.delete_push_sub(sub["id"])
+                out["removed"] += 1
+            else:
+                sub["fails"] = int(sub.get("fails") or 0) + 1
+                if sub["fails"] >= PUSH_MAX_FAILS:
+                    storage.delete_push_sub(sub["id"])
+                    out["removed"] += 1
+                else:
+                    storage.save_push_sub(sub)
+                out["failed"] += 1
+    return out
+
+
+def _push_id(endpoint: str) -> str:
+    return hashlib.sha256(endpoint.encode()).hexdigest()[:32]
+
+
+@app.get("/api/push/key")
+async def push_key():
+    """Whether this server can send phone notifications, and the key browsers subscribe with."""
+    v = _vapid()
+    return {"enabled": bool(v), "key": (v or {}).get("public", "")}
+
+
+class PushSubReq(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    endpoint: str = ""
+    keys: dict = {}
+
+
+@app.post("/api/push/subscribe")
+async def push_subscribe(req: PushSubReq, request: Request):
+    """This device wants notifications (idempotent: the same device just refreshes)."""
+    if not _vapid():
+        raise HTTPException(503, "Phone notifications aren't set up on this server.")
+    sub = webpush.clean_subscription(req.model_dump())
+    if not sub:
+        raise HTTPException(400, "That isn't a notification subscription this server can use.")
+    pid = _push_id(sub["endpoint"])
+    doc = storage.get_push_sub(pid) or {"id": pid, "created": time.time()}
+    doc.update(sub, contact=webpush.contact_for(request.headers.get("host", "")),
+               label=_device_label(request.headers.get("user-agent", "")), fails=0)
+    storage.save_push_sub(doc)
+    devices = sorted(storage.list_push_subs(), key=lambda d: -float(d.get("updated") or 0))
+    for old in devices[PUSH_MAX_DEVICES:]:            # the oldest go first
+        storage.delete_push_sub(old["id"])
+    return {"ok": True, "id": pid, "devices": min(len(devices), PUSH_MAX_DEVICES)}
+
+
+class PushEndpointReq(BaseModel):
+    endpoint: str = ""
+
+
+@app.post("/api/push/unsubscribe")
+async def push_unsubscribe(req: PushEndpointReq):
+    return {"ok": True, "removed": storage.delete_push_sub(_push_id(req.endpoint or ""))}
+
+
+@app.get("/api/push/devices")
+async def push_devices():
+    """The devices that get your notifications (no addresses or keys)."""
+    out = [{"id": d["id"], "label": d.get("label") or "A device", "created": d.get("created"),
+            "last_ok": d.get("last_ok")} for d in storage.list_push_subs()]
+    return {"items": sorted(out, key=lambda d: -float(d.get("created") or 0))}
+
+
+@app.delete("/api/push/devices/{pid}")
+async def push_device_remove(pid: str):
+    if not storage.delete_push_sub(pid):
+        raise HTTPException(404, "That device isn't on the list.")
+    return {"ok": True}
+
+
+@app.post("/api/push/test")
+async def push_test():
+    """A test notification to every device of yours."""
+    if _rate_limited(storage.get_scope()):
+        raise HTTPException(429, "Give it a moment before trying again.")
+    if not _vapid():
+        raise HTTPException(503, "Phone notifications aren't set up on this server.")
+    if not storage.list_push_subs():
+        raise HTTPException(404, "No device has notifications on yet.")
+    discreet = bool(userprefs.get().get("discreet_title"))
+    r = await _push_to_account({"title": "New message" if discreet else "LANTERN",
+                                "body": "" if discreet else "Notifications are on. Check-ins will arrive here.",
+                                "hash": "#/preferences/checkins", "tag": "lantern-test", "discreet": discreet})
+    if not r["sent"]:
+        raise HTTPException(502, "The notification couldn't be delivered. Turn notifications off and on again on that device.")
+    return dict(r, ok=True)
 
 
 # --- auto chapter export ("morning save") ------------------------------------
