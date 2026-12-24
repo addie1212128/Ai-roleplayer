@@ -4,6 +4,16 @@ LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod, reac
 Tailscale (pod node `lantern-pod` = 100.109.84.121; /etc/lantern.env OLLAMA_URL / RP_TTS_URL / RP_IMG_URL
 point at :11434 / :5005 / :5006 there), built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## Shipped 2026-12-24 — HOME BANNER SHOWS THE WHOLE PICTURE ON BIG SCREENS (NOT deployed yet — VPS pull)
+The owner's "fix the banner" meant the Home hero art, not the offline warning (that got fixed too, see below).
+On a 4K screen at 100% the hero was ~3500x300 px (11:1) while static/banner.jpg is 2388x520 (4.6:1), so
+`cover` showed a thin middle strip (lantern top + castle cut off). Now `.home-hero-wrap` (renderHub wraps the
+hero; `container-type: inline-size`) lets `.home-hero` use min-height: max(300px, min(100cqw*520/2388, 75vh))
+(vw fallback first): the hero grows with its width to the picture's shape. Measured: 4K 3592x782 = exact,
+2560x1440 2312x503 = exact, laptop 1192x306 and phone unchanged. `.home-hero + .home-sec` margin rule moved
+to `.home-hero-wrap + .home-sec`. Browser checks (2; 162 total). Static files only: a pull is enough (index.html
+stamps ?v= from the files' mtimes on every request).
+
 ## Shipped 2026-12-24 — AI-OFFLINE WORDING FOR TESTERS (LIVE 2026-12-24; CI all 5 jobs green on 39e9594)
 - Banner (`renderOfflineBanner`, index.html `#ollama-banner-text` + static `#retry-ollama`): single-user mode
   keeps "install Ollama / ollama serve"; a hosted admin gets "The server can't reach the AI. Check the pod and

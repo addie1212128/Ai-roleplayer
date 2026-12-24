@@ -2604,7 +2604,10 @@ function renderHub() {
   const hub = $("#hub");
   if (!hub) return;
   hub.innerHTML = "";
-  hub.appendChild(homeHero());
+  const heroWrap = document.createElement("div");   // measures the hero's width (container units)
+  heroWrap.className = "home-hero-wrap";
+  heroWrap.appendChild(homeHero());
+  hub.appendChild(heroWrap);
   const checkedIn = checkinsSection();
   if (checkedIn) hub.appendChild(checkedIn);
   const recent = [...(state.stories || [])].sort((a, b) => (b.updated || 0) - (a.updated || 0)).slice(0, 4);

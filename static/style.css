@@ -1102,6 +1102,12 @@ a.btn:hover { filter: brightness(1.08); }
   padding: 52px 24px 40px; color: #fff; }
 .home-hero-art { position: absolute; inset: 0; z-index: -2;
   background: url("/static/banner.jpg") center 40% / cover no-repeat; }
+/* The banner is a 2388x520 painting. On wide screens the hero grows with its own
+   width (the wrapper is a size container), so the whole picture shows instead of a
+   thin strip. Never under 300px; a very short window caps it at 75% of its height. */
+.home-hero-wrap { container-type: inline-size; }
+.home-hero { min-height: max(300px, min(21.8vw, 75vh));
+  min-height: max(300px, min(calc(100cqw * 520 / 2388), 75vh)); }
 .home-hero::after { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
   background:
     radial-gradient(ellipse 40% 64% at 50% 50%, rgba(13, 9, 22, .62), rgba(13, 9, 22, 0) 74%),
@@ -1142,7 +1148,7 @@ a.btn:hover { filter: brightness(1.08); }
 /* --- sections --- */
 .home-sec { max-width: 1340px; margin: 0 auto; padding: 0 clamp(16px, 2.4vw, 32px); }
 .home-sec + .home-sec { margin-top: 30px; }
-.home-hero + .home-sec { margin-top: 18px; }
+.home-hero-wrap + .home-sec { margin-top: 18px; }
 .home-sec-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
 .home-sec-head h2 { margin: 0; font: 700 clamp(23px, 2vw, 27px)/1.15 var(--font-display); color: var(--ink); }
 .home-more { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600;

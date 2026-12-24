@@ -216,6 +216,14 @@ def main():
               page.locator("#page-home .home-stat").count() >= 1 and page.locator("#page-home .cast-card").count() >= 1)
         check("UI: Home shows pre-made quick-start covers", page.locator("#page-home .starter-cover").count() >= 3)
         check("UI: Home hero carries its built-in art", page.locator("#page-home .home-hero .home-hero-art").count() == 1)
+        hero_box = "(() => { const r = document.querySelector('#page-home .home-hero').getBoundingClientRect(); return [r.width, r.height]; })()"
+        page.set_viewport_size({"width": 3840, "height": 2160})
+        wide = page.evaluate(hero_box)
+        page.set_viewport_size({"width": 1440, "height": 900})
+        snug = page.evaluate(hero_box)
+        check("UI: on a 4K screen the Home banner shows the whole picture (not a thin strip)",
+              abs(wide[1] - wide[0] * 520 / 2388) < 3, str(wide))
+        check("UI: ...and a laptop-size window keeps its usual banner", 300 <= snug[1] <= 340, str(snug))
         dests = page.evaluate("[...document.querySelectorAll('#nav [data-nav]')].map(a => a.dataset.nav)")
         check("UI: the sidebar reaches every page",
               all(d in dests for d in ("home", "stories", "characters", "worlds", "images", "community", "preferences")), str(dests))
