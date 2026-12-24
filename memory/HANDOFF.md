@@ -3,7 +3,7 @@
 LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod via the
 SSH tunnel, built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
-## Shipped 2026-12-24 — BETTER STORY COVERS (NOT deployed yet — VPS pull + restart)
+## Shipped 2026-12-24 — BETTER STORY COVERS (LIVE 2026-12-24; CI all 5 jobs green on 5375e75)
 - **Place line**: before a cover is painted, `_cover_scene` (main.py) asks the story's model (the pinned
   one) to describe where the story opens in one line (houseart `COVER_SCENE_SYSTEM` /
   `cover_scene_messages`: scene + scenario + world + first 3 messages, ≤2,400 chars; 70 tokens,
