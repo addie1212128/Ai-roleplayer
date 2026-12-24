@@ -48,4 +48,6 @@ if __name__ == "__main__":
         print(f"    Open your browser at:  http://localhost:{PORT}")
     print("    Press Ctrl+C to stop.\n")
     Timer(1.2, _open_browser).start()
-    uvicorn.run("app.main:app", host=HOST, port=PORT, reload=False)
+    # Python's own event loop: uvloop silently stops accepting connections if an accept
+    # ever fails (see deploy/lantern.service).
+    uvicorn.run("app.main:app", host=HOST, port=PORT, reload=False, loop="asyncio")

@@ -54,7 +54,13 @@ systemctl is-active --quiet "$UNIT" || exit 0     # stopped or restarted meanwhi
 answers && exit 0
 
 pid=$(systemctl show -p MainPID --value "$UNIT" 2>/dev/null || true)
-logger -t lantern-health "$UNIT (pid ${pid:-?}) isn't answering on $URL: saving its stacks to the log and restarting it"
+# What state it's in: still listening (and how many connections wait to be taken),
+# and how many files it has open. Then its stacks: where its code is.
+port=${URL#*://}; port=${port#*:}; port=${port%%/*}
+listen=$(ss -Hltn "sport = :$port" 2>/dev/null | tr -s ' ' | head -n 2 | tr '\n' ';')
+listen=${listen%;}
+nfd=$(ls "/proc/${pid:-0}/fd" 2>/dev/null | wc -l)
+logger -t lantern-health "$UNIT (pid ${pid:-?}) isn't answering on $URL (listening: ${listen:-nothing on :$port}; open files: $nfd): saving its stacks to the log and restarting it"
 systemctl kill --kill-whom=main -s USR1 "$UNIT" 2>/dev/null || true
 sleep 3                                           # let the stack dump reach the journal
 # A frozen app can't stop gracefully, so don't wait the 90 s stop timeout for it.

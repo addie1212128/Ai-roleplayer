@@ -178,8 +178,12 @@ app, so keep an eye on free space (`df -h /srv`).
 
 ## Troubleshooting
 - **502 from Caddy** → `systemctl status lantern` / `journalctl -u lantern -e`.
-- **The site froze (502) but `systemctl status lantern` says running** → install the
-  health check above. After it restarts a frozen app, `journalctl -t lantern-health` shows
+- **The site froze (502) but `systemctl status lantern` says running** → most likely
+  uvloop closed the app's listening socket (it does that, silently, when accepting a
+  connection fails). New installs run Python's own loop (`--loop asyncio` in
+  lantern.service). Installs set up before Dec 2026 add it once, without touching their
+  unit file: `printf '[Service]\nEnvironment=UVICORN_LOOP=asyncio\nLimitNOFILE=65536\n' | sudo tee /etc/systemd/system/lantern.service.d/loop.conf && sudo systemctl daemon-reload && sudo systemctl restart lantern`.
+  Also install the health check above. After it restarts a frozen app, `journalctl -t lantern-health` shows
   when, and `journalctl -u lantern | grep -B2 -A30 'most recent call first'` shows the
   code it was stuck in. Any time: `sudo systemctl kill --kill-whom=main -s USR1 lantern`
   writes the stacks without stopping anything.

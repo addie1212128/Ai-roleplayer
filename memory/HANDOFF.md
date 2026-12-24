@@ -4,28 +4,30 @@ LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod, reac
 Tailscale (pod node `lantern-pod` = 100.109.84.121; /etc/lantern.env OLLAMA_URL / RP_TTS_URL / RP_IMG_URL
 point at :11434 / :5005 / :5006 there), built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
-## 2026-12-24 — SITE FROZE (502 from Caddy) FOR ~1 H; BACK AFTER A MANUAL RESTART — cause still unknown
-- What the VPS showed: up 14 days, disk 3% (156G), RAM 7.4G with 6.7G free, pod reachable (Ollama 200).
-  lantern.service ran from the 19:23 deploy until the manual restart at 20:56 with NO exit, crash, kill or
-  error line in between: the process stayed up but stopped answering (frozen), using almost no CPU (14 s in
-  1.5 h). The pod's watchdog fetch got 502 = Caddy couldn't connect (likely the accept queue filled while
-  the event loop was blocked). The owner first saw "Local AI offline" — the card can't tell a down server
-  from a down pod.
-- Ruled out in code: every pod/network call is async with a timeout; no threads, queues, sync routes,
-  sync DNS, subprocess or sleeps; startup hooks only spawn background tasks; storage's threading lock is
-  never taken twice and only wraps one SQL statement (busy_timeout 30 s). Nothing deployed today changes
-  startup (39e9594 ran fine; 65ee295 is static files only).
-- Added (707ad29 + this commit): (1) deploy/lantern.service `Restart=always` + `StartLimitIntervalSec=0`
-  — on the VPS as a drop-in, /etc/systemd/system/lantern.service.d/restart.conf (APPLIED, `Restart=always`
-  confirmed). (2) app/main.py: faulthandler.enable() + SIGUSR1 → every thread's stack to stderr/journal.
-  (3) deploy/lantern-health.sh + .service + .timer: every minute curl http://127.0.0.1:8000/ (10 s);
-  two misses 20 s apart → logger, SIGUSR1 (stack dump), SIGKILL, systemctl restart. Leaves alone an app
-  that's inactive or started < 90 s ago. Installed to /usr/local/sbin/lantern-health (root-owned, not run
-  from the lantern-owned repo). selftest `test_health_check` (9, stand-in systemctl/curl/logger/sleep).
-- NEXT TIME IT FREEZES: `journalctl -t lantern-health` (when) and
-  `journalctl -u lantern | grep -B2 -A30 'most recent call first'` (the stuck line) → fix the real cause.
-  Also asked for: the access log just before 20:56 (`journalctl -u lantern --since 19:23:23 --until
-  20:56:12 | tail -25`) to see when it stopped serving.
+## 2026-12-24 — SITE DOWN (502) FOR ~40 MIN: the app kept running but stopped accepting connections
+Likely cause: uvloop silently closed uvicorn's listening socket. Fix: run Python's own loop.
+- Evidence (VPS): up 14 days, disk 3%, RAM 6.7G free, pod reachable. Access log: the browser's minute
+  poll of /api/models was answered up to 20:14:29, then nothing until the manual restart at 20:56:13; no
+  error/traceback/exit line in between; 14 s CPU in 1.5 h. The check-in loop (90 s after start, then
+  every 600 s; start 19:23:23) ran its 6th pass at ~20:14:55, inside that gap (earlier passes fine;
+  unproven link). At 20:56:13 SIGTERM → "Deactivated successfully" in the same second: the event loop
+  was alive with no in-flight connections, so the app wasn't blocked — nothing was reaching it.
+- uvloop 0.23.0 handles/streamserver.pyx: a listen-callback error → `_fatal_error` → `self._close()`
+  (the listening socket) and, for OSError, NO log. Process stays up, site 502s forever. Experiments
+  (scratch, not in CI): fds flat with the pod up; ~1 fd per failed /api/models while the pod refuses
+  connections, reclaimed by GC; plain EMFILE is survived by libuv's emfile trick; the stdlib asyncio
+  loop logs "Too many open files" and keeps accepting. Which accept error hit at 20:15 is unknown.
+- Fixes: deploy/lantern.service `--loop asyncio` + `LimitNOFILE=65536` (VPS: drop-in
+  /etc/systemd/system/lantern.service.d/loop.conf with `Environment=UVICORN_LOOP=asyncio` +
+  `LimitNOFILE=65536` — uvicorn's CLI reads UVICORN_* env); run.py `loop="asyncio"`; earlier: drop-in
+  restart.conf `Restart=always` + `StartLimitIntervalSec=0` (APPLIED); faulthandler (SIGUSR1 → all
+  stacks to the journal); deploy/lantern-health.sh + timer (INSTALLED 21:42; every minute curl
+  http://127.0.0.1:8000/, two misses 20 s apart → logs listening state from `ss` + open-file count,
+  SIGUSR1, SIGKILL, restart; leaves inactive or < 90 s old apps alone). selftest `test_health_check` (12).
+- If it recurs: `journalctl -t lantern-health` (when + listening state: no LISTEN line = socket closed;
+  big first number = connections queued), then `journalctl -u lantern | grep -B2 -A30 'most recent call
+  first'` (stacks) and, with the asyncio loop, any accept error is now in the app log.
+- Flake seen once locally: browser test "cloned-voice 🔊 posts to /api/tts" (then a timeout); passed on rerun.
 
 ## Shipped 2026-12-24 — HOME BANNER SHOWS THE WHOLE PICTURE ON BIG SCREENS (NOT deployed yet — VPS pull)
 The owner's "fix the banner" meant the Home hero art, not the offline warning (that got fixed too, see below).

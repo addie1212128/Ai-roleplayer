@@ -4913,6 +4913,11 @@ def test_health_check():
           r.returncode == 0 and "alive" in r.stdout and "most recent call first" in r.stderr,
           (r.stderr or r.stdout)[-300:])
 
+    unit = (ROOT / "deploy" / "lantern.service").read_text()
+    check("health: the server runs Python's own event loop (uvloop silently stops accepting after an accept error)",
+          "--loop asyncio" in unit and 'loop="asyncio"' in (ROOT / "run.py").read_text())
+    check("health: ...with plenty of file handles", "LimitNOFILE=65536" in unit)
+
     script = ROOT / "deploy" / "lantern-health.sh"
     stubs = {   # stand-ins for systemctl / curl / logger / sleep that log every call
         "systemctl": """#!/usr/bin/env bash
@@ -4935,6 +4940,7 @@ want=${plan[$((n-1))]:-${plan[${#plan[@]}-1]}}
 [ "$want" = ok ]
 """,
         "logger": "#!/usr/bin/env bash\necho \"logger $*\" >> \"$CALLS\"\n",
+        "ss": "#!/usr/bin/env bash\necho 'LISTEN 2049   2048   127.0.0.1:8000   0.0.0.0:*'\n",
         "sleep": "#!/usr/bin/env bash\necho \"sleep $*\" >> \"$CALLS\"\n",
     }
     with tempfile.TemporaryDirectory() as td:
@@ -4966,6 +4972,8 @@ want=${plan[$((n-1))]:-${plan[${#plan[@]}-1]}}
         check("health: ...and the restart is logged, with the stuck process id",
               "logger -t lantern-health lantern (pid 4242) isn't answering" in log
               and "logger -t lantern-health lantern restarted" in log, log)
+        check("health: ...and with what state it was in (listening? queued connections? open files?)",
+              "(listening: LISTEN 2049 2048 127.0.0.1:8000 0.0.0.0:*; open files: 0)" in log, log)
         rc, log = run(FAKE_CURL="fail,ok")
         check("health: one slow answer doesn't restart it", rc == 0 and log.count("curl") == 2
               and "restart" not in log, log)

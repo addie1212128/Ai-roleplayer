@@ -12,7 +12,12 @@ Group=lantern
 WorkingDirectory=/opt/lantern
 EnvironmentFile=/etc/lantern.env
 # Accounts mode: auth is via sessions (LANTERN_ACCOUNTS), bound to loopback for Caddy.
-ExecStart=/opt/lantern/.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+# --loop asyncio: uvloop (uvicorn's default when installed) closes the listening socket
+# for good, without a word in the log, if accepting a connection ever fails: the app
+# then keeps running but the site is down (502). Python's own loop logs and carries on.
+ExecStart=/opt/lantern/.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --loop asyncio
+# Plenty of file handles (the default soft limit is 1024).
+LimitNOFILE=65536
 # Always come back: after a crash, a kill (e.g. out of memory) or a clean exit.
 Restart=always
 RestartSec=3
