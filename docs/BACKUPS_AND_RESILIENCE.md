@@ -108,7 +108,7 @@ The pod runs three services the app reaches over Tailscale:
 | Chatterbox TTS (cloned voices) | 5005 | `pod_tts_setup.sh` |
 | Stable Diffusion (images) | 5006 | `pod_sd_setup.sh` |
 
-### One command after the pod boots
+### One command, once
 
 ```bash
 curl -fsS https://playlantern.world/pod/pod_watchdog.sh | bash
@@ -118,6 +118,19 @@ That starts `pod_watchdog.sh` in the background (closing the terminal is fine).
 On its first check it starts whatever is down, then checks every 60 seconds and
 restarts anything that stops. Run the same line again any time: it swaps in the
 latest watchdog and leaves the services running.
+
+It also makes the pod **bring everything back by itself after a restart**. It keeps
+a copy of itself in `/workspace/lantern-pod/` and adds a short block to
+`/post_start.sh`, which RunPod's images run from `/start.sh` every time the pod
+starts. At boot that block fetches the latest watchdog from the site (or uses the
+saved copy when the site can't be reached) and starts it, which brings back
+Tailscale, Ollama, voices and images. `status` says whether this pod does:
+
+```
+Pod restart: comes back by itself (the pod runs /post_start.sh when it starts)
+```
+
+Anything else already in `/post_start.sh` is kept. `LANTERN_BOOT=0` skips this.
 
 Day to day:
 
@@ -148,10 +161,16 @@ Env: `SITE` (default `https://playlantern.world`), `EVERY` (seconds between
 checks, default 60), `HANG_CHECKS` (default 3), `SERVICES` (default
 `ollama tts sd`), `WATCH=0` for a single check pass (e.g. from cron).
 
-> A pod restart resets everything outside `/workspace`, the watchdog included, so
-> run the one-liner again (and bring Tailscale back up if yours doesn't). The
-> watchdog restarts services; it doesn't re-provision a blank pod (Ollama's
-> model must already be pulled).
+> **Stopped and started again (a blank container).** An ordinary restart keeps the
+> container disk, so `/post_start.sh` runs and everything comes back by itself. A pod
+> that's stopped and started again can come back with a blank container disk:
+> `/post_start.sh`, Ollama and Tailscale are gone, `/workspace` stays. Run the
+> one-liner once. If Tailscale and Ollama ran on this pod before, it reinstalls them
+> in the background (log: `logs/install-*.log`): Tailscale rejoins with the identity
+> saved on `/workspace` (same name, same address, nothing to change on the VPS) and
+> Ollama starts with its saved settings, such as its models folder. The model only
+> survives if that folder is on `/workspace`. `LANTERN_REINSTALL=0` turns
+> reinstalling off.
 
 ### Why the image server starts faster now
 

@@ -4,6 +4,26 @@ LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod, reac
 Tailscale (pod node `lantern-pod` = 100.109.84.121; /etc/lantern.env OLLAMA_URL / RP_TTS_URL / RP_IMG_URL
 point at :11434 / :5005 / :5006 there), built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## Shipped 2026-12-25 — THE POD COMES BACK BY ITSELF AFTER A RESTART (NOT deployed yet: VPS pull, then the one-liner once on the pod)
+- scripts/pod_watchdog.sh `start` now also: saves a copy of itself to $PERSIST (/workspace/lantern-pod/
+  pod_watchdog.sh) and writes a marked block (`# >>> LANTERN pod watchdog >>>` … `<<<`) into
+  /post_start.sh (LANTERN_BOOT_HOOK), keeping other content, one block only. RunPod's images run
+  /post_start.sh from /start.sh at every start (the hook file is on the container disk, which an
+  ordinary restart keeps — today's restart did). The block runs `bash <saved copy> boot` in the
+  background → `cmd_boot`: curl the latest from $SITE (retries LANTERN_BOOT_RETRIES=6, `bash -n` check)
+  and exec it with `start`, else `cmd_start` from the saved copy. Log: /workspace/lantern-pod/boot.log.
+- Blank container (stopped + started): `ensure_tools` (first in check_all) reinstalls Tailscale
+  (official install.sh) when missing AND an identity is saved on /workspace, and Ollama when missing AND
+  $PERSIST/ollama.env exists; background, logs/install-<name>.log, at most every 30 min (marker
+  $STATE/<name>.reinstall). LANTERN_REINSTALL=0 off. Status: "not installed here — reinstalling (…)".
+- Status gains "Pod restart: comes back by itself (the pod runs /post_start.sh when it starts)", or
+  "run the one-liner again afterwards (/start.sh doesn't run /post_start.sh on this pod)", or "…starting
+  at boot is off". The image's start-up is detected by grepping /start.sh (LANTERN_START_SH) for the
+  hook's file name. UNVERIFIED on the real pod: that its image runs /post_start.sh (RunPod PyTorch
+  images do); the first `status` after deploying shows it.
+- selftest `test_pod_watchdog_boot` (15; real script, local stand-in site + fake installers); the old
+  scratch Tailscale sandbox test still 12/12.
+
 ## 2026-12-24 — SITE DOWN (502) FOR ~40 MIN: the app kept running but stopped accepting connections
 Likely cause: uvloop silently closed uvicorn's listening socket. Fix: run Python's own loop.
 LIVE 2026-12-25 01:00 UTC (519ddc2 pulled; loop.conf applied): app 200, uvloop not loaded in the running

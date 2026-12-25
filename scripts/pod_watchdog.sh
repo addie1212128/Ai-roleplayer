@@ -7,10 +7,12 @@
 #   - Chatterbox TTS   (cloned voices)           :5005    pod_tts_setup.sh
 #   - Stable Diffusion (images)                  :5006    pod_sd_setup.sh
 #
-# Start it once after the pod boots. It detaches, so closing the terminal is fine:
+# Start it once. It detaches, so closing the terminal is fine:
 #     curl -fsS https://playlantern.world/pod/pod_watchdog.sh | bash
-# Running that again restarts the watchdog on the latest version; the services
-# keep running. Then, any time:
+# From then on the pod starts it by itself every time it boots: it keeps a copy of
+# itself on /workspace and adds a line to /post_start.sh, which RunPod's images run
+# at start-up (`status` says whether this pod does). Running the line again
+# restarts the watchdog on the latest version; the services keep running. Any time:
 #     bash /root/lantern-pod/pod_watchdog.sh status        what's up, what's still starting
 #     bash /root/lantern-pod/pod_watchdog.sh restart sd    restart one service (sd | tts | ollama | all)
 #     bash /root/lantern-pod/pod_watchdog.sh stop          stop watching (the services keep running)
@@ -28,6 +30,10 @@
 #     running: RunPod has no systemd, so after a pod restart nothing else does.
 #     Its identity is kept on /workspace (copied from /var/lib/tailscale the first
 #     time), so the pod rejoins with the same name and address.
+#   - A container that comes back blank (the pod was stopped and started again)
+#     has lost what was installed outside /workspace. Tailscale and Ollama are
+#     reinstalled then, if they ran here before (their identity / settings are
+#     on /workspace), so the pod rejoins with the same address and models folder.
 #   - Logs: /root/lantern-pod/logs/ (watchdog.log, ollama.log, tts.log, sd.log).
 #
 # Env:
@@ -41,6 +47,8 @@
 #   TS_AUTHKEY          a Tailscale auth key, used only if the pod has no identity to rejoin with
 #   TS_HOSTNAME         its name on the tailnet when it signs in again (default lantern-pod)
 #   WATCH=0             same as `once`: a single check pass, e.g. from cron
+#   LANTERN_BOOT=0      don't set up starting by itself at boot
+#   LANTERN_REINSTALL=0 never reinstall a missing Tailscale / Ollama
 set -uo pipefail
 
 SITE="${SITE:-${LANTERN_APP_URL:-https://playlantern.world}}"
@@ -73,6 +81,14 @@ TS_ON="${LANTERN_TAILSCALE:-1}"
 TS_STATE="${LANTERN_TS_STATE:-$PERSIST/tailscale/tailscaled.state}"        # survives pod restarts
 TS_OLD_STATE="${LANTERN_TS_OLD_STATE:-/var/lib/tailscale/tailscaled.state}" # where a hand-started one keeps it
 TS_HOSTNAME="${TS_HOSTNAME:-lantern-pod}"
+BOOT_ON="${LANTERN_BOOT:-1}"
+BOOT_HOOK="${LANTERN_BOOT_HOOK:-/post_start.sh}"     # RunPod's /start.sh runs this when the pod starts
+START_SH="${LANTERN_START_SH:-/start.sh}"
+SAVED="$PERSIST/pod_watchdog.sh"                     # the copy the pod starts at boot (survives restarts)
+HOOK_BEGIN="# >>> LANTERN pod watchdog >>>"
+HOOK_END="# <<< LANTERN pod watchdog <<<"
+REINSTALL_ON="${LANTERN_REINSTALL:-1}"
+REINSTALL_EVERY=1800                                 # seconds between reinstall tries
 
 mkdir -p "$STATE" "$LOGS" 2>/dev/null
 
@@ -310,7 +326,76 @@ check_tailscale() {
   fi
 }
 
-check_all() { local name; check_tailscale; for name in $SERVICES; do check_svc "$name"; done; }
+# --- A blank container (the pod was stopped and started again) ---------------------
+# Programs installed outside /workspace are gone then. Put back the two the site
+# needs, but only where they ran before (their identity / settings are saved on
+# /workspace), in the background, and at most once every 30 minutes.
+reinstall_started() {   # seconds since the last reinstall try of <name> ("" = none)
+  local last; last=$(cat "$STATE/$1.reinstall" 2>/dev/null) || return 1
+  [[ "$last" =~ ^[0-9]+$ ]] || return 1
+  echo $(( $(now) - last ))
+}
+reinstall() {   # <name> <installer url>
+  local name=$1 url=$2 ago
+  if ago=$(reinstall_started "$name") && [ "$ago" -lt "$REINSTALL_EVERY" ]; then return 0; fi
+  now > "$STATE/$name.reinstall"
+  log "$name isn't installed in this container (a fresh one?) — reinstalling it (log: $LOGS/install-$name.log)"
+  if have setsid; then setsid bash -c 'curl -fsSL "$1" | sh' _ "$url" >> "$LOGS/install-$name.log" 2>&1 < /dev/null 8>&- &
+  else nohup bash -c 'curl -fsSL "$1" | sh' _ "$url" >> "$LOGS/install-$name.log" 2>&1 < /dev/null 8>&- & fi
+}
+ensure_tools() {
+  [ "$REINSTALL_ON" = 0 ] && return 0
+  if [ "$TS_ON" != 0 ] && ! ts_installed && [ -s "$TS_STATE" ]; then
+    reinstall tailscale "${LANTERN_TS_INSTALLER:-https://tailscale.com/install.sh}"
+  fi
+  case " $SERVICES " in
+    *" ollama "*) if ! have ollama && [ -f "$PERSIST/ollama.env" ]; then
+                    reinstall ollama "${LANTERN_OLLAMA_INSTALLER:-https://ollama.com/install.sh}"
+                  fi ;;
+  esac
+}
+# " — reinstalling (…)" for status, while a reinstall of <name> is recent.
+reinstall_note() {
+  local ago
+  ago=$(reinstall_started "$1") && [ "$ago" -lt "$REINSTALL_EVERY" ] || return 0
+  printf ' — reinstalling (started %s min ago, log: %s)' "$(( ago / 60 ))" "$LOGS/install-$1.log"
+}
+
+# --- Coming back by itself after a pod restart ---------------------------------------
+# A copy of this script lives on /workspace, and the pod's start-up hook runs it with
+# `boot`. RunPod's images run /post_start.sh from their /start.sh; the hook file sits
+# on the container disk, which an ordinary restart keeps.
+save_copy() {
+  [ "$SAVED" = "$SELF" ] && return 0
+  mkdir -p "$(dirname "$SAVED")" 2>/dev/null || return 0
+  { cp -f "$SELF" "$SAVED.tmp" && mv -f "$SAVED.tmp" "$SAVED"; } 2>/dev/null || rm -f "$SAVED.tmp"
+}
+boot_line() {
+  printf '[ -f %q ] && nohup bash %q boot >> %q 2>&1 < /dev/null &\n' \
+    "$SAVED" "$SAVED" "$(dirname "$SAVED")/boot.log"
+}
+hook_installed()    { [ -f "$BOOT_HOOK" ] && grep -qxF -- "$HOOK_BEGIN" "$BOOT_HOOK"; }
+hook_runs_at_boot() { [ -f "$START_SH" ] && grep -qF -- "$(basename "$BOOT_HOOK")" "$START_SH"; }
+# Write our block into the hook file, keeping everything else in it; one block only.
+install_boot_hook() {
+  [ "$BOOT_ON" = 0 ] && return 0
+  local tmp="$BOOT_HOOK.lantern.tmp"
+  {
+    if [ -s "$BOOT_HOOK" ]; then
+      awk -v b="$HOOK_BEGIN" -v e="$HOOK_END" '$0==b{skip=1;next} $0==e{skip=0;next} !skip' "$BOOT_HOOK"
+    else
+      echo '#!/bin/bash'
+    fi
+    echo "$HOOK_BEGIN"
+    echo "# Brings back Tailscale, Ollama, voices and images when the pod starts (added by pod_watchdog.sh)."
+    boot_line
+    echo "$HOOK_END"
+  } > "$tmp" 2>/dev/null && mv -f "$tmp" "$BOOT_HOOK" || { rm -f "$tmp"; return 1; }
+  chmod +x "$BOOT_HOOK" 2>/dev/null
+  return 0
+}
+
+check_all() { local name; ensure_tools; check_tailscale; for name in $SERVICES; do check_svc "$name"; done; }
 
 last_line() {
   [ -f "$1" ] || return 0
@@ -333,7 +418,7 @@ cmd_status() {
   for name in $SERVICES; do
     label=$(svc_label "$name"); state=$(get "$name.state")
     if [ "$name" = ollama ] && ! have ollama; then
-      printf '  %-14s not installed here\n' "$label"
+      printf '  %-14s not installed here%s\n' "$label" "$(reinstall_note ollama)"
     elif up "$(svc_url "$name")"; then
       printf '  %-14s up\n' "$label"
     elif pid=$(svc_alive "$name"); then
@@ -352,7 +437,7 @@ cmd_status() {
     fi
   done
   if [ "$TS_ON" != 0 ]; then
-    if ! ts_installed; then printf '  %-14s not installed here\n' "Tailscale"
+    if ! ts_installed; then printf '  %-14s not installed here%s\n' "Tailscale" "$(reinstall_note tailscale)"
     else
       case "$(ts_backend)" in
         Running)    printf '  %-14s connected (%s)\n' "Tailscale" "$(tailscale ip -4 2>/dev/null | head -n1)" ;;
@@ -366,6 +451,15 @@ cmd_status() {
     echo "Watchdog: running (pid $pid, checks every ${EVERY}s). Log: $LOGS/watchdog.log"
   else
     echo "Watchdog: not running. Start it with:  curl -fsS $SITE/pod/pod_watchdog.sh | bash"
+  fi
+  if [ "$BOOT_ON" = 0 ]; then
+    echo "Pod restart: run the one-liner again afterwards (starting at boot is off: LANTERN_BOOT=0)"
+  elif hook_installed && hook_runs_at_boot; then
+    echo "Pod restart: comes back by itself (the pod runs $BOOT_HOOK when it starts)"
+  elif hook_installed; then
+    echo "Pod restart: run the one-liner again afterwards ($START_SH doesn't run $BOOT_HOOK on this pod)"
+  else
+    echo "Pod restart: run the one-liner again afterwards (doing that also sets up starting by itself)"
   fi
 }
 
@@ -400,6 +494,8 @@ cmd_start() {
   elif ! { curl -fsS "$SITE/pod/pod_watchdog.sh" -o "$SELF.tmp" && mv -f "$SELF.tmp" "$SELF"; }; then
     echo "Couldn't download the watchdog from $SITE/pod/pod_watchdog.sh"; return 1
   fi
+  save_copy
+  install_boot_hook || echo "(Couldn't write $BOOT_HOOK: after a pod restart, run the one-liner again.)"
   cmd_stop quiet
   if have setsid; then setsid bash "$SELF" run >> "$LOGS/watchdog.log" 2>&1 < /dev/null &
   else nohup bash "$SELF" run >> "$LOGS/watchdog.log" 2>&1 < /dev/null & fi
@@ -410,6 +506,20 @@ cmd_start() {
   cmd_status
   echo
   echo "Check on it any time:   bash $SELF status"
+}
+
+# Run by the start-up hook when the pod boots: the latest watchdog from the site
+# (checked to be a whole script), or else the copy saved on /workspace.
+cmd_boot() {
+  local new="$STATE/pod_watchdog.latest.sh"
+  log "the pod started — starting the LANTERN watchdog"
+  if curl -fsS -m 30 --retry "${LANTERN_BOOT_RETRIES:-6}" --retry-delay 5 --retry-connrefused \
+       "$SITE/pod/pod_watchdog.sh" -o "$new" 2>/dev/null \
+     && bash -n "$new" 2>/dev/null; then
+    exec bash "$new" start
+  fi
+  log "couldn't get the latest watchdog from $SITE — starting the saved copy"
+  cmd_start
 }
 
 cmd_restart() {
@@ -439,6 +549,7 @@ if [ -z "$cmd" ]; then
 fi
 case "$cmd" in
   start)   cmd_start ;;
+  boot)    cmd_boot ;;
   run)     cmd_run ;;
   once)
     if have flock; then
@@ -449,5 +560,5 @@ case "$cmd" in
   status)  cmd_status ;;
   stop)    cmd_stop ;;
   restart) cmd_restart "${2:-}" ;;
-  *) echo "Usage: bash pod_watchdog.sh [start|status|restart sd|tts|ollama|all|stop|run|once]"; exit 1 ;;
+  *) echo "Usage: bash pod_watchdog.sh [start|status|restart sd|tts|ollama|all|stop|boot|run|once]"; exit 1 ;;
 esac

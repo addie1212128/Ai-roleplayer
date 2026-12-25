@@ -4990,6 +4990,142 @@ want=${plan[$((n-1))]:-${plan[${#plan[@]}-1]}}
         check("health: no start time at all still checks it", rc == 0 and "systemctl restart lantern" in log, log)
 
 
+def test_pod_watchdog_boot():
+    """The pod brings the watchdog back by itself: `start` keeps a copy on /workspace and
+    adds one block to the pod's start-up hook (keeping what's there); the hook's `boot`
+    runs the latest watchdog from the site, or the saved copy when the site is down;
+    status says whether this pod comes back by itself; a missing Ollama / Tailscale is
+    reinstalled, but only where it ran before, and not again within 30 minutes."""
+    import functools
+    import shutil
+    import subprocess
+    from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+    sys_path = "/usr/bin:/bin"
+    need = ("bash", "curl", "setsid", "flock", "pgrep", "awk")
+    if os.name == "nt" or any(not shutil.which(c, path=sys_path) for c in need):
+        print("[SKIP] pod watchdog boot: needs " + ", ".join(need))
+        return
+    W = ROOT / "scripts" / "pod_watchdog.sh"
+
+    class Quiet(SimpleHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+    with tempfile.TemporaryDirectory() as td:
+        T = Path(td)
+        site = T / "site"
+        (site / "pod").mkdir(parents=True)
+        shutil.copy(W, site / "pod" / "pod_watchdog.sh")
+        (site / "install-ollama.sh").write_text(f"touch {T}/ollama-installer-ran\n")
+        (site / "install-tailscale.sh").write_text(f"touch {T}/tailscale-installer-ran\n")
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(site)))
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        up_url, down_url = f"http://127.0.0.1:{srv.server_address[1]}", "http://127.0.0.1:9"
+        state, persist, hook, start_sh = T / "state", T / "persist", T / "post_start.sh", T / "start.sh"
+        start_sh.write_text('#!/bin/bash\nexecute_script "/post_start.sh" "Running post-start script..."\n')
+        hook.write_text("#!/bin/bash\necho my own step\n")
+        env0 = dict(os.environ, PATH=sys_path, LANTERN_POD_STATE=str(state), LANTERN_POD_PERSIST=str(persist),
+                    LANTERN_BOOT_HOOK=str(hook), LANTERN_START_SH=str(start_sh), SERVICES="ollama",
+                    EVERY="3600", LANTERN_TAILSCALE="0", LANTERN_BOOT_RETRIES="0", SITE=down_url)
+
+        def sh(*args, **env):
+            e = dict(env0)
+            e.update(env)
+            return subprocess.run(["bash", *map(str, args)], env=e, capture_output=True, text=True, timeout=90)
+
+        def running():
+            return "Watchdog: running" in sh(W, "status").stdout
+
+        def wait_running(secs=25):
+            end = time.time() + secs
+            while time.time() < end:
+                if running():
+                    return True
+                time.sleep(0.5)
+            return False
+
+        blocks = lambda: hook.read_text().count("# >>> LANTERN pod watchdog >>>")
+        try:
+            r = sh(W, "start")
+            text = hook.read_text()
+            check("pod: start keeps a copy of the watchdog on /workspace", (persist / "pod_watchdog.sh").is_file())
+            check("pod: ...and adds a start-up block to the pod's boot hook, keeping what was there",
+                  "echo my own step" in text and blocks() == 1 and str(persist / "pod_watchdog.sh") + " boot" in text,
+                  text)
+            check("pod: status says it comes back by itself after a pod restart",
+                  "Pod restart: comes back by itself" in r.stdout, r.stdout[-400:])
+            sh(W, "start")
+            check("pod: starting it again keeps one block", blocks() == 1, hook.read_text())
+            start_sh.write_text("#!/bin/bash\nsleep infinity\n")
+            st = sh(W, "status").stdout
+            check("pod: status says when this pod's start-up doesn't run the hook",
+                  "doesn't run" in st and "run the one-liner again" in st, st[-300:])
+            start_sh.write_text('#!/bin/bash\nexecute_script "/post_start.sh" "Running post-start script..."\n')
+            sh(W, "stop")
+
+            # The pod boots: its start-up runs the hook. The site is down: the saved copy runs.
+            sh(hook)
+            ok_down = wait_running()
+            boot_log = (persist / "boot.log").read_text() if (persist / "boot.log").exists() else ""
+            check("pod: at boot, with the site down, the saved copy starts the watchdog",
+                  ok_down and "starting the saved copy" in boot_log, boot_log[-400:])
+            sh(W, "stop")
+            # The site is up: the latest watchdog from the site runs (and is saved for next time).
+            (persist / "boot.log").unlink()
+            sh(hook, SITE=up_url)
+            ok_up = wait_running()
+            boot_log = (persist / "boot.log").read_text() if (persist / "boot.log").exists() else ""
+            check("pod: at boot, with the site up, the latest watchdog from the site starts",
+                  ok_up and "the pod started" in boot_log and "saved copy" not in boot_log
+                  and (state / "pod_watchdog.latest.sh").is_file(), boot_log[-400:])
+            sh(W, "stop")
+            st = sh(W, "status", LANTERN_BOOT="0").stdout
+            check("pod: LANTERN_BOOT=0 says starting at boot is off", "starting at boot is off" in st, st[-200:])
+
+            # A blank container: Ollama / Tailscale missing.
+            if shutil.which("ollama", path=sys_path) or shutil.which("tailscale", path=sys_path):
+                print("[SKIP] pod watchdog reinstall: ollama or tailscale is installed in /usr/bin here")
+                return
+            inst = dict(LANTERN_OLLAMA_INSTALLER=up_url + "/install-ollama.sh",
+                        LANTERN_TS_INSTALLER=up_url + "/install-tailscale.sh")
+            sh(W, "once", **inst)
+            time.sleep(1.5)
+            check("pod: Ollama that never ran here isn't installed", not (T / "ollama-installer-ran").exists())
+            (persist / "ollama.env").write_text("OLLAMA_MODELS=/workspace/ollama\n")
+            sh(W, "once", **inst)
+            for _ in range(20):
+                if (T / "ollama-installer-ran").exists():
+                    break
+                time.sleep(0.25)
+            check("pod: a missing Ollama that ran here before is reinstalled (in the background)",
+                  (T / "ollama-installer-ran").exists())
+            st = sh(W, "status", **inst).stdout
+            check("pod: ...and status says it's reinstalling", "not installed here — reinstalling" in st, st[-300:])
+            (T / "ollama-installer-ran").unlink()
+            sh(W, "once", **inst)
+            time.sleep(1.5)
+            check("pod: ...but not again within 30 minutes", not (T / "ollama-installer-ran").exists())
+            sh(W, "once", LANTERN_TAILSCALE="1", **inst)
+            time.sleep(1.5)
+            check("pod: Tailscale without a saved identity isn't installed", not (T / "tailscale-installer-ran").exists())
+            (persist / "tailscale").mkdir(exist_ok=True)
+            (persist / "tailscale" / "tailscaled.state").write_text("identity")
+            sh(W, "once", LANTERN_TAILSCALE="1", **inst)
+            for _ in range(20):
+                if (T / "tailscale-installer-ran").exists():
+                    break
+                time.sleep(0.25)
+            check("pod: a missing Tailscale with a saved identity is reinstalled (it rejoins as the same node)",
+                  (T / "tailscale-installer-ran").exists())
+            (T / "tailscale-installer-ran").unlink()
+            sh(W, "once", LANTERN_TAILSCALE="1", LANTERN_REINSTALL="0", **inst)
+            time.sleep(1.0)
+            check("pod: LANTERN_REINSTALL=0 never reinstalls", not (T / "tailscale-installer-ran").exists())
+        finally:
+            sh(W, "stop")
+            srv.shutdown()
+
+
 def main():
     print("Running AI Roleplayer backend self-test...\n")
     for fn in [test_samplers, test_strip_think, test_substitute, test_examples,
@@ -5006,7 +5142,7 @@ def main():
                test_integration, test_step5, test_accounts, test_social, test_images, test_safety_floor,
                test_step5_accounts, test_step6_art, test_minor_signal, test_creator, test_house_style,
                test_importers, test_better_covers, test_checkins, test_push, test_offline_wording,
-               test_health_check]:
+               test_health_check, test_pod_watchdog_boot]:
         try:
             fn()
         except Exception as e:
