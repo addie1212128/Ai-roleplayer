@@ -5156,19 +5156,11 @@ def _wav16(seconds=1.0, rate=16000, channels=1, amp=0.3):
     return buf.getvalue()
 
 
-def test_voice_calls():
-    """Voice calls: the pod hears (Whisper on the voice server; checked here with stand-ins
-    for the GPU libraries); /api/stt checks each clip and forwards it, never keeping it; a
-    turn said on a call is answered short and out loud, and marked as said on a call; a pod
-    that's down or too old says how to fix it to whoever runs LANTERN, plain words to others."""
+def _voice_pod_checks():
+    """The pod's POST /transcribe, with stand-ins for torch and Chatterbox."""
     import importlib.util
     import types
-    import time as _t
-    import app.main as main
     from fastapi.testclient import TestClient
-    from app import auth, storage
-
-    # --- the pod: POST /transcribe on the voice server ---
     stubs = {"torch": types.ModuleType("torch"), "chatterbox": types.ModuleType("chatterbox"),
              "chatterbox.tts": types.ModuleType("chatterbox.tts"), "soundfile": types.ModuleType("soundfile")}
     stubs["torch"].cuda = types.SimpleNamespace(is_available=lambda: False)
@@ -5213,6 +5205,26 @@ def test_voice_calls():
     pts.STT_ON = False
     check("call pod: LANTERN_STT=0 turns it off", pod.post("/transcribe", content=_wav16()).status_code == 404
           and pod.get("/health").json().get("stt") == "")
+
+
+
+def test_voice_calls():
+    """Voice calls: the pod hears (Whisper on the voice server; checked here with stand-ins
+    for the GPU libraries); /api/stt checks each clip and forwards it, never keeping it; a
+    turn said on a call is answered short and out loud, and marked as said on a call; a pod
+    that's down or too old says how to fix it to whoever runs LANTERN, plain words to others."""
+    import importlib.util
+    import types
+    import time as _t
+    import app.main as main
+    from fastapi.testclient import TestClient
+    from app import auth, storage
+
+    # --- the pod: POST /transcribe on the voice server (needs numpy, as the pod has; CI installs it) ---
+    if importlib.util.find_spec("numpy") is None:
+        print("[SKIP] call pod: numpy isn't installed here (the pod has it)")
+    else:
+        _voice_pod_checks()
 
     # --- LANTERN: /api/stt, /api/call/ready, call turns (single-user mode: you run it) ---
     acc0 = os.environ.get("LANTERN_ACCOUNTS")
