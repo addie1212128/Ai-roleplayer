@@ -4,7 +4,8 @@ LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod, reac
 Tailscale (pod node `lantern-pod` = 100.109.84.121; /etc/lantern.env OLLAMA_URL / RP_TTS_URL / RP_IMG_URL
 point at :11434 / :5005 / :5006 there), built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
-## Shipped 2026-12-25 — THE POD COMES BACK BY ITSELF AFTER A RESTART (NOT deployed yet: VPS pull, then the one-liner once on the pod)
+## Shipped 2026-12-25 — THE POD COMES BACK BY ITSELF AFTER A RESTART (LIVE 2026-12-25: site pulled, one-liner run on the
+## pod; its status says "Pod restart: comes back by itself". Not yet seen through a real pod restart.)
 - scripts/pod_watchdog.sh `start` now also: saves a copy of itself to $PERSIST (/workspace/lantern-pod/
   pod_watchdog.sh) and writes a marked block (`# >>> LANTERN pod watchdog >>>` … `<<<`) into
   /post_start.sh (LANTERN_BOOT_HOOK), keeping other content, one block only. RunPod's images run
@@ -19,8 +20,7 @@ point at :11434 / :5005 / :5006 there), built-in hub banner shipped, Syncthing v
 - Status gains "Pod restart: comes back by itself (the pod runs /post_start.sh when it starts)", or
   "run the one-liner again afterwards (/start.sh doesn't run /post_start.sh on this pod)", or "…starting
   at boot is off". The image's start-up is detected by grepping /start.sh (LANTERN_START_SH) for the
-  hook's file name. UNVERIFIED on the real pod: that its image runs /post_start.sh (RunPod PyTorch
-  images do); the first `status` after deploying shows it.
+  hook's file name. CONFIRMED on the real pod: its /start.sh runs /post_start.sh (status says so).
 - selftest `test_pod_watchdog_boot` (15; real script, local stand-in site + fake installers); the old
   scratch Tailscale sandbox test still 12/12.
 
