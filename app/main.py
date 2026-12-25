@@ -22,6 +22,7 @@ import os
 import re
 import signal
 import time
+import wave
 import zipfile
 from collections import Counter
 from pathlib import Path
@@ -82,6 +83,14 @@ def _is_operator() -> bool:
         return True
     u = _current_user()
     return bool(u and u.get("role") == "admin")
+
+
+def _pod_error(what: str, e) -> str:
+    """A pod service (the voice or image server) failed: what went wrong for the
+    operator, plain words for everyone else (never the pod's private address)."""
+    if not _is_operator():
+        return f"The {what} isn't answering right now. Try again in a little while."
+    return f"The {what} didn't respond ({e})."
 
 
 def _backend_error(e) -> str:
@@ -313,6 +322,7 @@ class ChatReq(BaseModel):
     settings: dict = {}
     crisis_quiet: bool = False     # the user chose "I'm okay" this session: don't re-show the card
     ooc: bool = False              # send: the user is talking to the narrator, out of character
+    voice: bool = False            # send: spoken on a voice call; the reply is spoken back, so keep it short
 
 
 class KeepPartialReq(BaseModel):
@@ -322,6 +332,7 @@ class KeepPartialReq(BaseModel):
     user_message: Optional[str] = None
     char_id: Optional[str] = None
     ooc: bool = False
+    voice: bool = False            # the stopped turn was said on a voice call
 
 
 class MessageEdit(BaseModel):
@@ -1582,6 +1593,8 @@ async def chat(req: ChatReq):
                 umsg = {"role": "user", "content": req.user_message.strip()}
                 if req.ooc:
                     umsg["ooc"] = True   # talking to the narrator, not to the character
+                elif req.voice:
+                    umsg["voice"] = True # said out loud on a voice call
                 msgs.append(umsg)
                 ctx_msgs = msgs
                 # Minor signal (safety floor): the account says it — or the character
@@ -1642,6 +1655,10 @@ async def chat(req: ChatReq):
             if checkin_turn:
                 settings["content_allowed"] = False
                 settings["num_predict"] = CHECKIN_MAX_TOKENS
+            # A line said on a voice call is answered out loud: short, spoken, no actions.
+            voice_turn = action == "send" and bool(req.voice) and not ooc_turn
+            if voice_turn:
+                settings["num_predict"] = min(int(settings.get("num_predict") or VOICE_MAX_TOKENS), VOICE_MAX_TOKENS)
 
             # Group scenes: one member speaks per turn. Pick the active speaker
             # and swap in their card; label past turns so speakers are distinct.
@@ -1725,6 +1742,9 @@ async def chat(req: ChatReq):
             if ooc_turn:
                 messages.append({"role": "system", "content": context.ooc_instruction(
                     character.get("name", "the character"), user_name)})
+            if voice_turn:    # before a director's note, so the note still wins
+                messages.insert(len(messages) - (1 if note else 0), {"role": "system", "content":
+                                context.voice_instruction(character.get("name", "the character"), user_name)})
             if crisis_turn:   # last, so it outranks any steering for this one reply
                 messages.append({"role": "system", "content": safety.crisis_note(user_name)})
 
@@ -1773,6 +1793,8 @@ async def chat(req: ChatReq):
                 if checkin_turn:             # still the message they sent on their own
                     msg["checkin"] = True
                     msg["at"] = checkin_at or time.time()
+                if voice_turn:
+                    msg["voice"] = True      # said out loud on a voice call
                 return msg
 
             # Which remembered facts / earlier moments this reply drew on (the spark).
@@ -2093,9 +2115,88 @@ async def clear_voice(cid: str):
 
 @app.get("/api/tts/status")
 async def tts_status():
-    """Whether server-side cloned voices are configured. Cheap (no pod probe);
-    the browser falls back to built-in speech if a synth call later fails."""
-    return {"enabled": tts.enabled()}
+    """Whether server-side cloned voices (and voice calls) are configured. Cheap (no
+    pod probe); the browser falls back to built-in speech if a synth call later fails."""
+    return {"enabled": tts.enabled(), "calls": tts.enabled() and tts.stt_enabled()}
+
+
+# --- voice calls: the caller's speech → text (Whisper on the pod) -------------
+STT_MAX_BYTES = 2_200_000        # ~65 s of 16 kHz mono 16-bit WAV
+STT_MIN_SECONDS, STT_MAX_SECONDS = 0.2, 60.0
+STT_MIN_INTERVAL = 0.8           # seconds between clips per account (one shared GPU)
+VOICE_MAX_TOKENS = 220           # a spoken reply is a few sentences; this only stops a ramble
+_STT_LAST: dict = {}
+
+
+async def _read_body_capped(request: Request, cap: int) -> bytes:
+    cl = request.headers.get("content-length", "")
+    if cl.isdigit() and int(cl) > cap:
+        raise HTTPException(413, "That recording is too long.")
+    buf = bytearray()
+    async for chunk in request.stream():
+        buf.extend(chunk)
+        if len(buf) > cap:
+            raise HTTPException(413, "That recording is too long.")
+    return bytes(buf)
+
+
+def _wav_seconds(raw: bytes) -> float:
+    try:
+        with wave.open(io.BytesIO(raw)) as w:
+            ch, width, rate, n = w.getnchannels(), w.getsampwidth(), w.getframerate(), w.getnframes()
+    except (wave.Error, EOFError):
+        raise HTTPException(400, "That isn't a WAV recording.")
+    if ch not in (1, 2) or width != 2 or not 8000 <= rate <= 48000:
+        raise HTTPException(400, "Send 16-bit PCM WAV audio (8–48 kHz, mono or stereo).")
+    secs = n / float(rate)
+    if not STT_MIN_SECONDS <= secs <= STT_MAX_SECONDS:
+        raise HTTPException(400, f"Each clip must be under {int(STT_MAX_SECONDS)} seconds.")
+    return secs
+
+
+@app.get("/api/call/ready")
+async def call_ready():
+    """Whether a voice call can start: the voice server answers and can hear."""
+    if not (tts.enabled() and tts.stt_enabled()):
+        return {"ok": False, "why": "Voice calls aren't set up on this server."}
+    h = await tts.stt_health()
+    op = _is_operator()
+    if not h:
+        return {"ok": False, "why": "The voice server on the pod isn't answering. On the pod: "
+                                    "bash /root/lantern-pod/pod_watchdog.sh status" if op
+                else "Voice calls are unavailable right now. Try again in a little while."}
+    if not h.get("stt"):
+        return {"ok": False, "why": "The voice server on the pod is an older version that can't hear yet. "
+                                    "Restart it to update it: bash /root/lantern-pod/pod_watchdog.sh restart tts" if op
+                else "Voice calls are unavailable right now. Try again in a little while."}
+    return {"ok": True, "warming": not h.get("stt_loaded")}
+
+
+@app.post("/api/stt")
+async def stt_transcribe(request: Request, lang: str = ""):
+    """A caller's words: one short WAV clip in, {"text"} out. The audio goes only to
+    LANTERN's own pod and is never stored or logged."""
+    if not tts.stt_enabled():
+        raise HTTPException(503, "Voice calls aren't set up on this server.")
+    key = (_current_user() or {}).get("id") or "_local"
+    now = time.time()
+    if now - _STT_LAST.get(key, 0.0) < STT_MIN_INTERVAL:
+        raise HTTPException(429, "One moment, still listening to the last thing you said.")
+    _STT_LAST[key] = now
+    raw = await _read_body_capped(request, STT_MAX_BYTES)
+    _wav_seconds(raw)
+    lang = (lang or "").strip().lower()
+    language = lang if re.fullmatch(r"[a-z]{2,3}", lang) else None
+    try:
+        text = await tts.transcribe(raw, language)
+    except httpx.HTTPStatusError as e:
+        if e.response.status_code == 404 and _is_operator():
+            raise HTTPException(502, "The voice server on the pod can't hear yet (older version). Restart it: "
+                                     "bash /root/lantern-pod/pod_watchdog.sh restart tts")
+        raise HTTPException(502, _pod_error("voice service", e))
+    except Exception as e:
+        raise HTTPException(502, _pod_error("voice service", e))
+    return {"text": text[:2000]}
 
 
 @app.post("/api/tts")
@@ -2114,7 +2215,7 @@ async def tts_speak(req: TtsReq):
                                      exaggeration=exag, cfg_weight=cfg)
     except Exception as e:
         # Pod asleep / unreachable / model error — let the client fall back.
-        raise HTTPException(502, f"The voice service didn't respond ({e}).")
+        raise HTTPException(502, _pod_error("voice service", e))
     if not audio:
         raise HTTPException(502, "The voice service returned no audio.")
     return Response(content=audio, media_type="audio/wav", headers={"Cache-Control": "no-store"})
@@ -2186,7 +2287,7 @@ async def _guarded_png(prompt: str, negative: str, user: Optional[dict], width=N
     except ValueError as e:
         raise HTTPException(400, str(e))
     except Exception as e:
-        raise HTTPException(502, f"The image service didn't respond ({e}).")
+        raise HTTPException(502, _pod_error("image service", e))
     if not png:
         raise HTTPException(502, "The image service returned nothing.")
     return png
@@ -3686,6 +3787,8 @@ async def keep_partial(sid: str, req: KeepPartialReq):
                 user = {"role": "user", "content": um}
                 if req.ooc:
                     user["ooc"] = reply["ooc"] = True
+                elif req.voice:
+                    user["voice"] = reply["voice"] = True
                 msgs.append(user)
             msgs.append(reply)
         elif req.action == "regenerate":
@@ -4791,7 +4894,7 @@ async def _paint(uid: str, kind: str, oid: str, force=False) -> str:
             except HTTPException as e:
                 err, status = str(e.detail)[:200], ("refused" if e.status_code == 422 else "failed")
             except Exception as e:     # the pod is asleep / unreachable
-                err, status = f"The image server didn't respond ({e})."[:200], "failed"
+                err, status = _pod_error("image server", e)[:200], "failed"
         # Write back to the latest doc, never over an image set meanwhile.
         if kind == "portrait":
             ch = storage.get_character(oid)

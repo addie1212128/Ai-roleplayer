@@ -105,8 +105,14 @@ The pod runs three services the app reaches over Tailscale:
 | Service | Port | Started by |
 |---|---|---|
 | Ollama (32B `my-roleplayer`) | 11434 | `ollama serve` |
-| Chatterbox TTS (cloned voices) | 5005 | `pod_tts_setup.sh` |
+| Chatterbox TTS (cloned voices) + Whisper (hears voice calls) | 5005 | `pod_tts_setup.sh` |
 | Stable Diffusion (images) | 5006 | `pod_sd_setup.sh` |
+
+The voice server also **hears**: `POST /transcribe` turns a caller's words into text
+with Whisper (`openai/whisper-large-v3-turbo`, about 1.6 GB of GPU memory), so voices in
+a call never leave your own machines. It loads in the background when the voice server
+starts (the first start downloads it once); `curl -s localhost:5005/health` on the pod
+shows `"stt_loaded": true` when it's ready. `LANTERN_STT=0` turns it off.
 
 ### One command, once
 

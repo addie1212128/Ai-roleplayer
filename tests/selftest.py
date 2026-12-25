@@ -1205,6 +1205,19 @@ def _start_fake_ollama(port):
             return [1.0 if w in tl else 0.0 for w in vocab] + [0.05]
         return {"embeddings": [vec(t) for t in inp]}
 
+    @fake.get("/health")                                 # the stand-in voice server
+    async def pod_health():
+        h = _fake_ctl.get("pod_health", {"status": "ok", "stt": "whisper-test", "stt_loaded": True})
+        return JSONResponse({"detail": "down"}, status_code=503) if h is None else h
+
+    @fake.post("/transcribe")
+    async def pod_transcribe(request: Request):
+        if _fake_ctl.get("stt_status"):
+            return JSONResponse({"detail": "no such route"}, status_code=_fake_ctl["stt_status"])
+        _fake_ctl.setdefault("stt_seen", []).append({"body": await request.body(),
+                                                     "params": dict(request.query_params)})
+        return {"text": _fake_ctl.get("stt_text", "Hello from the call")}
+
     @fake.post("/push/{token}")
     async def push_in(token: str, request: Request):   # a stand-in push service (Web Push tests)
         _fake_ctl.setdefault("pushes", []).append({"token": token, "headers": dict(request.headers),
@@ -1563,7 +1576,7 @@ def test_integration():
 
     # --- text to speech (cloned voices via the GPU pod) ---------------------
     os.environ.pop("RP_TTS_URL", None)
-    check("api: tts status disabled when unset", client.get("/api/tts/status").json() == {"enabled": False})
+    check("api: tts status disabled when unset", client.get("/api/tts/status").json() == {"enabled": False, "calls": False})
     check("api: tts synth 503 when not configured", client.post("/api/tts", json={"text": "hi"}).status_code == 503)
 
     fake_clip = base64.b64encode(b"RIFF\x00\x00\x00\x00WAVE" + b"\x00" * 2000).decode()
@@ -1588,7 +1601,7 @@ def test_integration():
     _real_synth = main.tts.synthesize
     main.tts.synthesize = _fake_synth
     try:
-        check("api: tts status enabled when configured", client.get("/api/tts/status").json() == {"enabled": True})
+        check("api: tts status enabled when configured", client.get("/api/tts/status").json() == {"enabled": True, "calls": True})
         spicy = "She pulled him down and the rest was all heat and ragged breath."
         rr = client.post("/api/tts", json={"text": spicy, "character_id": char["id"]})
         check("api: tts returns wav audio",
@@ -5126,6 +5139,195 @@ def test_pod_watchdog_boot():
             srv.shutdown()
 
 
+def _wav16(seconds=1.0, rate=16000, channels=1, amp=0.3):
+    """A 16-bit PCM WAV of a 220 Hz tone (or silence when amp is 0)."""
+    import io as _io
+    import math
+    import struct
+    import wave as _wave
+    n = int(seconds * rate)
+    frames = [int(amp * 32767 * math.sin(2 * math.pi * 220 * i / rate)) for i in range(n)]
+    if channels == 2:
+        frames = [v for v in frames for _ in (0, 1)]
+    buf = _io.BytesIO()
+    with _wave.open(buf, "wb") as w:
+        w.setnchannels(channels); w.setsampwidth(2); w.setframerate(rate)
+        w.writeframes(struct.pack("<%dh" % len(frames), *frames))
+    return buf.getvalue()
+
+
+def test_voice_calls():
+    """Voice calls: the pod hears (Whisper on the voice server; checked here with stand-ins
+    for the GPU libraries); /api/stt checks each clip and forwards it, never keeping it; a
+    turn said on a call is answered short and out loud, and marked as said on a call; a pod
+    that's down or too old says how to fix it to whoever runs LANTERN, plain words to others."""
+    import importlib.util
+    import types
+    import time as _t
+    import app.main as main
+    from fastapi.testclient import TestClient
+    from app import auth, storage
+
+    # --- the pod: POST /transcribe on the voice server ---
+    stubs = {"torch": types.ModuleType("torch"), "chatterbox": types.ModuleType("chatterbox"),
+             "chatterbox.tts": types.ModuleType("chatterbox.tts"), "soundfile": types.ModuleType("soundfile")}
+    stubs["torch"].cuda = types.SimpleNamespace(is_available=lambda: False)
+    stubs["torch"].float16, stubs["torch"].float32 = "f16", "f32"
+    stubs["chatterbox.tts"].ChatterboxTTS = object
+    saved_mods = {k: sys.modules.get(k) for k in stubs}
+    sys.modules.update(stubs)
+    try:
+        spec = importlib.util.spec_from_file_location("pod_tts_server", ROOT / "scripts" / "pod_tts_server.py")
+        pts = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pts)
+    finally:
+        for k, v in saved_mods.items():
+            if v is None:
+                sys.modules.pop(k, None)
+            else:
+                sys.modules[k] = v
+    seen = {}
+
+    def fake_whisper(inp, generate_kwargs=None):
+        seen.update(rate=inp["sampling_rate"], n=len(inp["raw"]), kw=generate_kwargs, dtype=str(inp["raw"].dtype))
+        return {"text": seen.get("reply", "  Hello   there. ")}
+    pts._get_stt = lambda: fake_whisper
+    pod = TestClient(pts.app)
+    r = pod.post("/transcribe?language=en", content=_wav16())
+    check("call pod: a 16 kHz clip reaches Whisper as it is, with the language",
+          r.status_code == 200 and r.json() == {"text": "Hello there."} and seen.get("n") == 16000
+          and seen.get("kw") == {"task": "transcribe", "language": "en"} and seen.get("dtype") == "float32", r.text)
+    pod.post("/transcribe", content=_wav16(rate=48000, channels=2))
+    check("call pod: a 48 kHz stereo clip is mixed and resampled to 16 kHz", seen.get("rate") == 16000 and seen.get("n") == 16000)
+    check("call pod: silence is nothing (Whisper would make words up)",
+          pod.post("/transcribe", content=_wav16(amp=0.0)).json() == {"text": ""})
+    seen["reply"] = "Thanks for watching!"
+    check("call pod: subtitle phrases Whisper invents are dropped", pod.post("/transcribe", content=_wav16()).json() == {"text": ""})
+    seen.pop("reply")
+    check("call pod: not a WAV → 400", pod.post("/transcribe", content=b"not a wav").status_code == 400)
+    check("call pod: over a minute → 400", pod.post("/transcribe", content=_wav16(seconds=61, amp=0.01)).status_code == 400)
+    pod.post("/transcribe?language=../x", content=_wav16())
+    check("call pod: a bad language code is ignored", seen.get("kw") == {"task": "transcribe"})
+    h = pod.get("/health").json()
+    check("call pod: health says it can hear", h.get("stt") == "openai/whisper-large-v3-turbo" and "stt_loaded" in h)
+    pts.STT_ON = False
+    check("call pod: LANTERN_STT=0 turns it off", pod.post("/transcribe", content=_wav16()).status_code == 404
+          and pod.get("/health").json().get("stt") == "")
+
+    # --- LANTERN: /api/stt, /api/call/ready, call turns (single-user mode: you run it) ---
+    acc0 = os.environ.get("LANTERN_ACCOUNTS")
+    os.environ["LANTERN_ACCOUNTS"] = ""
+    c = TestClient(main.app)
+    os.environ.pop("RP_TTS_URL", None); os.environ.pop("RP_STT_URL", None)
+    check("call: off when no voice server is set", c.get("/api/tts/status").json().get("calls") is False
+          and c.post("/api/stt", content=_wav16()).status_code == 503
+          and c.get("/api/call/ready").json().get("ok") is False)
+    pod_url = main.OLLAMA_URL                       # the stand-in serves the voice routes too
+    os.environ["RP_TTS_URL"] = pod_url
+    _fake_ctl.pop("pod_health", None); _fake_ctl.pop("stt_status", None); _fake_ctl["stt_seen"] = []
+
+    def stt(body, path="/api/stt", client=None):
+        main._STT_LAST.clear()
+        return (client or c).post(path, content=body, headers={"Content-Type": "audio/wav"})
+    try:
+        check("call: on when the voice server is set", c.get("/api/tts/status").json() == {"enabled": True, "calls": True})
+        rd = c.get("/api/call/ready").json()
+        check("call: ready when the voice server can hear", rd == {"ok": True, "warming": False}, str(rd))
+        r = stt(_wav16(1.2), "/api/stt?lang=EN")
+        sent = (_fake_ctl.get("stt_seen") or [{}])[-1]
+        check("call: a clip is transcribed on the pod", r.status_code == 200 and r.json() == {"text": "Hello from the call"}, r.text)
+        check("call: ...the clip is passed on untouched, with the language", sent.get("body") == _wav16(1.2)
+              and sent.get("params") == {"language": "en"}, str(sent.get("params")))
+        stt(_wav16(), "/api/stt?lang=../../etc")
+        check("call: ...a junk language isn't passed on", (_fake_ctl["stt_seen"][-1]).get("params") == {})
+        check("call: not a WAV → 400", stt(b"RIFF....nope").status_code == 400)
+        check("call: 8-bit audio → 400 (16-bit PCM only)", stt(_wav16()[:34] + b"\x08\x00" + _wav16()[36:]).status_code == 400)
+        check("call: over a minute → 400", stt(_wav16(61, rate=8000, amp=0.01)).status_code == 400)
+        check("call: a huge upload → 413", stt(b"\x00" * (main.STT_MAX_BYTES + 10)).status_code == 413)
+        main._STT_LAST.clear()
+        first = c.post("/api/stt", content=_wav16(), headers={"Content-Type": "audio/wav"}).status_code
+        second = c.post("/api/stt", content=_wav16(), headers={"Content-Type": "audio/wav"}).status_code
+        check("call: clips come at most about one a second per account", first == 200 and second == 429, f"{first} {second}")
+        _fake_ctl["stt_status"] = 404
+        r = stt(_wav16())
+        check("call: an older voice server says how to update it (you run this LANTERN)",
+              r.status_code == 502 and "restart tts" in r.json().get("detail", ""), r.text)
+        _fake_ctl.pop("stt_status")
+        _fake_ctl["pod_health"] = {"status": "ok", "model": "chatterbox"}
+        rd = c.get("/api/call/ready").json()
+        check("call: ready-check spots an older voice server", rd.get("ok") is False and "restart tts" in rd.get("why", ""), str(rd))
+        _fake_ctl["pod_health"] = None
+        rd = c.get("/api/call/ready").json()
+        check("call: ready-check spots a voice server that's down", rd.get("ok") is False
+              and "pod_watchdog.sh status" in rd.get("why", ""), str(rd))
+        _fake_ctl.pop("pod_health")
+
+        # a turn said on a call
+        ch = c.post("/api/characters?paint=0", json={"name": "Wren Call", "description": "Keeps the lighthouse."}).json()
+        st = c.post("/api/stories", json={"title": "Calls", "character_id": ch["id"], "character_name": ch["name"],
+                                          "model": "mistral-nemo:12b",
+                                          "messages": [{"role": "assistant", "content": "Hello."}]}).json()
+
+        def turn(**extra):
+            body = {"story_id": st["id"], "action": "send", "user_message": "Are you there?"}
+            body.update(extra)
+            c.post("/api/chat", json=body)
+            sysmsgs = " ".join(m.get("content", "") for m in _last_payload.get("messages", []) if m.get("role") == "system")
+            return sysmsgs, (_last_payload.get("options") or {}), storage.get_story(st["id"])["messages"][-2:]
+        sysmsgs, opts, last2 = turn(voice=True)
+        check("call: the model is told it's a live voice call, to answer out loud", "LIVE VOICE CALL" in sysmsgs
+              and "no *actions*" in sysmsgs)
+        check("call: ...and to keep it short", 0 < int(opts.get("num_predict") or 0) <= main.VOICE_MAX_TOKENS, str(opts))
+        check("call: both lines are marked as said on a call",
+              last2[0].get("voice") is True and last2[1].get("voice") is True and last2[1]["role"] == "assistant")
+        sysmsgs, opts, last2 = turn()
+        check("call: a typed line isn't treated as a call", "LIVE VOICE CALL" not in sysmsgs
+              and not last2[0].get("voice") and not last2[1].get("voice"))
+        sysmsgs, opts, last2 = turn(voice=True, ooc=True)
+        check("call: out of character wins over the call flag", "LIVE VOICE CALL" not in sysmsgs
+              and last2[0].get("ooc") and not last2[0].get("voice"))
+        kp = c.post(f"/api/stories/{st['id']}/keep", json={"action": "send", "text": "Yes, I'm", "voice": True,
+                                                          "user_message": "Hello?"}).json()
+        tail = (kp.get("messages") or [])[-2:]
+        check("call: hanging up mid-reply keeps what was said, marked as a call",
+              len(tail) == 2 and tail[0].get("voice") and tail[1].get("voice") and tail[1].get("content") == "Yes, I'm")
+
+        # testers on a hosted site: plain words when the voice server is down
+        os.environ["RP_TTS_URL"] = "http://127.0.0.1:9"
+        saved_acc = os.environ.get("LANTERN_ACCOUNTS")
+        os.environ["LANTERN_ACCOUNTS"] = "1"
+        try:
+            uid = storage.new_id()
+            salt, ph = auth.hash_password("pw-caller")
+            storage.account_save("users", uid, {"id": uid, "username": "caller", "salt": salt, "password_hash": ph,
+                                                "role": "user", "content_allowed": True, "suspended": False,
+                                                "created": _t.time()})
+            tc = TestClient(main.app)
+            tc.post("/api/login", json={"username": "caller", "password": "pw-caller"})
+            r = stt(_wav16(), client=tc)
+            d = r.json().get("detail", "")
+            check("call: a tester hears plain words when the voice server is down (no address)",
+                  r.status_code == 502 and "isn't answering right now" in d and "127.0.0.1" not in d, d)
+            rd = tc.get("/api/call/ready").json()
+            check("call: ...the ready-check too", rd.get("ok") is False and "pod" not in rd.get("why", "")
+                  and "unavailable" in rd.get("why", ""), str(rd))
+            r = tc.post("/api/tts", json={"text": "hi"})
+            d = r.json().get("detail", "")
+            check("call: ...and read-aloud too", r.status_code == 502 and "127.0.0.1" not in d and "isn't answering" in d, d)
+        finally:
+            if saved_acc is None:
+                os.environ.pop("LANTERN_ACCOUNTS", None)
+            else:
+                os.environ["LANTERN_ACCOUNTS"] = saved_acc
+    finally:
+        os.environ.pop("RP_TTS_URL", None)
+        _fake_ctl.pop("pod_health", None); _fake_ctl.pop("stt_status", None)
+        if acc0 is None:
+            os.environ.pop("LANTERN_ACCOUNTS", None)
+        else:
+            os.environ["LANTERN_ACCOUNTS"] = acc0
+
+
 def main():
     print("Running AI Roleplayer backend self-test...\n")
     for fn in [test_samplers, test_strip_think, test_substitute, test_examples,
@@ -5142,7 +5344,7 @@ def main():
                test_integration, test_step5, test_accounts, test_social, test_images, test_safety_floor,
                test_step5_accounts, test_step6_art, test_minor_signal, test_creator, test_house_style,
                test_importers, test_better_covers, test_checkins, test_push, test_offline_wording,
-               test_health_check, test_pod_watchdog_boot]:
+               test_health_check, test_pod_watchdog_boot, test_voice_calls]:
         try:
             fn()
         except Exception as e:

@@ -69,6 +69,10 @@
     <symbol id="ic-download" viewBox="0 0 24 24"><path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14"/></symbol>
     <symbol id="ic-star" viewBox="0 0 24 24"><path d="m12 3.8 2.5 5.1 5.6.8-4 3.9.9 5.6-5-2.6-5 2.6.9-5.6-4-3.9 5.6-.8z"/></symbol>
     <symbol id="ic-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/><path d="M12 14.5v2.5"/></symbol>
+    <symbol id="ic-phone" viewBox="0 0 24 24"><path d="M5.5 3.5h3l1.5 4.2-2 1.3a11 11 0 0 0 7 7l1.3-2 4.2 1.5v3a1.5 1.5 0 0 1-1.6 1.5A16.5 16.5 0 0 1 4 5.1 1.5 1.5 0 0 1 5.5 3.5z"/></symbol>
+    <symbol id="ic-phone-off" viewBox="0 0 24 24"><path d="M3 12.6c2.5-2.4 5.6-3.6 9-3.6s6.5 1.2 9 3.6l-1.9 2.6-3.4-.9-.4-2.4a11 11 0 0 0-6.6 0l-.4 2.4-3.4.9z"/></symbol>
+    <symbol id="ic-mic" viewBox="0 0 24 24"><rect x="9" y="3.5" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v2.5"/></symbol>
+    <symbol id="ic-mic-off" viewBox="0 0 24 24"><path d="M15 9.5V6.5a3 3 0 0 0-5.6-1.5M9 9v2.5a3 3 0 0 0 4.9 2.3M5.5 11.5a6.5 6.5 0 0 0 10.7 5M18.5 11.5a6.5 6.5 0 0 1-.5 2.5M12 18v2.5M4 4l16 16"/></symbol>
     <symbol id="ic-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></symbol>
     <symbol id="ic-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
     <symbol id="ic-heart" viewBox="0 0 24 24"><path d="M12 19.5S4 14.6 4 9.3A4 4 0 0 1 12 7.4a4 4 0 0 1 8 1.9c0 5.3-8 10.2-8 10.2z"/></symbol>
@@ -540,6 +544,7 @@
             </div>
           </div>
           <div class="chat-tools" role="toolbar" aria-label="Story tools">
+            <button type="button" id="call-btn" class="chat-tool hidden" aria-label="Voice call" title="Voice call: talk out loud"><svg class="ic" aria-hidden="true"><use href="#ic-phone"/></svg></button>
             <button type="button" id="context-btn" class="chat-tool hidden" aria-label="Story panel" title="Story panel — scene, bond, memory, goals" aria-haspopup="dialog" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#ic-book"/></svg></button>
             <span class="menu-wrap">
               <button type="button" id="scene-art-btn" class="chat-tool hidden" aria-label="Scene art" title="Scene art" aria-haspopup="menu" aria-expanded="false" aria-controls="scene-art-menu"><svg class="ic" aria-hidden="true"><use href="#ic-image"/></svg></button>
@@ -1327,6 +1332,32 @@
   </div>
 
   <!-- App lock: a PIN in front of a signed-in session (the server enforces it) -->
+  <!-- Voice call: talk to the character out loud (static/app.js "voice calls"). -->
+  <div id="call" class="call hidden" role="dialog" aria-modal="true" aria-labelledby="call-name" data-phase="idle">
+    <div class="call-card">
+      <div class="call-top">
+        <span class="call-badge"><span class="ai-chip" title="LANTERN characters are AI, not people">AI</span> Voice call</span>
+        <span id="call-timer" class="call-timer" aria-label="Call length">00:00</span>
+      </div>
+      <button type="button" id="call-face" class="call-face" aria-label="Interrupt">
+        <span id="call-portrait" class="call-portrait"></span>
+        <span class="call-ring" aria-hidden="true"></span>
+      </button>
+      <h2 id="call-name" class="call-name"></h2>
+      <p id="call-status" class="call-status" role="status" aria-live="polite">Calling…</p>
+      <div id="call-level" class="call-level" aria-hidden="true"><i></i></div>
+      <div class="call-captions">
+        <p id="call-you" class="call-you hidden"></p>
+        <p id="call-them" class="call-them" aria-live="polite"></p>
+      </div>
+      <div class="call-controls">
+        <button type="button" id="call-mute" class="call-btn" aria-pressed="false"><svg class="ic" aria-hidden="true"><use href="#ic-mic"/></svg><span>Mute</span></button>
+        <button type="button" id="call-end" class="call-btn call-hangup"><svg class="ic" aria-hidden="true"><use href="#ic-phone-off"/></svg><span>End</span></button>
+      </div>
+      <p class="call-note">Your voice is turned into text on LANTERN's own server and isn't kept.</p>
+    </div>
+  </div>
+
   <div id="lock-screen" class="lock-screen hidden" role="dialog" aria-modal="true" aria-labelledby="lock-title">
     <form class="lock-card" id="lock-form" autocomplete="off">
       <div class="lock-ic"><svg class="ic" aria-hidden="true"><use href="#ic-lock"/></svg></div>

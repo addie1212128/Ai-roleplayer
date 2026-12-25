@@ -889,6 +889,15 @@ def ooc_instruction(char_name: str, user_name: str) -> str:
             f"say how the story will follow it from the next reply.]")
 
 
+def voice_instruction(char_name: str, user_name: str) -> str:
+    """The turn came in on a live voice call: the reply will be spoken aloud."""
+    return (f"[LIVE VOICE CALL — {user_name} is talking to {char_name} out loud, and {char_name}'s "
+            f"reply will be heard, not read. Answer as {char_name} speaking: one to three short spoken "
+            f"sentences in their own voice, natural and conversational, like a phone call. Only the words "
+            f"{char_name} says out loud: no narration, no *actions* or stage directions, no emoji, no "
+            f"lists. Stay in character and keep the story's continuity.]")
+
+
 # ---------------------------------------------------------------------------
 # writing quality: selectable style, reply length, dynamic anti-repetition
 # ---------------------------------------------------------------------------

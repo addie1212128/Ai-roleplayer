@@ -2386,3 +2386,68 @@ body.blur-nsfw .checkin-ava.nsfw-art:not(.revealed) img { filter: blur(10px) sat
 .push-devices .pd-name { display: inline-flex; align-items: center; gap: 8px; font: 600 14px/1.2 var(--font-ui); color: var(--ink); }
 .push-devices .pd-name .ic { width: 15px; height: 15px; color: var(--violet-ink); }
 .push-devices .pd-when { margin-left: auto; font: 500 12.5px/1.2 var(--font-ui); color: var(--ink-3); }
+
+/* =====================================================================
+   Voice calls: the call screen over the chat
+   ===================================================================== */
+.msg .voice-tag { display: inline-flex; align-items: center; gap: 6px; margin: 2px 0 6px; font: 600 12px/1 var(--font-ui);
+  color: var(--violet-ink); letter-spacing: .02em; }
+.msg.user .voice-tag { align-self: flex-end; }
+.msg .voice-tag .ic { width: 14px; height: 14px; }
+.call { position: fixed; inset: 0; z-index: 150; display: flex; align-items: center; justify-content: center; padding: 16px;
+  background: radial-gradient(ellipse at 50% 30%, rgba(60, 36, 110, .55), rgba(10, 7, 18, .92) 70%), rgba(10, 7, 18, .7);
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); color: #f4efff; }
+.call.hidden { display: none; }
+.call-card { width: min(420px, 100%); display: flex; flex-direction: column; align-items: center; text-align: center;
+  gap: 10px; padding: 18px 18px 14px; }
+.call-top { width: 100%; display: flex; align-items: center; justify-content: space-between; font: 500 13px/1 var(--font-ui);
+  color: #d9cff2; }
+.call-badge { display: inline-flex; align-items: center; gap: 2px; }
+.call-timer { font-variant-numeric: tabular-nums; letter-spacing: .04em; }
+.call-face { position: relative; margin: 26px 0 8px; width: 168px; height: 168px; padding: 0; border: 0; border-radius: 50%;
+  background: none; cursor: pointer; color: inherit; }
+.call-face:focus-visible { outline: 2px solid #d9c9ff; outline-offset: 6px; }
+.call-portrait { position: absolute; inset: 0; border-radius: 50%; overflow: hidden; display: grid; place-items: center;
+  font-size: 72px; box-shadow: 0 0 0 2px rgba(217, 201, 255, .35), 0 18px 50px rgba(0, 0, 0, .55); }
+.call-portrait img, .call-portrait .portrait { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; }
+.call-ring { position: absolute; inset: -10px; border-radius: 50%; border: 2px solid rgba(196, 170, 255, .0); pointer-events: none; }
+.call[data-phase="speaking"] .call-ring { border-color: rgba(196, 170, 255, .6); animation: call-pulse 1.4s ease-out infinite; }
+.call[data-phase="thinking"] .call-ring { border-color: rgba(196, 170, 255, .35); border-style: dashed; animation: call-spin 6s linear infinite; }
+.call[data-phase="connecting"] .call-ring { border-color: rgba(196, 170, 255, .4); animation: call-pulse 1.8s ease-out infinite; }
+@keyframes call-pulse { 0% { transform: scale(.96); opacity: 1; } 100% { transform: scale(1.18); opacity: 0; } }
+@keyframes call-spin { to { transform: rotate(360deg); } }
+.call-name { margin: 0; font: 600 34px/1.1 var(--font-display); color: #fbf8ff; text-shadow: 0 0 18px rgba(196, 170, 255, .45); }
+.call-status { margin: 0; min-height: 1.4em; font-size: 15px; color: #e2daf2; max-width: 34ch; }
+.call-level { width: 120px; height: 4px; border-radius: 4px; background: rgba(255, 255, 255, .12); overflow: hidden; opacity: 0;
+  transition: opacity .2s; }
+.call-level i { display: block; height: 100%; width: calc(var(--lv, 0) * 100%); background: #c7b2ff; border-radius: inherit;
+  transition: width .08s linear; }
+.call[data-phase="listening"] .call-level, .call[data-phase="hearing"] .call-level { opacity: 1; }
+.call-captions { width: 100%; min-height: 96px; max-height: 32vh; overflow-y: auto; display: flex; flex-direction: column;
+  gap: 8px; margin-top: 6px; }
+.call-you { margin: 0; font-size: 14px; color: #bfb3d9; }
+.call-you::before { content: "You: "; font-weight: 600; }
+.call-them { margin: 0; font: 500 20px/1.4 var(--font-display); color: #fbf8ff; }
+.call-controls { display: flex; gap: 28px; margin-top: 14px; }
+.call-btn { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 0; border: 0; background: none;
+  color: #f4efff; font: 500 13px/1 var(--font-ui); cursor: pointer; }
+.call-btn .ic { width: 26px; height: 26px; box-sizing: content-box; padding: 17px; border-radius: 50%;
+  background: rgba(255, 255, 255, .12); border: 1px solid rgba(255, 255, 255, .18); }
+.call-btn:hover .ic { background: rgba(255, 255, 255, .2); }
+.call-btn[aria-pressed="true"] .ic { background: #f4efff; color: #2a1d45; }
+.call-hangup .ic { background: #d8435a; border-color: #e66a7d; transform: rotate(0deg); }
+.call-hangup:hover .ic { background: #e5566c; }
+.call-btn:focus-visible { outline: none; }
+.call-btn:focus-visible .ic { outline: 2px solid #d9c9ff; outline-offset: 3px; }
+.call[data-phase="ended"] #call-mute { visibility: hidden; }
+.call[data-phase="ended"] .call-status { color: #ffd9e2; }
+.call-note { margin: 10px 0 0; font-size: 12px; color: #a99cc6; max-width: 36ch; }
+body.in-call { overflow: hidden; }
+@media (max-width: 699px) {
+  .call { align-items: stretch; padding: 0; }
+  .call-card { justify-content: center; padding: max(18px, env(safe-area-inset-top)) 18px max(18px, env(safe-area-inset-bottom)); }
+  .call-face { width: 148px; height: 148px; margin-top: 18px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .call[data-phase] .call-ring { animation: none; }
+}

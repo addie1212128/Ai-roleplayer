@@ -4,6 +4,46 @@ LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod, reac
 Tailscale (pod node `lantern-pod` = 100.109.84.121; /etc/lantern.env OLLAMA_URL / RP_TTS_URL / RP_IMG_URL
 point at :11434 / :5005 / :5006 there), built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## Shipped 2026-12-25 — VOICE CALLS (NOT deployed yet: VPS pull + restart, then on the pod `pod_watchdog.sh restart tts`)
+Talk to a character out loud. Phone button in the chat header (single-character stories; shown when
+/api/tts/status says `calls`, i.e. RP_TTS_URL (or RP_STT_URL) is set, and the browser has getUserMedia +
+AudioWorklet); also ⌘K "Call <name>".
+- Pod: scripts/pod_tts_server.py `POST /transcribe` (Whisper `openai/whisper-large-v3-turbo` via the
+  transformers that Chatterbox already brings; LANTERN_STT_MODEL; preloaded in a background thread;
+  separate asyncio lock from synthesis). WAV read with stdlib `wave` + numpy (8/16/24/32-bit, 8–48 kHz,
+  1–2 ch, ≤ 60 s, linear resample to 16 kHz); RMS < 0.003 → "" (Whisper invents words in silence);
+  subtitle hallucinations ("thanks for watching", "subtitles by"…) → "". /health gains stt, stt_loaded,
+  stt_error. LANTERN_STT=0 off. No new pip installs.
+- Server: app/tts.py stt_url/stt_enabled/transcribe/stt_health. main.py `POST /api/stt?lang=xx` (raw WAV
+  body, read capped at 2.2 MB → 413; 16-bit PCM 8–48 kHz, 0.2–60 s → else 400; one clip per 0.8 s per
+  account → 429; never stored or logged) and `GET /api/call/ready` (probes the pod's /health: down →
+  "pod_watchdog.sh status", no stt → "restart tts", for the operator; plain words for testers).
+  ChatReq.voice / KeepPartialReq.voice: a send with voice (and not OOC) marks both lines `voice: true`,
+  caps num_predict at VOICE_MAX_TOKENS=220 and inserts context.voice_instruction ("LIVE VOICE CALL …
+  one to three short spoken sentences … no *actions*") before any director's note. New `_pod_error()`:
+  the voice/image service errors (/api/tts, image generation, art queue) no longer show testers the
+  pod's private address.
+- Browser (static/app.js "voice calls", static/call-worklet.js, #call overlay in index.html, styles at
+  the end of style.css): AudioContext made inside the tap (phones), mic with echo cancellation / noise
+  suppression / AGC → AudioWorklet posts ~21 ms blocks → loudness detector (adaptive noise floor,
+  start after 160 ms loud, end after 900 ms quiet, 300 ms pre-roll, 30 s max, < 350 ms ignored, 350 ms
+  hold-off after each reply) → 16 kHz WAV (box filter) → /api/stt → chatAction("send", text, …, {voice,
+  onToken, onSafety}) → reply sentences (no *actions*, no quote marks) queued as they stream, first one
+  ASAP, 2 voice fetches ahead, played through the AudioContext; device voice if the pod fails one.
+  Half duplex: not listening while they speak; tap the portrait to cut in (stops the voice and the
+  stream; the partial reply is kept). Mute, End (toast with the length), Escape hangs up, focus kept in
+  the dialog, wake lock, leaving the story ends the call. Crisis / age-hold during a call → the call
+  ends so the card in the chat is seen (the reply still finishes). Chat shows a "Voice call" tag at the
+  start of each run of call messages. 3 failed hearings in a row end the call with the reason.
+  App lock: talking (a loud mic block) or a call state change counts as activity; if the lock
+  engages anyway, the call ends first (no live mic behind the lock screen).
+- Tests: selftest test_voice_calls (32: the pod's /transcribe with stand-in torch/chatterbox, /api/stt,
+  /api/call/ready, call turns, plain words for testers); browser test call section (14) with
+  Chromium's fake microphone fed a generated voice-like WAV (--use-file-for-fake-audio-capture …%noloop)
+  and stand-in /health, /transcribe, /tts on the fake model server. 1095 + 176.
+- UNTESTED for real: Whisper on the pod (no GPU / Hugging Face here), and phones. On iPhone, watch for the
+  call's audio coming out of the earpiece instead of the speaker while the mic is on.
+
 ## Shipped 2026-12-25 — THE POD COMES BACK BY ITSELF AFTER A RESTART (LIVE 2026-12-25: site pulled, one-liner run on the
 ## pod; its status says "Pod restart: comes back by itself". Not yet seen through a real pod restart.)
 - scripts/pod_watchdog.sh `start` now also: saves a copy of itself to $PERSIST (/workspace/lantern-pod/

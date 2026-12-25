@@ -547,6 +547,13 @@ function buildBubble(m, i, char, isLast, first = true) {
     sp.setAttribute("aria-hidden", "true");
     col.appendChild(sp);
   }
+  const prevMsg = state.story && state.story.messages ? state.story.messages[i - 1] : null;
+  if (m.voice && !(prevMsg && prevMsg.voice)) {   // the start of a stretch said on a voice call
+    const tag = document.createElement("div");
+    tag.className = "voice-tag";
+    tag.innerHTML = `${_icon("phone")}<span>Voice call</span>`;
+    col.appendChild(tag);
+  }
   if (m.checkin && !isUser) {            // a message the character sent on their own
     const tag = document.createElement("div");
     tag.className = "checkin-tag";
@@ -948,6 +955,7 @@ function updateHeader() {
   $("#edit-active-char").classList.toggle("hidden", !char);
   ["#memory-btn", "#objectives-btn", "#chapter-btn", "#branch-btn", "#settings-btn", "#context-btn",
    "#scene-btn", "#scene-art-btn", "#story-more-btn"].forEach((sel) => { const el = $(sel); if (el) el.classList.toggle("hidden", !open); });
+  syncCallBtn();
   $("#composer").classList.toggle("hidden", !open);
   const orb = $("#off-record-btn"); if (orb) orb.setAttribute("aria-checked", open && state.story.off_record ? "true" : "false");
   syncCheckinsBtn();
@@ -1537,7 +1545,9 @@ async function chatAction(action, userText, charId, note, opts = {}) {
     ((action === "regenerate" || action === "swipe") && !!((tail && tail.role === "assistant" ? before[before.length - 2] : tail) || {}).ooc);
 
   // Optimistic UI for a freshly sent user line.
-  if (action === "send") state.story.messages.push(ooc ? { role: "user", content: userText, ooc: true } : { role: "user", content: userText });
+  const voice = action === "send" && !ooc && !!opts.voice;     // said out loud on a voice call
+  if (action === "send") state.story.messages.push(ooc ? { role: "user", content: userText, ooc: true }
+                                                  : voice ? { role: "user", content: userText, voice: true } : { role: "user", content: userText });
   renderMessages();
 
   // The reply streams into a pending bubble: a typing cue until the first word.
@@ -1570,7 +1580,7 @@ async function chatAction(action, userText, charId, note, opts = {}) {
     const resp = await fetch("/api/chat", {
       method: "POST", headers: authH({ "Content-Type": "application/json" }),
       body: JSON.stringify({ story_id: state.story.id, action, user_message: userText || null, char_id: charId || null,
-                             note: note || null, settings: {}, crisis_quiet: crisisQuiet(), ooc }),
+                             note: note || null, settings: {}, crisis_quiet: crisisQuiet(), ooc, voice }),
       signal: state.abort.signal,
     });
     if (!resp.ok) {
@@ -1598,9 +1608,10 @@ async function chatAction(action, userText, charId, note, opts = {}) {
           full += obj.token;
           tmpBubble.innerHTML = formatContent(stripThink(full));
           scrollToBottom();
+          if (opts.onToken) opts.onToken(full);
         }
-        else if (obj.safety === "crisis") showCrisisCard();
-        else if (obj.safety === "age_hold") showAgeHold();
+        else if (obj.safety === "crisis") { showCrisisCard(); if (opts.onSafety) opts.onSafety("crisis"); }
+        else if (obj.safety === "age_hold") { showAgeHold(); if (opts.onSafety) opts.onSafety("age_hold"); }
         else if (obj.error) { errorMsg = obj.error; }
         else if (obj.done) {
           finished = true;
@@ -1631,15 +1642,16 @@ async function chatAction(action, userText, charId, note, opts = {}) {
     if (aborted && !finished && !errorMsg && stripThink(full).trim()) {
       try {
         await api.keepPartial(state.story.id, { action, text: full, user_message: userText || null,
-                                                char_id: charId || null, ooc });
+                                                char_id: charId || null, ooc, voice });
         kept = true;
       } catch (e) { kept = false; }
     }
     await reloadStory();          // re-sync from the server (source of truth)
     refreshStories();
     checkAiReminder();
-    // Nothing was saved for a failed (or stopped, empty) send: give the line back.
-    if ((errorMsg || (aborted && !kept)) && action === "send" && userText) {
+    // Nothing was saved for a failed (or stopped, empty) send: give the line back
+    // (not a line said on a call: that stays on the call).
+    if ((errorMsg || (aborted && !kept)) && action === "send" && userText && !voice) {
       const inp = $("#input"); inp.value = userText; inp.dispatchEvent(new Event("input"));
       if (ooc) setOoc(true);
     }
@@ -1655,8 +1667,8 @@ async function chatAction(action, userText, charId, note, opts = {}) {
       const last = state.story.messages[state.story.messages.length - 1];
       if (last && last.role === "assistant") announce(`${who} replied: ` + cleanForTTS(last.content).slice(0, 700));
     }
-    // Read the finished reply aloud if TTS is on.
-    if (state.tts && !errorMsg && !aborted && state.story) {
+    // Read the finished reply aloud if TTS is on (a call speaks its own replies).
+    if (state.tts && !voice && !errorMsg && !aborted && state.story) {
       const last = state.story.messages[state.story.messages.length - 1];
       if (last && last.role === "assistant" && !last.ooc) {
         const vc = isGroupStory() ? (msgCharacter(last) || currentCharacter()) : currentCharacter();
@@ -1664,7 +1676,363 @@ async function chatAction(action, userText, charId, note, opts = {}) {
       }
     }
   }
-  return { ok: !errorMsg && !aborted };
+  return { ok: !errorMsg && !aborted, aborted, error: errorMsg, text: full };
+}
+
+// ---------- voice calls ----------
+// Talk to a character out loud. The microphone is read on the audio thread
+// (static/call-worklet.js); a small loudness detector finds where each thing you say
+// starts and ends; that clip goes as a 16 kHz WAV to /api/stt, which turns it into
+// text on LANTERN's own pod; the words go in as a normal chat turn marked voice (so
+// the story, memory and safety work exactly as for a typed line); and the reply is
+// spoken in the character's voice sentence by sentence while it's still being
+// written. Half duplex: it doesn't listen while they speak (tap their picture to cut
+// in), which also keeps their voice from being heard as yours.
+const CALL = {
+  on: false, phase: "idle", muted: false, ctx: null, stream: null, node: null, sink: null,
+  rate: 48000, floor: 0.004, speech: false, voicedMs: 0, silentMs: 0, uttMs: 0, pre: [], preMs: 0, chunks: [],
+  holdUntil: 0, queue: [], fetching: [], src: null, playing: false, aborts: new Set(), queued: 0,
+  replyDone: true, gen: 0, turn: 0, fails: 0, started: 0, timer: null, wake: null, char: null, storyId: null,
+};
+const CALL_START_MS = 160;        // this much loud sound starts an utterance
+const CALL_END_SILENCE_MS = 900;  // ...and this much quiet ends it
+const CALL_MAX_UTT_MS = 30000, CALL_MIN_UTT_MS = 350, CALL_PREROLL_MS = 300;
+
+function callSupported() {
+  return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.AudioWorkletNode
+            && (window.AudioContext || window.webkitAudioContext));
+}
+function callOpen() { const ov = $("#call"); return !!ov && !ov.classList.contains("hidden"); }
+function syncCallBtn() {
+  const b = $("#call-btn"); if (!b) return;
+  b.classList.toggle("hidden", !(state.story && state.callsOn && currentCharacter() && !isGroupStory() && callSupported()));
+}
+
+function _callSet(phase, note) {
+  if (phase === "listening") CALL.holdUntil = Date.now() + 350;   // let their last word's echo die away
+  if (CALL.on) _lastActivity = Date.now();       // a call going on is activity: the app lock waits
+  CALL.phase = phase;
+  const ov = $("#call"); if (!ov) return;
+  ov.dataset.phase = phase;
+  const name = (CALL.char && CALL.char.name) || "They";
+  const waking = _aiState === "asleep" || _aiState === "waking";
+  $("#call-status").textContent = note || ({
+    connecting: "Calling…",
+    listening: "Listening. Speak when you're ready.",
+    hearing: "Listening…",
+    thinking: waking ? `Waking ${name}… the first reply takes about 30 seconds.` : `${name} is thinking…`,
+    speaking: `${name} is speaking. Tap their picture to cut in.`,
+    muted: "You're muted.",
+    ended: "Call ended.",
+  }[phase] || "");
+  const face = $("#call-face");
+  if (face) face.setAttribute("aria-label", phase === "speaking" || phase === "thinking" ? `Cut in on ${name}` : name);
+}
+function _callFmt(s) { return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`; }
+function _callTick() { if (CALL.started) $("#call-timer").textContent = _callFmt(Math.floor((Date.now() - CALL.started) / 1000)); }
+
+async function startCall() {
+  if (CALL.on || callOpen() || !state.story || state.streaming) return;
+  const char = currentCharacter();
+  if (!char || isGroupStory()) return;
+  stopSpeaking();                                  // the read-aloud voice, if it's going
+  Object.assign(CALL, { on: true, char, storyId: state.story.id, muted: false, fails: 0, queue: [], fetching: [],
+                        queued: 0, replyDone: true, speech: false, chunks: [], pre: [], preMs: 0, voicedMs: 0,
+                        silentMs: 0, uttMs: 0, floor: 0.004, playing: false, src: null, started: 0 });
+  $("#call-portrait").innerHTML = portraitHtml(char);
+  $("#call-name").textContent = char.name;
+  $("#call-you").textContent = ""; $("#call-you").classList.add("hidden");
+  $("#call-them").textContent = "";
+  $("#call-timer").textContent = "00:00";
+  _callMuteUi();
+  $("#call-end").querySelector("span").textContent = "End";
+  $("#call").classList.remove("hidden");
+  document.body.classList.add("in-call");
+  _callSet("connecting");
+  $("#call-end").focus();
+  const AC = window.AudioContext || window.webkitAudioContext;
+  try { CALL.ctx = new AC(); await CALL.ctx.resume(); }        // inside the tap, so phones allow sound
+  catch (e) { endCall("Your browser couldn't start audio for a call.", { keepOpen: true }); return; }
+  CALL.rate = CALL.ctx.sampleRate;
+  let ready, stream;
+  try {
+    [ready, stream] = await Promise.all([
+      jget("/api/call/ready").catch(() => ({ ok: false, why: "Couldn't reach LANTERN. Check your connection." })),
+      navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true,
+                                                     autoGainControl: true, channelCount: 1 } }),
+    ]);
+  } catch (e) {
+    const name = e && e.name;
+    endCall(name === "NotAllowedError" || name === "SecurityError"
+      ? "A call needs your microphone. Allow it for this site in your browser's settings, then try again."
+      : name === "NotFoundError" ? "No microphone was found on this device." : "Couldn't open the microphone.",
+      { keepOpen: true });
+    return;
+  }
+  if (!CALL.on) { stream.getTracks().forEach((t) => t.stop()); return; }   // hung up while it rang
+  CALL.stream = stream;
+  if (!ready || !ready.ok) { endCall((ready && ready.why) || "Voice calls are unavailable right now.", { keepOpen: true }); return; }
+  try {
+    await CALL.ctx.audioWorklet.addModule("/static/call-worklet.js?v=1");
+    const src = CALL.ctx.createMediaStreamSource(stream);
+    CALL.node = new AudioWorkletNode(CALL.ctx, "lantern-mic-tap");
+    CALL.sink = CALL.ctx.createGain(); CALL.sink.gain.value = 0;   // keeps the tap running, silently
+    src.connect(CALL.node); CALL.node.connect(CALL.sink); CALL.sink.connect(CALL.ctx.destination);
+    CALL.node.port.onmessage = (ev) => _callMic(ev.data);
+  } catch (e) { endCall("Your browser couldn't start the call audio.", { keepOpen: true }); return; }
+  if (!CALL.on) return;
+  CALL.started = Date.now(); _callTick(); CALL.timer = setInterval(_callTick, 1000);
+  _callWake();
+  announce(`Call connected with ${char.name}.`);
+  _callSet("listening", ready.warming ? "Connected. The voice is still warming up, so the first answer may take a little longer. Go ahead." : null);
+}
+
+async function _callWake() {
+  try { if (CALL.on && navigator.wakeLock && !CALL.wake) CALL.wake = await navigator.wakeLock.request("screen"); } catch (e) { CALL.wake = null; }
+}
+
+// One ~20 ms block of microphone samples: find where speech starts and ends.
+function _callMic(x) {
+  if (!CALL.on) return;
+  let sum = 0;
+  for (let i = 0; i < x.length; i++) sum += x[i] * x[i];
+  const rms = Math.sqrt(sum / x.length), ms = x.length / CALL.rate * 1000;
+  const lv = $("#call-level"); if (lv) lv.style.setProperty("--lv", Math.min(1, rms * 14).toFixed(3));
+  const open = !CALL.muted && (CALL.phase === "listening" || CALL.phase === "hearing") && Date.now() >= CALL.holdUntil;
+  if (!open) { CALL.pre = []; CALL.preMs = 0; CALL.voicedMs = 0; return; }
+  if (!CALL.speech) CALL.floor = CALL.floor * 0.97 + Math.min(rms, 0.03) * 0.03;   // the room's own noise
+  const loud = rms > Math.max(0.012, CALL.floor * 3.5);
+  if (loud) _lastActivity = Date.now();         // talking counts as being here (app lock)
+  if (!CALL.speech) {
+    CALL.pre.push(x); CALL.preMs += ms;       // keep the start of the first word
+    while (CALL.preMs > CALL_PREROLL_MS && CALL.pre.length > 1) CALL.preMs -= CALL.pre.shift().length / CALL.rate * 1000;
+    CALL.voicedMs = loud ? CALL.voicedMs + ms : Math.max(0, CALL.voicedMs - ms);
+    if (CALL.voicedMs >= CALL_START_MS) {
+      Object.assign(CALL, { speech: true, chunks: CALL.pre, pre: [], uttMs: CALL.preMs, preMs: 0, silentMs: 0 });
+      _callSet("hearing");
+    }
+    return;
+  }
+  CALL.chunks.push(x); CALL.uttMs += ms;
+  CALL.silentMs = loud ? 0 : CALL.silentMs + ms;
+  if (CALL.silentMs >= CALL_END_SILENCE_MS || CALL.uttMs >= CALL_MAX_UTT_MS) _callHeard();
+}
+
+// 16 kHz mono 16-bit WAV from the captured blocks (box-filtered down from the mic's rate).
+function _callWav(parts, rate) {
+  let n = 0; for (const p of parts) n += p.length;
+  const flat = new Float32Array(n); let o = 0;
+  for (const p of parts) { flat.set(p, o); o += p.length; }
+  const ratio = rate / 16000, outN = Math.max(0, Math.floor(n / ratio)), pcm = new Int16Array(outN);
+  for (let i = 0; i < outN; i++) {
+    const a = Math.floor(i * ratio), b = Math.min(n, Math.max(a + 1, Math.floor((i + 1) * ratio)));
+    let acc = 0; for (let j = a; j < b; j++) acc += flat[j];
+    const v = Math.max(-1, Math.min(1, acc / (b - a)));
+    pcm[i] = v < 0 ? v * 0x8000 : v * 0x7fff;
+  }
+  const buf = new ArrayBuffer(44 + pcm.length * 2), dv = new DataView(buf);
+  const str = (at, t) => { for (let i = 0; i < t.length; i++) dv.setUint8(at + i, t.charCodeAt(i)); };
+  str(0, "RIFF"); dv.setUint32(4, 36 + pcm.length * 2, true); str(8, "WAVE"); str(12, "fmt ");
+  dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+  dv.setUint32(24, 16000, true); dv.setUint32(28, 32000, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
+  str(36, "data"); dv.setUint32(40, pcm.length * 2, true);
+  new Int16Array(buf, 44).set(pcm);
+  return new Blob([buf], { type: "audio/wav" });
+}
+
+// They stopped talking: transcribe it, then send it as the next turn.
+async function _callHeard() {
+  const parts = CALL.chunks, dur = CALL.uttMs, tail = CALL.silentMs;
+  Object.assign(CALL, { speech: false, chunks: [], voicedMs: 0, silentMs: 0, uttMs: 0 });
+  if (dur - tail < CALL_MIN_UTT_MS) { _callSet(CALL.muted ? "muted" : "listening"); return; }   // a click, not words
+  let drop = Math.max(0, tail - 250);           // most of the trailing quiet isn't needed
+  while (drop > 0 && parts.length > 1) {
+    const pm = parts[parts.length - 1].length / CALL.rate * 1000;
+    if (pm > drop) break;
+    parts.pop(); drop -= pm;
+  }
+  _callSet("thinking", "…");
+  let text = "";
+  try {
+    const lang = (navigator.language || "en").slice(0, 2).toLowerCase();
+    const res = await fetch("/api/stt?lang=" + encodeURIComponent(lang), {
+      method: "POST", headers: authH({ "Content-Type": "audio/wav" }), body: _callWav(parts, CALL.rate) });
+    if (!res.ok) {
+      let d = ""; try { d = (await res.json()).detail || ""; } catch (e) {}
+      throw new Error(d || `Couldn't hear that (${res.status}).`);
+    }
+    text = String((await res.json()).text || "").trim();
+  } catch (e) {
+    if (!CALL.on) return;
+    CALL.fails++;
+    if (CALL.fails >= 3) { endCall(e.message || "The voice service isn't answering.", { keepOpen: true }); return; }
+    _callSet(CALL.muted ? "muted" : "listening", `${e.message || "Couldn't hear that."} Try again.`);
+    return;
+  }
+  if (!CALL.on) return;
+  CALL.fails = 0;
+  if (!text) { _callSet(CALL.muted ? "muted" : "listening", "Didn't catch that. Say it again?"); return; }
+  const you = $("#call-you"); you.textContent = text; you.classList.remove("hidden");
+  $("#call-them").textContent = "";
+  await _callTurn(text);
+}
+
+async function _callTurn(text) {
+  const turn = ++CALL.turn;
+  Object.assign(CALL, { queued: 0, replyDone: false });
+  _callSet("thinking");
+  const r = await chatAction("send", text, null, null, {
+    voice: true,
+    onToken: (full) => { if (CALL.on && CALL.turn === turn) _callReply(full, false); },
+    onSafety: () => {
+      if (CALL.on) endCall("Call ended so you can see a note from LANTERN in the chat.", { keepStream: true });
+    },
+  });
+  if (!CALL.on || CALL.turn !== turn) return;
+  CALL.replyDone = true;
+  if (r && r.ok) _callReply(r.text, true);
+  else if (r && r.error) { _callSet(CALL.muted ? "muted" : "listening", r.error); return; }
+  _callMaybeListen();
+}
+
+// What's said out loud: the reply without *actions*, think blocks or markdown.
+function _callSpoken(full) {
+  let t = stripThink(full || "").replace(/\*[^*]*\*/g, " ").replace(/\*[^*]*$/, "");
+  const name = CALL.char && CALL.char.name;
+  if (name && t.trimStart().startsWith(name + ":")) t = t.trimStart().slice(name.length + 1);
+  return t.replace(/[_`#>~"“”]/g, "").replace(/\s+/g, " ").replace(/^\s+/, "");   // apostrophes stay
+}
+
+// Queue each finished sentence for the voice as the reply streams in: the first one
+// as soon as it's complete (to start speaking quickly), later ones in batches.
+function _callReply(full, final) {
+  const spoken = _callSpoken(full);
+  $("#call-them").textContent = spoken.trim();
+  const rest = spoken.slice(CALL.queued);
+  const re = /[.!?…]+["'”’)\]]*\s/g;
+  let cut = -1, m;
+  while ((m = re.exec(rest))) {
+    cut = m.index + m[0].length;
+    if (CALL.queued === 0 && cut >= 8) break;
+  }
+  if (final) cut = rest.length;
+  if (cut <= 0) return;
+  const piece = rest.slice(0, cut).trim();
+  if (!piece || (!final && CALL.queued > 0 && piece.length < 24)) return;   // wait for a bit more
+  CALL.queued += cut;
+  CALL.queue.push(piece);
+  _callPump();
+}
+
+function _callPump() {
+  while (CALL.fetching.length < 2 && CALL.queue.length) CALL.fetching.push(_callFetchVoice(CALL.queue.shift()));
+  if (!CALL.playing && CALL.fetching.length) _callPlayNext();
+}
+
+async function _callFetchVoice(text) {
+  const ac = new AbortController(); CALL.aborts.add(ac);
+  try {
+    const res = await fetch("/api/tts", {
+      method: "POST", headers: authH({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ text, character_id: CALL.char ? CALL.char.id : null }), signal: ac.signal });
+    if (!res.ok) throw new Error("tts " + res.status);
+    return { text, buf: await CALL.ctx.decodeAudioData(await res.arrayBuffer()) };
+  } catch (e) {
+    return e && e.name === "AbortError" ? { skip: true } : { text };   // no buffer: the device's own voice
+  } finally { CALL.aborts.delete(ac); }
+}
+
+async function _callPlayNext() {
+  if (!CALL.on || CALL.playing || !CALL.fetching.length) return;
+  const gen = CALL.gen;
+  CALL.playing = true;
+  _callSet("speaking");
+  const item = await CALL.fetching[0];
+  if (gen !== CALL.gen || !CALL.on) return;
+  CALL.fetching.shift();
+  const after = () => {
+    if (gen !== CALL.gen) return;
+    CALL.playing = false; CALL.src = null;
+    if (CALL.on) { _callPump(); _callMaybeListen(); }
+  };
+  if (item.skip) { after(); return; }
+  if (item.buf && CALL.ctx) {
+    const src = CALL.ctx.createBufferSource();
+    src.buffer = item.buf; src.connect(CALL.ctx.destination); src.onended = after;
+    CALL.src = src; src.start();
+    return;
+  }
+  if ("speechSynthesis" in window) {           // the voice server didn't answer this time
+    try {
+      const u = new SpeechSynthesisUtterance(item.text);
+      u.onend = after; u.onerror = after; window.speechSynthesis.speak(u);
+      return;
+    } catch (e) {}
+  }
+  after();
+}
+
+function _callMaybeListen() {
+  if (!CALL.on || !CALL.replyDone || CALL.playing || CALL.queue.length || CALL.fetching.length) return;
+  _callSet(CALL.muted ? "muted" : "listening");
+}
+
+// Stop their voice (and the reply still being written) and listen again.
+function _callStopVoice() {
+  CALL.gen++;
+  CALL.queue = []; CALL.fetching = [];
+  CALL.aborts.forEach((a) => { try { a.abort(); } catch (e) {} }); CALL.aborts.clear();
+  if (CALL.src) { try { CALL.src.onended = null; CALL.src.stop(); } catch (e) {} CALL.src = null; }
+  try { if ("speechSynthesis" in window) window.speechSynthesis.cancel(); } catch (e) {}
+  CALL.playing = false;
+}
+function callInterrupt() {
+  if (!CALL.on || (CALL.phase !== "speaking" && CALL.phase !== "thinking")) return;
+  _callStopVoice();
+  if (!CALL.replyDone && state.streaming && state.abort) state.abort.abort();   // what came so far is kept
+  CALL.replyDone = true; CALL.turn++;
+  _callSet(CALL.muted ? "muted" : "listening");
+}
+
+function _callMuteUi() {
+  const b = $("#call-mute"); if (!b) return;
+  b.setAttribute("aria-pressed", CALL.muted ? "true" : "false");
+  b.querySelector("use").setAttribute("href", CALL.muted ? "#ic-mic-off" : "#ic-mic");
+  b.querySelector("span").textContent = CALL.muted ? "Unmute" : "Mute";
+}
+function callMute() {
+  if (!CALL.on) return;
+  CALL.muted = !CALL.muted;
+  if (CALL.stream) CALL.stream.getAudioTracks().forEach((t) => { t.enabled = !CALL.muted; });
+  if (CALL.muted) Object.assign(CALL, { speech: false, chunks: [], voicedMs: 0 });
+  _callMuteUi();
+  if (["listening", "hearing", "muted"].includes(CALL.phase)) _callSet(CALL.muted ? "muted" : "listening");
+}
+
+// End the call. keepOpen leaves the screen up to say why (End becomes Close);
+// keepStream lets a reply that's being written finish in the chat.
+function endCall(reason = "", opts = {}) {
+  const wasOn = CALL.on, secs = CALL.started ? Math.round((Date.now() - CALL.started) / 1000) : 0;
+  CALL.on = false; CALL.started = 0;
+  clearInterval(CALL.timer); CALL.timer = null;
+  _callStopVoice();
+  if (!opts.keepStream && !CALL.replyDone && state.streaming && state.abort) state.abort.abort();
+  CALL.replyDone = true; CALL.turn++;
+  if (CALL.node) { try { CALL.node.port.onmessage = null; CALL.node.disconnect(); } catch (e) {} CALL.node = null; }
+  if (CALL.stream) { CALL.stream.getTracks().forEach((t) => t.stop()); CALL.stream = null; }
+  if (CALL.ctx) { try { CALL.ctx.close(); } catch (e) {} CALL.ctx = null; }
+  if (CALL.wake) { try { CALL.wake.release(); } catch (e) {} CALL.wake = null; }
+  if (opts.keepOpen && callOpen()) {
+    _callSet("ended", reason || "Call ended.");
+    $("#call-end").querySelector("span").textContent = "Close";
+    return;
+  }
+  const ov = $("#call"); if (ov) { ov.classList.add("hidden"); ov.dataset.phase = "idle"; }
+  document.body.classList.remove("in-call");
+  if (state.story) renderMessages();
+  const btn = $("#call-btn"); if (btn && !btn.classList.contains("hidden")) btn.focus();
+  if (reason) showToast(reason);
+  else if (wasOn && secs) showToast(`Call ended · ${_callFmt(secs)}`);
 }
 
 // Draft the user's next line into the composer, persisting nothing.
@@ -5079,6 +5447,7 @@ async function renderRoute() {
   const seq = ++_routeSeq;
   const r = parseRoute(location.hash);
   state.route = r;
+  if (callOpen() && !(r.page === "story" && r.id === CALL.storyId)) endCall();
   if (r.page === "story") {
     if (!r.id) { navigate("#/stories", { replace: true }); return; }
     if (!state.story || state.story.id !== r.id) {
@@ -5391,6 +5760,7 @@ async function submitUnlock(e) {
 }
 async function engageLock() {
   if (!state.lock || !state.lock.enabled) return;
+  if (callOpen()) endCall();                    // never a live microphone behind the lock screen
   try { await api.lockEngage(); } catch (e) { /* a 423 already shows the screen */ }
   showLockScreen();
 }
@@ -5696,6 +6066,8 @@ function _cmdkActions() {
     { icon: "🧠", title: "Model & AI status", sub: "Preferences", run: go("#/preferences/model") },
     { icon: "🌗", title: "Switch theme (system / dark / light)", sub: "Action", run: () => cycleTheme() },
     { icon: state.tts ? "🔇" : "🔈", title: state.tts ? "Stop reading replies aloud" : "Read replies aloud", sub: "Action", run: () => setTts(!state.tts) },
+    ...(state.story && state.callsOn && currentCharacter() && !isGroupStory() && callSupported()
+      ? [{ icon: "📞", title: `Call ${currentCharacter().name}`, sub: "Voice call", run: () => startCall() }] : []),
     { icon: "📖", title: "New story…", sub: "Action", run: () => openNewStory() },
     { icon: "➕", title: "New character", sub: "Action", run: () => openCreator() },
     { icon: "👥", title: "New group scene", sub: "Action", run: () => openGroupModal() },
@@ -7070,11 +7442,29 @@ function init() {
   // those controls (and the read-aloud toggle) once we know.
   api.ttsStatus().then((s) => {
     state.ttsServer = !!(s && s.enabled);
+    state.callsOn = !!(s && s.calls);
+    syncCallBtn();
     if (ttsAvailable()) $("#tts-btn").classList.remove("hidden");
     setupTtsControls();
     const pv = $("#prefs-voice-status");
     if (pv) pv.textContent = state.ttsServer ? "Set up — characters can speak in cloned voices" : "Not set up — read-aloud uses your device's voices";
   }).catch(() => { const pv = $("#prefs-voice-status"); if (pv) pv.textContent = "Couldn't check"; });
+
+  // voice calls
+  $("#call-btn").onclick = () => startCall();
+  $("#call-end").onclick = () => endCall();
+  $("#call-mute").onclick = () => callMute();
+  $("#call-face").onclick = () => callInterrupt();
+  $("#call").addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); endCall(); }
+    else if (e.key === "Tab") {                    // keep focus on the call screen
+      const f = [...$("#call").querySelectorAll("button:not([disabled])")];
+      const i = f.indexOf(document.activeElement);
+      if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); }
+      else if (!e.shiftKey && i === f.length - 1) { e.preventDefault(); f[0].focus(); }
+    }
+  });
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") _callWake(); });
 
   // story import / full backup
   $("#import-story-btn").onclick = () => openImport();

@@ -72,6 +72,52 @@ async def synthesize(text: str, ref_bytes: Optional[bytes] = None, ref_ext: str 
         return r.content
 
 
+# --- speech-to-text (voice calls) ---------------------------------------------
+# Whisper runs on the same pod service (POST /transcribe), so callers' voices stay
+# on the operator's own machines too. RP_STT_URL can point somewhere else.
+
+def stt_url() -> str:
+    return (os.environ.get("RP_STT_URL", "").strip() or base_url()).rstrip("/")
+
+
+def stt_enabled() -> bool:
+    return bool(stt_url())
+
+
+def _stt_timeout() -> float:
+    try:
+        return float(os.environ.get("RP_STT_TIMEOUT", "60") or 60)
+    except ValueError:
+        return 60.0
+
+
+async def transcribe(wav: bytes, language: Optional[str] = None) -> str:
+    """The words in one short WAV clip. Raises like synthesize() so the caller can say why."""
+    url = stt_url()
+    if not url:
+        raise RuntimeError("Speech-to-text is not configured (RP_TTS_URL / RP_STT_URL unset).")
+    params = {"language": language} if language else None
+    async with httpx.AsyncClient(timeout=_stt_timeout()) as client:
+        r = await client.post(f"{url}/transcribe", content=wav, params=params,
+                              headers={"Content-Type": "audio/wav"})
+        r.raise_for_status()
+        return str((r.json() or {}).get("text") or "").strip()
+
+
+async def stt_health() -> dict:
+    """The speech-to-text service's /health ({} when it doesn't answer)."""
+    url = stt_url()
+    if not url:
+        return {}
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            r = await client.get(f"{url}/health")
+            r.raise_for_status()
+            return r.json()
+    except Exception:
+        return {}
+
+
 async def health() -> dict:
     """Best-effort liveness probe of the pod service; {} on any failure."""
     url = base_url()

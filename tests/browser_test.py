@@ -52,6 +52,38 @@ storage.use_data_dir(TMP / "data")
 
 
 PUSHES = []      # what the stand-in push service received
+CALL_POD = {"stt": True, "say": "", "heard": [], "spoken": []}   # the stand-in voice server
+LAST_CHAT = {}   # the last streamed /api/chat request the stand-in model got
+
+
+def _wav_bytes(seconds, rate=24000, frames=None):
+    """A mono 16-bit WAV: silence, or the given samples."""
+    import io as _io
+    import struct
+    import wave as _wave
+    frames = frames if frames is not None else [0] * int(seconds * rate)
+    buf = _io.BytesIO()
+    with _wave.open(buf, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate)
+        w.writeframes(struct.pack("<%dh" % len(frames), *frames))
+    return buf.getvalue()
+
+
+def _fake_mic_file(path):
+    """What Chromium's fake microphone plays in the call test: quiet, then ~1.6 s of a
+    voice-like sound (a gliding pitch with harmonics and syllable-rate loudness), then quiet."""
+    import math
+    import random
+    rate, rnd, frames = 48000, random.Random(7), []
+    frames += [0] * int(1.5 * rate)
+    for i in range(int(1.6 * rate)):
+        t = i / rate
+        f0 = 150 + 40 * math.sin(2 * math.pi * 0.7 * t)
+        env = 0.55 + 0.45 * math.sin(2 * math.pi * 4.5 * t)
+        v = sum(math.sin(2 * math.pi * f0 * k * t) / k for k in range(1, 8)) * env * 0.22 + rnd.uniform(-0.02, 0.02)
+        frames.append(max(-32767, min(32767, int(v * 32767))))
+    frames += [0] * int(3.0 * rate)
+    Path(path).write_bytes(_wav_bytes(0, rate, frames))
 
 
 def start_fake_ollama(port):
@@ -63,6 +95,22 @@ def start_fake_ollama(port):
     @fake.get("/api/tags")
     async def tags():
         return {"models": [{"name": "mistral-nemo:12b"}]}
+
+    @fake.get("/health")                               # the stand-in voice server
+    async def pod_health():
+        return {"status": "ok", "model": "chatterbox", "stt": "whisper-test" if CALL_POD["stt"] else "",
+                "stt_loaded": True}
+
+    @fake.post("/transcribe")
+    async def pod_transcribe(request: Request):
+        CALL_POD["heard"].append(await request.body())
+        return {"text": CALL_POD["say"]}
+
+    @fake.post("/tts")
+    async def pod_tts(request: Request):
+        CALL_POD["spoken"].append((await request.json()).get("text", ""))
+        from fastapi.responses import Response as _R
+        return _R(content=_wav_bytes(0.25), media_type="audio/wav")
 
     @fake.post("/push/{token}")
     async def push_in(token: str, request: Request):     # a stand-in push service
@@ -111,6 +159,8 @@ def start_fake_ollama(port):
             if "objective tracker" in sysmsg:
                 return JSONResponse({"message": {"content": '{"completed": [], "failed": []}'}, "done": True})
             return JSONResponse({"message": {"content": "- summary."}, "done": True})
+
+        LAST_CHAT.clear(); LAST_CHAT.update(body)
 
         async def gen():
             for tok in ["*She looks up.* ", "\"Hello", " there,", " traveler.\""]:
@@ -195,7 +245,11 @@ def main():
     from playwright.sync_api import sync_playwright
     errors = []
     with sync_playwright() as p:
-        browser = p.chromium.launch(executable_path=CHROME or None, args=["--no-sandbox"])
+        mic = TMP / "fake-mic.wav"
+        _fake_mic_file(mic)
+        browser = p.chromium.launch(executable_path=CHROME or None, args=[
+            "--no-sandbox", "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream",
+            f"--use-file-for-fake-audio-capture={mic}%noloop"])
         page = browser.new_page(viewport={"width": 1440, "height": 900})
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
         page.on("pageerror", lambda e: errors.append(str(e)))
@@ -302,6 +356,74 @@ def main():
         page.evaluate("""() => { window.fetch = window.__origFetch; window.Audio = window.__origAudio;
           if (window.__origSrvOn) window.ttsServerOn = window.__origSrvOn;
           try { window.speechSynthesis && window.speechSynthesis.cancel(); } catch(e){} }""")
+
+        # ---- voice call: Chromium's fake microphone plays a clip; the stand-in pod hears it ----
+        os.environ["RP_TTS_URL"] = f"http://127.0.0.1:{oport}"
+        CALL_POD.update(stt=True, say="Hello from the call", heard=[], spoken=[])
+        page.evaluate("api.ttsStatus().then((s) => { state.ttsServer = !!s.enabled; state.callsOn = !!s.calls; syncCallBtn(); })")
+        page.wait_for_selector("#call-btn:not(.hidden)", timeout=3000)
+        check("UI: call: the phone button shows when the voice server can hear", True)
+        n_before = page.evaluate("state.story.messages.length")
+        page.click("#call-btn")
+        page.wait_for_selector("#call:not(.hidden)", timeout=3000)
+        check("UI: call: the call screen opens with their name and an AI label",
+              page.inner_text("#call-name") == page.evaluate("currentCharacter().name")
+              and page.locator("#call .ai-chip").count() == 1)
+        page.wait_for_function("['listening','hearing','thinking','speaking'].includes(document.querySelector('#call').dataset.phase)",
+                               timeout=8000)
+        check("UI: call: it connects and listens", True)
+        try:
+            page.wait_for_function("document.querySelector('#call-you').textContent === 'Hello from the call'", timeout=15000)
+        except Exception:
+            pass
+        check("UI: call: what you say is heard (fake mic → /api/stt → the pod)",
+              page.inner_text("#call-you") == "Hello from the call",
+              f"phase={page.evaluate('CALL.phase')} status={page.inner_text('#call-status')!r} heard={len(CALL_POD['heard'])}")
+        clip = CALL_POD["heard"][0] if CALL_POD["heard"] else b""
+        import io as _io
+        import wave as _wave
+        try:
+            with _wave.open(_io.BytesIO(clip)) as w:
+                fmt = (w.getnchannels(), w.getsampwidth(), w.getframerate(), round(w.getnframes() / w.getframerate(), 2))
+        except Exception as e:
+            fmt = ("unreadable", str(e))
+        check("UI: call: the clip is a 16 kHz mono 16-bit WAV of just the words (not the quiet)",
+              fmt[:3] == (1, 2, 16000) and 1.2 <= fmt[3] <= 3.2, str(fmt))
+        try:
+            page.wait_for_function(f"state.story.messages.length >= {n_before + 2} && "
+                                   "document.querySelector('#call').dataset.phase === 'listening'", timeout=15000)
+        except Exception:
+            pass
+        last2 = page.evaluate("state.story.messages.slice(-2)")
+        check("UI: call: the turn is saved in the story, marked as said on a call",
+              len(last2) == 2 and last2[0].get("voice") and last2[0].get("content") == "Hello from the call"
+              and last2[1].get("voice") and last2[1].get("role") == "assistant", str(last2)[:300])
+        said = " ".join(CALL_POD["spoken"])
+        check("UI: call: the reply is spoken in their voice, without the *action*",
+              "Hello there, traveler." in said and "looks up" not in said and "*" not in said, said)
+        sysmsgs = " ".join(m.get("content", "") for m in LAST_CHAT.get("messages", []) if m.get("role") == "system")
+        check("UI: call: the model is told it's a live voice call", "LIVE VOICE CALL" in sysmsgs)
+        check("UI: call: back to listening after the reply", page.evaluate("CALL.phase") == "listening")
+        page.click("#call-mute")
+        check("UI: call: mute", page.get_attribute("#call-mute", "aria-pressed") == "true"
+              and "muted" in page.inner_text("#call-status").lower())
+        page.click("#call-mute")
+        check("UI: call: unmute", page.get_attribute("#call-mute", "aria-pressed") == "false")
+        page.click("#call-end")
+        page.wait_for_selector("#call", state="hidden", timeout=3000)
+        check("UI: call: ending it closes the screen and lets go of the microphone",
+              page.evaluate("CALL.stream === null && CALL.ctx === null && !CALL.on"))
+        check("UI: call: the chat marks the stretch said on the call", page.locator(".msg .voice-tag").count() == 1)
+        CALL_POD["stt"] = False                          # an older voice server that can't hear
+        page.click("#call-btn")
+        page.wait_for_function("document.querySelector('#call').dataset.phase === 'ended'", timeout=8000)
+        check("UI: call: an older voice server says how to update it (you run this LANTERN)",
+              "restart tts" in page.inner_text("#call-status") and page.inner_text("#call-end") == "Close",
+              page.inner_text("#call-status"))
+        page.click("#call-end")
+        page.wait_for_selector("#call", state="hidden", timeout=3000)
+        os.environ.pop("RP_TTS_URL", None)
+        page.evaluate("state.ttsServer = false; state.callsOn = false; syncCallBtn();")
 
 
         # context meter: real token counts, shown in the Story panel
