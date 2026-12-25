@@ -6,6 +6,8 @@ point at :11434 / :5005 / :5006 there), built-in hub banner shipped, Syncthing v
 
 ## 2026-12-24 — SITE DOWN (502) FOR ~40 MIN: the app kept running but stopped accepting connections
 Likely cause: uvloop silently closed uvicorn's listening socket. Fix: run Python's own loop.
+LIVE 2026-12-25 01:00 UTC (519ddc2 pulled; loop.conf applied): app 200, uvloop not loaded in the running
+process, LimitNOFILE=65536, lantern-health.timer firing every minute.
 - Evidence (VPS): up 14 days, disk 3%, RAM 6.7G free, pod reachable. Access log: the browser's minute
   poll of /api/models was answered up to 20:14:29, then nothing until the manual restart at 20:56:13; no
   error/traceback/exit line in between; 14 s CPU in 1.5 h. The check-in loop (90 s after start, then
@@ -29,7 +31,7 @@ Likely cause: uvloop silently closed uvicorn's listening socket. Fix: run Python
   first'` (stacks) and, with the asyncio loop, any accept error is now in the app log.
 - Flake seen once locally: browser test "cloned-voice 🔊 posts to /api/tts" (then a timeout); passed on rerun.
 
-## Shipped 2026-12-24 — HOME BANNER SHOWS THE WHOLE PICTURE ON BIG SCREENS (NOT deployed yet — VPS pull)
+## Shipped 2026-12-24 — HOME BANNER SHOWS THE WHOLE PICTURE ON BIG SCREENS (LIVE: pulled with 65ee295; owner hasn't confirmed the look yet)
 The owner's "fix the banner" meant the Home hero art, not the offline warning (that got fixed too, see below).
 On a 4K screen at 100% the hero was ~3500x300 px (11:1) while static/banner.jpg is 2388x520 (4.6:1), so
 `cover` showed a thin middle strip (lantern top + castle cut off). Now `.home-hero-wrap` (renderHub wraps the
