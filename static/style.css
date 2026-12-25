@@ -2451,3 +2451,5 @@ body.in-call { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) {
   .call[data-phase] .call-ring { animation: none; }
 }
+/* during a call, messages appear at the top, clear of Mute and End */
+body.in-call .toast, body.in-call[data-page="story"] .toast { top: max(16px, env(safe-area-inset-top)); bottom: auto; }

@@ -1,246 +1,257 @@
-# How LANTERN works — a tour for the UX/UI reviewer
+# How LANTERN works
 
-A plain-English walkthrough of the product, how a user moves through it, and the
-things worth knowing before judging the layout. No code required to follow this.
+*Updated December 25, 2026.* A plain-English tour of LANTERN as it is today: what it
+does, how a player moves through it, what keeps it safe, and what runs behind it. No
+code needed to follow it. (The screenshots come from a test copy, so the characters
+show placeholder portraits instead of painted ones.)
 
 ---
 
 ## 1. What LANTERN is
 
-**LANTERN is a hosted, 18+ AI roleplay & interactive-story platform.** You create
-characters and the worlds they live in, then have an open-ended, text-based
-roleplay with them — like a choose-your-own-adventure that writes itself around
-what you say. The AI plays the character (and narrates the world); you play
-yourself, or a persona you've made.
+**LANTERN is a hosted, invite-only, 18+ AI roleplay and story platform.** You make
+characters and the worlds they live in, then play open-ended stories with them: you
+say what you do, and the AI answers in character and moves the scene along. It
+remembers, so long stories stay consistent, and a character can remember you from one
+story to the next.
 
-The whole thing runs on a **privately-hosted AI model** (a 32-billion-parameter
-model on a dedicated GPU server), so conversations aren't sent off to a big
-commercial API — they stay on the platform's own hardware. That's a core selling
-point: privacy, no content-policing of a third party, and a voice/model tuned for
-roleplay.
+It runs on **its own private AI**: a 32-billion-parameter model tuned for roleplay, on
+a GPU server LANTERN rents for itself. Stories aren't sent to a big AI company, and no
+outside company filters them. LANTERN sets its own rules (section 11).
 
-Everything is a **single-page web app** — no installs, works in a browser on
-desktop or phone.
-
----
-
-## 2. The core loop (what a user actually does)
-
-1. **Sign up** (invite-only) and land on the **Hub**.
-2. **Get some characters & worlds** — either make your own, run a one-click
-   **Quick start**, or **clone** one from the Community.
-3. **Start a story** with a character.
-4. **Chat / roleplay.** You type what you do or say; the AI responds in character
-   and moves the scene. You can regenerate a reply you don't like, edit any
-   message, branch the story, and keep going as long as you want.
-5. The AI **remembers** — earlier scenes, facts about the world, the state of your
-   relationship — so long stories stay consistent.
-
-That's it. The depth is in everything that supports that loop.
+It's a **web app** at playlantern.world. There's nothing to install: it works in any
+modern browser on a computer, tablet or phone, and you can add it to your phone's Home
+Screen like an app.
 
 ---
 
-## 3. The layout (the part your review is really about)
+## 2. The core loop
 
-### The Hub (landing screen)
-The dashboard a user sees first — a branded hero banner, quick entry points
-(continue a recent story, browse starters, create something), and the overall
-"home base." First impression of the whole product.
+1. **Sign up** with an invite code, confirm you're 18 or older, and land on **Home**.
+2. **Get a character.** Describe one in a sentence and let LANTERN write the rest, pick
+   one of 11 **quick starts**, clone one from the **Community**, or **import** your
+   characters and chats from another app.
+3. **Start a story.**
+4. **Play.** Type what you do or say. The character answers in their own voice. You can
+   ask for another version, edit anything, branch the story, steer it with a note, or
+   **call them** and talk out loud.
+5. **They remember**: facts about you, earlier moments, how you feel about each other.
+   If you like, they'll even **check in** when you've been away.
 
-### The left sidebar (the spine of the app)
-A vertical list of collapsible sections. Each is a library of one kind of thing.
-Top to bottom:
+---
 
-| Section | What it holds |
+## 3. Good to know
+
+- **"Asleep"** means the AI is idle. The first reply after a quiet spell takes about 30
+  seconds while it wakes.
+- **Voice calls** need permission to use your microphone; your browser asks the first
+  time.
+- **Phone notifications on an iPhone** need LANTERN added to the Home Screen (iOS 16.4
+  or later).
+- **Your stories are yours:** download them any time from Preferences › Data.
+
+---
+
+## 4. Finding your way around
+
+![Home: the banner with your numbers, your stories as covers, your characters](img/guide-home.jpg)
+
+![On a phone: tabs along the bottom](img/guide-phone.jpg)
+
+- **The sidebar** (on a computer): Home, Stories, Characters, Worlds, Community,
+  Images and Preferences, plus Admin for the owner. Below them, the **Local AI** card
+  shows whether the AI is running, **asleep** (it wakes on your next message; that
+  first reply takes about 30 seconds) or offline. At the bottom: your account menu
+  (profile, find people, invite a tester, log out) and notifications.
+- **On a phone**, tabs run along the bottom: Home, Stories, Characters, Worlds, More. On
+  a tablet, the sidebar shrinks to icons.
+- **Search everything** with Ctrl K (⌘K on a Mac) or the magnifier on Home: any story,
+  character, world, setting or action.
+- **Home** is the front page: the LANTERN banner with your numbers (stories, characters,
+  worlds, messages), **Continue your story** as cover cards, new **check-ins**, and
+  your characters.
+- **Stories, Characters and Worlds** are full pages: cover and portrait grids, filters,
+  sorting, and a ⋯ menu on every card. Each character has a **profile page**.
+- **Images** is a studio: describe anything and LANTERN paints it, private to you.
+
+---
+
+## 5. A story, up close
+
+![A story: book-like replies, actions in italics, the tools under the latest reply](img/guide-story.jpg)
+
+![The story panel: who's here, your bond, the story's tools](img/guide-story-panel.jpg)
+
+- Replies stream in as they're written, in a book-like serif, with *actions in
+  italics*.
+- **Under the latest reply:** flip between versions (‹ 1/3 ›), write another version,
+  read it aloud, copy, edit, pin, more, and **Skip this** to move past a beat you don't
+  want.
+- **The writing box:** **+** for extras such as *Picture this moment*; the **quill**
+  for a one-off **director's note** that steers only the next reply ("she's hiding
+  something"); and **OOC** to step out of the story and talk to the narrator directly
+  ("make her less trusting", "skip to morning").
+- **Along the top:** **call** (section 7), the **story panel**, **scene art**, **story
+  settings** (author's note, mood, this story's own limits, intensity and pacing) and
+  **⋯** (scene mode, read replies aloud, branches, save a chapter, off the record,
+  check-ins from this character, export or download a transcript, edit the character,
+  delete).
+- **The story panel** shows who's in the scene and your **bond** with the character,
+  which warms or cools as you play. It also opens **Memory**, **Objectives** (story
+  goals the AI keeps track of), **Save chapter**, **Branches** and **Settings**.
+- **Scene mode** is a visual-novel view, with the scene art behind the words.
+- **The recall spark ✦** under a reply shows which memories and earlier moments it drew
+  on.
+- Every story carries an **AI label** and a short notice: the character is an AI, not a
+  person.
+
+---
+
+## 6. Making characters and worlds
+
+![The creator: one sentence in, a whole character out, with a live preview](img/guide-creator.jpg)
+
+- **The one-sentence creator** (Characters › New): describe them in a sentence and
+  **Write everything** drafts the name, a tagline, up to three opening greetings,
+  appearance, personality, the scenario and tags. **Review** them with a live preview,
+  use **Write for me** on any single field (with Undo), then **Polish** the details.
+  Every character must be 18 or older.
+- **Portraits and covers.** LANTERN paints a portrait for each new character and a
+  cover for each new story, in its own house style ("Candlelit glow"), on its own GPU. A
+  cover shows the place where the story opens. Upload your own picture any time;
+  *Paint what's missing* and *Repaint covers* live in Preferences › Appearance.
+- **Worlds** hold the setting: rules, places, history, people, plus keyword
+  **entries** the AI brings in only when they come up. Worlds also keep **places** and
+  **items**, so the AI treats them as real and keeps them consistent.
+- **Personas** describe who *you* are in a story, so you don't have to explain yourself
+  every time.
+- **Group scenes** put several characters in one story, taking turns.
+- **Quick starts** are 11 ready-made scenarios (fantasy, sci-fi, mystery, romance,
+  horror, cyberpunk and more) that set up a character, a world and a story in one click.
+- **Import from other apps:** characters from SillyTavern, Chub, JanitorAI,
+  Character.AI, Pygmalion and RisuAI (card pictures, JSON, CharX); worlds and lorebooks
+  from SillyTavern, NovelAI, Agnai and RisuAI; and whole chat histories. You see a
+  preview before anything is added.
+- **Community:** publish a character, with its world, for others to clone. Browse
+  what's trending, favorite characters and follow their creators.
+
+---
+
+## 7. Voices and voice calls
+
+![A voice call: talk out loud, and the character answers in their own voice](img/guide-call.jpg)
+
+- **Read aloud.** Any reply can be read in the character's own **cloned voice**, made
+  from a clean clip of about 10 seconds, or in a voice from your **voice library**.
+  When the voice server is unavailable, your device's own voice reads instead.
+- **Voice calls (new).** Tap the phone at the top of a story and talk. LANTERN hears
+  when you stop, turns your words into text on its own GPU (the recording isn't kept),
+  and sends them as your line. The character answers out loud in their voice, starting
+  as soon as the first sentence is ready. Tap their picture to cut in, mute yourself, or
+  hang up. The call stays in the story, marked *Voice call*. On a call the character
+  speaks in a few short sentences, without actions.
+
+---
+
+## 8. Characters who reach out
+
+- **Check-ins** are off until you turn them on (Preferences › Check-ins). After a quiet
+  stretch (a day, a few days or a week, your choice), one of your characters may send a
+  short message, written in character: no guilt, no pleading, no urgency. At most one a
+  day, only in stories where you've written at least three messages, never during your
+  quiet hours, and never a second one before you've replied. Check-ins stay
+  non-explicit, never come from group or off-the-record stories, and can be paused for
+  any story from its ⋯ menu.
+- **Phone notifications** let a check-in reach your phone even when LANTERN is closed.
+  They're discreet by default ("Aria checked in"); the message itself shows only if you
+  allow it. On an iPhone, add LANTERN to the Home Screen from Safari first.
+
+---
+
+## 9. Memory: why characters remember
+
+- **The live window.** The latest messages always go to the AI word for word.
+- **Facts it keeps.** Short, lasting facts: names, preferences, promises, secrets, big
+  decisions. *Story memories* belong to one story; *character memories* travel with a
+  character across every story you play with them. You can add, edit and pin them by
+  hand, and the AI notes new ones itself every few turns. The **Memory** page shows
+  them all.
+- **Recall.** Older moments are turned into searchable fingerprints, so each reply can
+  bring back the most relevant ones, even from hundreds of messages ago. It's automatic.
+- **Your world notes.** Chapters and whole worlds export to an Obsidian notes vault,
+  and edits you make there are read back in as memory. The vault is kept in sync with a
+  home storage drive (a NAS).
+- **Off the record.** A story marked off the record stays out of long-term memory and
+  chapter exports.
+
+All of this runs on LANTERN's own hardware: none of it goes to an outside service.
+
+---
+
+## 10. You're in control: Preferences
+
+![Content & limits: intensity, lines, veils, ask first, pacing](img/guide-limits.jpg)
+
+- **Content & limits:** **intensity** (fade to black, suggestive or explicit),
+  **lines** (never happens, never mentioned), **veils** (can happen, but off-screen),
+  **ask first** (the story checks with you before going there), **pacing** (slow burn,
+  natural or fast), and blurring 18+ pictures until you tap them. These go to the AI
+  with every turn, and a story can set its own. Explicit stories also need the account
+  approved by the admin.
+- **Privacy & lock:** an **app lock** PIN that locks LANTERN after you've been away (1
+  minute to an hour, or lock it now); a **privacy cover** that blanks the screen when
+  you switch away (press Esc twice, or double-tap the top-right corner on a phone, to
+  cover it at once); and a **discreet tab title** ("Notes").
+- **Privacy in plain words.** The page says exactly what is kept and where. Your chats
+  are yours: LANTERN's admin runs the server, so they could technically read what's
+  stored on it, like any hosted app, but no one else can, and nothing is shared or sold.
+- **Data and Account:** download everything you own in one file, change your password,
+  or delete your account and everything in it for good.
+- Also: appearance (theme, backgrounds, art), voices, the AI's status, and help.
+
+---
+
+## 11. Safety
+
+- **Adults only.** You must be 18 or older to join, every character must be 18 or
+  older, and every character in an intimate scene is an adult.
+- **Age hold.** If a message says the player, or the character they play, is under 18,
+  the account is limited to non-sexual stories at once and its image tools pause until
+  the admin reviews it.
+- **An absolute line.** Sexual content involving minors is forbidden everywhere; it
+  isn't a setting. Image prompts are screened, people in pictures are drawn as adults,
+  and the image server checks its own output. There's a written procedure for reporting
+  child sexual abuse material.
+- **Support when it's real.** If your own words suggest real distress, a card offers
+  free, confidential help (call or text 988 in the US, text HOME to 741741, or find a
+  line near you at findahelpline.com) without stopping the story.
+- **Honesty about AI.** An AI label on every story and call, and regular reminders.
+- **Reports and takedowns.** Report a user; a public takedown form feeds a 48-hour admin
+  queue; the content policy and a safety page are public.
+- **Fair use of one GPU.** Per-account rate limits keep it responsive for everyone.
+
+---
+
+## 12. Accounts and the admin
+
+- **Invite-only.** Testers join with an invite code. Each account's stories,
+  characters, pictures, voices and memories are kept apart from everyone else's.
+- **The Admin dashboard** (Admin in the sidebar, for the owner): **Safety** (age
+  reviews, refused image requests, takedown requests), **Testers** (approve explicit
+  stories, suspend, reset a password), **Invite codes**, **Messages**, **Shared cards**
+  from the Community, and **User reports**.
+- When something breaks, testers see plain words ("the storyteller is offline right
+  now"); the admin sees what to fix.
+
+---
+
+## 13. Under the hood
+
+| Part | What it is |
 |---|---|
-| **Your Stories** | Every saved conversation/roleplay you've started. Click to resume. |
-| **Characters** | The AI personalities you can roleplay with (yours + any you've made/cloned). |
-| **Personas** | Who *you* are in a story — a reusable description of your own character. |
-| **Worlds** | The settings/lore (called "lorebooks"): the rules, places, history, and NPCs of a universe. Keyword "entries" get fed to the AI automatically when they come up. |
-| **Items** | Objects that exist in a world or story (a weapon, a gadget, a keepsake). Can be grouped into collections. |
-| **Groups** | Social groups / factions / parties — sets of characters that belong together. |
-| **Places** | Locations the AI keeps geographically and atmospherically consistent. |
-| **Local AI** | A live status readout of the connection to the AI model (connected / connecting / offline). |
-
-There's also a **🌐 Community** button (browse & clone story cards other players
-have shared) and a **Quick starts** picker (one-click ready-made scenarios).
-
-> **A note on density:** because a user accumulates content across *eight* library
-> sections, the sidebar fills up fast. The test account is deliberately loaded up so
-> you can see it in its "lived-in," cluttered state — that's a key thing to critique.
-
-### The chat / story screen
-The main stage. It shows the conversation as a stream of messages. Per reply the
-user can:
-
-- **Regenerate** ("swipe") to get an alternative take, and page between takes.
-- **Edit** any message (theirs or the AI's).
-- **Branch** the story to explore a different path without losing the original.
-- Open side panels for **items in this story** (the scene's inventory) and
-  **places in this story** (locations the AI should keep consistent).
-- Set an **Author's Note** — a steering instruction injected near the end of the
-  context ("keep the tone tense," "it's raining").
-
-### Settings
-Theme/appearance, background image, whether to use the server's cloned voices, and
-other per-user preferences.
-
----
-
-## 4. The building blocks, defined
-
-- **Character** — name, description, personality, scenario, a greeting (the opening
-  message), example dialogue, and optional avatar + voice. This is the "cartridge"
-  you load into a story.
-- **World / Lorebook** — the setting. Has freeform setting/rules/NPC text *plus*
-  keyword **entries**: little facts that are injected into the AI's context only
-  when a relevant keyword shows up, so the world stays consistent without wasting
-  the AI's attention.
-- **Persona** — a saved description of the player's own character, so you don't
-  re-explain who you are every story.
-- **Items / Groups / Places** — reusable world-building objects that can be
-  attached to a story so the AI treats them as real and keeps them consistent.
-- **Quick start (Starter)** — a curated, one-click scenario that instantly creates a
-  character + world + items + persona + a fresh story. The fastest way to go from
-  empty to playing. (There are 11, spanning romance, mystery, sci-fi, fantasy,
-  horror, cyberpunk, superhero, and more.)
-- **Community card** — a character (+ its world + items) a user has published for
-  others to **clone** into their own account.
-
----
-
-## 5. The clever bits under the hood (they shape the UX)
-
-- **Objectives.** The AI can track in-story goals ("find the diamond," "earn the
-  captain's trust") and knows when they're met.
-- **Relationship tracking.** The evolving state between the player and a character
-  is kept and fed back in, so rapport (or hostility) carries forward.
-- **Cloned voices (text-to-speech).** Any reply can be read aloud in a *cloned*
-  voice. Users upload a short reference clip once, name it, and reuse it from a
-  **voice library** — pick a voice per character, or set a default. Runs on the same
-  private GPU as the AI.
-- **Appearance / backgrounds.** Theming and per-story background images.
-- **Backup.** A user can download everything they own (characters, stories, worlds,
-  personas, media) as a single zip.
-
----
-
-## 6. Memory & your world knowledge base (the part that makes it feel alive)
-
-LANTERN's answer to "the AI just forgets everything" is a four-layer memory system.
-It's background plumbing — not something to redesign — but it explains several things
-you'll see in the UI (the **Worlds** section, the **World memory** settings, and the
-**Re-index** and **🌌 Export world** buttons), so here's the shape of it.
-
-**Layer 1 — the live window.** The most recent messages are always sent to the AI
-verbatim, as in any chat.
-
-**Layer 2 — persistent memory (the facts it keeps).** This is the one you asked
-about: LANTERN keeps a curated bank of short, durable facts — names, appearance,
-preferences, relationships, promises, secrets, big decisions. There are two kinds:
-**story memories** (tied to the current story) and **character memories, which travel
-with a character across *every* story you play with them — so a character genuinely
-remembers you from one chat to the next**, not just within a single session. They're
-built two ways: the user can add, edit and **pin** facts by hand (pinned ones are
-never dropped), and the AI **auto-captures** new durable facts on its own every few
-turns. Unlike the recall systems below (which fetch old text on demand), these facts
-are short and *always* kept in context — the character's standing knowledge of you
-and the world. They live inside the story/character itself, so they ride along in
-exports and backups.
-
-**Layer 3 — semantic recall within a story (RAG).** Older messages and running
-summaries are turned into mathematical "fingerprints" (embeddings) by a local model
-and saved next to the story. Each turn, the app finds the handful of *past moments
-most relevant to what's happening right now* — even if they were worded completely
-differently — and slips them back into context as "[Relevant earlier moments]." So a
-500-message story can still call back to something from message 12. It's automatic
-and always on; there's nothing for the user to manage.
-
-**Layer 4 — your Obsidian world, read in as memory.** This is the distinctive one.
-The layers above are tied to a story or a character; this one is a whole *world
-knowledge base* the AI draws from:
-
-- **Play flows OUT into an Obsidian vault.** A session can be saved as a clean
-  Markdown "chapter," and an entire world can be exported as a self-contained "solar
-  system" of notes — characters, lore, places, chapters — with a `_Galaxy.md` index
-  linking every world. In Obsidian's graph view each world clusters into its own
-  little galaxy you can browse and curate.
-- **The vault is read BACK IN as live memory.** The same local embedder indexes every
-  note in the vault, and during play the AI pulls in the most relevant passages as
-  "[From your world notes]." Edit a character's note in Obsidian and the AI "knows"
-  the change the next scene.
-- So it's **bidirectional**: the server writes worlds out, you curate them in
-  Obsidian, and your edits feed straight back in as memory.
-
-**Where the NAS fits.** In the hosted setup the Obsidian vault lives on a **NAS** —
-always-on storage that holds the durable, canonical copy of the whole knowledge base.
-**Syncthing** keeps the NAS copy and the live server's copy mirrored over the private
-**Tailscale** network, which means:
-
-- You can open the vault in Obsidian from any device, edit the world, and the change
-  syncs to the server and re-indexes into memory.
-- Everything the server generates (chapters, world exports) syncs back to the NAS, so
-  it's stored safely off the ephemeral server and kept in one place.
-- In multi-tenant mode each player's worlds live in their own prefixed folder, so one
-  tester's world memory never bleeds into another's.
-
-**It all stays private.** The embeddings are produced by a local model on the same
-hardware as the main AI — world notes and story history aren't sent to any
-third-party service.
-
----
-
-## 7. Accounts & safety
-
-- **Invite-only signup.** No open registration; you need an invite code. Each user's
-  data is fully **isolated** from everyone else's.
-- **Mature-content gate.** LANTERN is an 18+ platform, but mature content is gated:
-  it's filtered out for an account **unless an admin has enabled it** for that
-  account. (So this reviewer account is SFW by default — good, it keeps the review
-  about the interface, not the content.)
-- **Rate limiting.** Per-user message limits protect the single shared GPU.
-- **Admin dashboard.** The owner can manage users, invites, the content gate,
-  contact messages, and shared community cards.
-- **Absolute line:** sexual content involving minors is categorically forbidden and
-  designed out at every level. Not negotiable, not a setting.
-
----
-
-## 8. Under the hood, briefly (for context)
-
-- **Backend:** Python (FastAPI). **Frontend:** a hand-written vanilla-JavaScript
-  single-page app (no React/framework). **Storage:** per-user JSON files.
-- **AI model:** a self-hosted 32B roleplay model on a dedicated GPU server, reached
-  privately over a VPN — not a third-party cloud API.
-- **Voice:** a local voice-cloning model on the same GPU.
-- **Memory & sync:** a local embedding model turns stories and vault notes into
-  vectors (saved as lightweight sidecar files); curated persistent memories live
-  right inside each story and character file; the Obsidian vault is mirrored between
-  a NAS and the live server with Syncthing over the private network (§6).
-
-The hand-rolled frontend matters for your review: there's no component library
-imposing structure, so the information architecture, spacing, and interaction
-patterns are all bespoke and open to redesign.
-
----
-
-## 9. What I'd love your eyes on
-
-The branding/logo is **not** up for change — this is about **layout, structure, and
-UX**. Specifically:
-
-1. **The sidebar.** Eight stacked library sections get dense fast. Is this the right
-   information architecture? Should some be merged, nested, tabbed, searchable, or
-   demoted? How should it behave on mobile?
-2. **First-run / empty states.** What does a brand-new user (empty libraries) see,
-   and does the Hub guide them to a first story quickly enough?
-3. **The chat screen.** Discoverability of regenerate / edit / branch / author's
-   note / item & place panels — are they findable, or buried?
-4. **Navigation & hierarchy.** Moving between the Hub, a library, and an active
-   story — is it obvious where you are and how to get back?
-5. **Density & focus.** Where is the screen doing too much at once, and what should
-   recede?
-6. **Mobile.** The whole thing needs to feel native-good on a phone.
-
-Concrete redlines, wireframes, or a prioritized "fix these first" list are more
-useful here than a full visual restyle.
+| **The web server** | An always-on rented server (VPS). Python (FastAPI) with a hand-written JavaScript app; data in an SQLite database; HTTPS through Caddy. |
+| **The GPU server** | A rented RunPod machine with an NVIDIA A6000 (48 GB). It runs the 32B roleplay model `my-roleplayer` (Ollama), the voices (Chatterbox) plus hearing for calls (Whisper), and the painter (Stable Diffusion SDXL-Turbo). |
+| **The private link** | Tailscale joins the two over a private network. Nothing on the GPU server is open to the internet. |
+| **Notes and memory** | The Obsidian vault is mirrored between the web server and a NAS with Syncthing. |
+| **Staying up** | A watchdog on the GPU server restarts anything that stops, and brings everything back by itself after the machine restarts. On the web server, a health check restarts the app if it ever stops answering, and the system restarts it after any crash. |
+| **Testing** | About 1,100 automated server checks and 176 browser checks run on every change, including a full voice call with a stand-in microphone. |

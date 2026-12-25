@@ -4,6 +4,18 @@ LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod, reac
 Tailscale (pod node `lantern-pod` = 100.109.84.121; /etc/lantern.env OLLAMA_URL / RP_TTS_URL / RP_IMG_URL
 point at :11434 / :5005 / :5006 there), built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## Updated 2026-12-25 — "HOW LANTERN WORKS" GUIDE REWRITTEN (docs only; nothing to deploy for it)
+docs/HOW_LANTERN_WORKS.md is now a current, general player guide (13 sections: what it is, core loop, good to
+know, finding your way around, a story up close, making characters and worlds, voices + calls, check-ins + push,
+memory, Preferences, safety, accounts + admin, under the hood); the old reviewer-only section is gone.
+docs/HOW_LANTERN_WORKS.pdf (7 pages) is built from it by `python scripts/build_guide_pdf.py` (markdown package +
+Playwright; the app's Google fonts, falling back to installed ones offline). Screenshots in docs/img/guide-*.jpg
+come from `python scripts/guide_screenshots.py` (a throwaway app on the browser test's stand-in model; phone and
+call shots on an emulated iPhone 13 with the stand-in mic). Edit the markdown, then rebuild the PDF. It describes
+voice calls, so it matches the site once voice calls are deployed.
+Also found while photographing: pop-up messages during a call covered Mute/End on phones → `body.in-call .toast`
+now shows at the top (static/style.css; a pull is enough, the ?v= stamp is per request).
+
 ## Shipped 2026-12-25 — VOICE CALLS (NOT deployed yet: VPS pull + restart, then on the pod `pod_watchdog.sh restart tts`)
 Talk to a character out loud. Phone button in the chat header (single-character stories; shown when
 /api/tts/status says `calls`, i.e. RP_TTS_URL (or RP_STT_URL) is set, and the browser has getUserMedia +
