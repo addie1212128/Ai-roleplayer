@@ -19,6 +19,17 @@ Owner decisions still open:
   experiences with user-generated content, so a Patreon for LANTERN risks removal. Ko-fi (NSFW is a label, AI
   not banned) is the closest fit on paper, paying out via Stripe rather than PayPal; check their guidelines first.
   To turn it on: append `LANTERN_SUPPORT_URL=https://…` to /etc/lantern.env and restart lantern.
+  UPDATE 2026-12-27: the owner went with Patreon anyway: page "Lantern", patreon.com/The_Lantern_ (not yet
+  published when last seen). Tiers drafted with pure-support perks only (dev logs, polls, name in thanks, VRM
+  avatar commission discounts; never anything that unlocks LANTERN): Candle $5, Lantern Keeper $10, (optional
+  Hearth $15), Bonfire $20, Lighthouse $30. Cover images (460×200): docs/patreon/, made by
+  `node scripts/patreon_covers.js` (Playwright; @2x copies are gitignored, the script remakes them).
+  WARNING: the owner had typed playlantern.world into Patreon's Custom domain. Its DNS records would point the
+  site's domain at Patreon and take LANTERN (and the pod's script downloads) down. Told them to remove it; a
+  subdomain like support.playlantern.world is the safe way if they want one.
+  Switch-on command (after publishing; the blank echo guards a missing final newline in the env file):
+  sudo -u lantern git -C /opt/lantern pull --ff-only && echo >> /etc/lantern.env &&
+  echo LANTERN_SUPPORT_URL=https://www.patreon.com/The_Lantern_ >> /etc/lantern.env && systemctl restart lantern
 - The repo is PUBLIC: the old PayPal handle (the owner's name) is still in git history, and the owner's own
   commits carry their personal Gmail as author. Fix = make the repo private (needs a VPS deploy key first, since
   the VPS pulls anonymously) or rewrite history (force-push; owner's explicit OK needed). Not done.
