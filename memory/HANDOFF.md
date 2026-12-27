@@ -4,6 +4,25 @@ LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod, reac
 Tailscale (pod node `lantern-pod` = 100.109.84.121; /etc/lantern.env OLLAMA_URL / RP_TTS_URL / RP_IMG_URL
 point at :11434 / :5005 / :5006 there), built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## Shipped 2026-12-27 — SUPPORT PAGE: NO MORE PERSONAL PAYPAL (deploy: VPS pull + restart)
+The owner's PayPal.me link showed their real name. Removed it everywhere: /donate no longer has PayPal amount
+buttons, the custom box or the QR image (static/paypal-qr.png deleted). The page now links wherever
+`LANTERN_SUPPORT_URL` (in /etc/lantern.env) points — one "Support LANTERN on <site> →" button, the site named
+from the address (Patreon, Ko-fi, SubscribeStar, Buy Me a Coffee, Liberapay, Open Collective, GitHub Sponsors,
+PayPal; else the host; `LANTERN_SUPPORT_LABEL` overrides). Only http(s) addresses count; it's HTML-escaped.
+Unset (the default now): the page says "Donations are paused for now", and /api/me's `support: false` hides the
+Preferences Support row (#set-support, hidden in the HTML until the app shows it) and the ⌘K entry. Footers on
+help/contact/terms still link /donate. sw.js cache → lantern-v2 so devices drop offline copies of the old page.
+Tests: selftest test_support_page (13), browser "no Support button while donations aren't set up".
+Owner decisions still open:
+- Where donations go. Patreon's AI policy for adult creators bans AI-driven 18+ chatbots / "virtual girlfriend"
+  experiences with user-generated content, so a Patreon for LANTERN risks removal. Ko-fi (NSFW is a label, AI
+  not banned) is the closest fit on paper, paying out via Stripe rather than PayPal; check their guidelines first.
+  To turn it on: append `LANTERN_SUPPORT_URL=https://…` to /etc/lantern.env and restart lantern.
+- The repo is PUBLIC: the old PayPal handle (the owner's name) is still in git history, and the owner's own
+  commits carry their personal Gmail as author. Fix = make the repo private (needs a VPS deploy key first, since
+  the VPS pulls anonymously) or rewrite history (force-push; owner's explicit OK needed). Not done.
+
 ## Updated 2026-12-25 — "HOW LANTERN WORKS" GUIDE REWRITTEN (docs only; nothing to deploy for it)
 docs/HOW_LANTERN_WORKS.md is now a current, general player guide (13 sections: what it is, core loop, good to
 know, finding your way around, a story up close, making characters and worlds, voices + calls, check-ins + push,

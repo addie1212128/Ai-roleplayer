@@ -728,6 +728,8 @@ def main():
 
         # ---- Preferences: theme, palettes, data, shortcuts ---------------------------------
         nav(page, "preferences")
+        check("UI: no Support button while donations aren't set up",
+              page.evaluate("document.querySelector('#set-support').classList.contains('hidden') && !state.supportOn"))
         page.click('.prefs-nav [data-jump="appearance"]')
         page.click('#prefs-theme [data-theme-opt="light"]')
         check("UI: theme picker applies light", page.evaluate("document.documentElement.getAttribute('data-theme')") == "light")

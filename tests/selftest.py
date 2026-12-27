@@ -5340,6 +5340,56 @@ def test_voice_calls():
             os.environ["LANTERN_ACCOUNTS"] = acc0
 
 
+def test_support_page():
+    """The Support page holds nothing personal: it links wherever LANTERN_SUPPORT_URL points
+    (Patreon, Ko-fi, SubscribeStar…) and, unset, says donations are paused while the app hides
+    its Support buttons."""
+    import app.main as main
+    from fastapi.testclient import TestClient
+    saved = {k: os.environ.get(k) for k in ("LANTERN_SUPPORT_URL", "LANTERN_SUPPORT_LABEL", "LANTERN_ACCOUNTS")}
+    try:
+        os.environ["LANTERN_ACCOUNTS"] = ""
+        os.environ.pop("LANTERN_SUPPORT_LABEL", None)
+        c = TestClient(main.app)
+        os.environ["LANTERN_SUPPORT_URL"] = ""
+        r = c.get("/donate")
+        check("support: unset, the page says donations are paused",
+              r.status_code == 200 and "Donations are paused" in r.text and 'class="support-btn"' not in r.text)
+        check("support: no PayPal link, picture or {{placeholder}} on the page",
+              "paypal" not in r.text.lower() and "<img" not in r.text and "{{" not in r.text)
+        check("support: the old PayPal QR image is gone", c.get("/static/paypal-qr.png").status_code == 404)
+        check("support: unset, /api/me says so (the app hides its Support buttons)",
+              c.get("/api/me").json().get("support") is False)
+        os.environ["LANTERN_SUPPORT_URL"] = "https://www.patreon.com/lantern"
+        r = c.get("/donate")
+        check("support: set, one button to that page, named after the site",
+              r.text.count('class="support-btn"') == 1 and 'href="https://www.patreon.com/lantern"' in r.text and "Support LANTERN on Patreon" in r.text
+              and "Donations are paused" not in r.text and "{{" not in r.text)
+        check("support: set, /api/me says so", c.get("/api/me").json().get("support") is True)
+        for url, name in (("https://ko-fi.com/lantern", "Ko-fi"), ("https://subscribestar.adult/lantern", "SubscribeStar"),
+                          ("https://tips.example.org/lantern", "tips.example.org")):
+            os.environ["LANTERN_SUPPORT_URL"] = url
+            check(f"support: {url} is called {name}", f"Support LANTERN on {name} " in c.get("/donate").text)
+        os.environ["LANTERN_SUPPORT_LABEL"] = "our tip jar"
+        check("support: the name can be set by hand", "Support LANTERN on our tip jar " in c.get("/donate").text)
+        os.environ.pop("LANTERN_SUPPORT_LABEL", None)
+        os.environ["LANTERN_SUPPORT_URL"] = 'https://example.org/a"onmouseover="alert(1)'
+        r = c.get("/donate")
+        check("support: the address is escaped on the page",
+              'onmouseover="alert' not in r.text and "&quot;onmouseover=&quot;" in r.text)
+        for bad in ("javascript:alert(1)", "example.org/no-scheme", "ftp://example.org/x", "https:///nohost",
+                    "https://example.org/a b"):
+            os.environ["LANTERN_SUPPORT_URL"] = bad
+            check(f"support: not a web address ({bad}), so treated as unset",
+                  "Donations are paused" in c.get("/donate").text and c.get("/api/me").json().get("support") is False)
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
 def main():
     print("Running AI Roleplayer backend self-test...\n")
     for fn in [test_samplers, test_strip_think, test_substitute, test_examples,
@@ -5356,7 +5406,7 @@ def main():
                test_integration, test_step5, test_accounts, test_social, test_images, test_safety_floor,
                test_step5_accounts, test_step6_art, test_minor_signal, test_creator, test_house_style,
                test_importers, test_better_covers, test_checkins, test_push, test_offline_wording,
-               test_health_check, test_pod_watchdog_boot, test_voice_calls]:
+               test_health_check, test_pod_watchdog_boot, test_voice_calls, test_support_page]:
         try:
             fn()
         except Exception as e:

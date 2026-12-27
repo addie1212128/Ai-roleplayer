@@ -2,7 +2,7 @@
    Safe by design: /api/* is never cached; app.js/style.css carry a ?v= cache-bust
    so a new release is a new URL (never a stale script); navigations are
    network-first so the live app always wins when online. */
-const CACHE = "lantern-v1";
+const CACHE = "lantern-v2";   // v2: drops copies of the old PayPal support page
 const SHELL = [
   "/static/media/icon-192.png",
   "/static/media/icon-512.png",

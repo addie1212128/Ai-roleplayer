@@ -16,6 +16,7 @@ import binascii
 import copy
 import faulthandler
 import hashlib
+import html as _html
 import io
 import json
 import os
@@ -27,7 +28,7 @@ import zipfile
 from collections import Counter
 from pathlib import Path
 from typing import List, Optional
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
@@ -1005,6 +1006,7 @@ async def api_me(request: Request):
     locked = bool(user) and auth.session_locked(request.cookies.get(auth.COOKIE), user, touch=False)
     return {"accounts": auth.accounts_enabled(),
             "needs_admin": bool(os.environ.get("LANTERN_ADMIN", "").strip()),
+            "support": bool(support_link()[0]),       # a "Support LANTERN" page is set up
             # A locked session learns only that it's locked — not whose it is.
             "user": None if locked else auth.public_user(user),
             "lock": dict(lock, locked=locked)}
@@ -5447,10 +5449,43 @@ async def help_page():
     return FileResponse(STATIC / "help.html")
 
 
+# Where "Support LANTERN" sends people: a Patreon / Ko-fi / SubscribeStar… page, set by the
+# operator as LANTERN_SUPPORT_URL in /etc/lantern.env (optional LANTERN_SUPPORT_LABEL names it).
+# Unset, the page says donations are paused and the app hides its Support buttons. Nothing
+# personal lives in the code.
+_SUPPORT_NAMES = (("patreon.com", "Patreon"), ("ko-fi.com", "Ko-fi"), ("subscribestar", "SubscribeStar"),
+                  ("buymeacoffee.com", "Buy Me a Coffee"), ("liberapay.com", "Liberapay"),
+                  ("opencollective.com", "Open Collective"), ("github.com/sponsors", "GitHub Sponsors"),
+                  ("paypal.", "PayPal"))
+
+
+def support_link() -> tuple[str, str]:
+    """(url, label) for the support page, or ("", "") when none is set or it isn't a web address."""
+    url = os.environ.get("LANTERN_SUPPORT_URL", "").strip()
+    try:
+        u = urlsplit(url)
+        host = (u.hostname or "").lower()
+    except ValueError:
+        return "", ""
+    if u.scheme not in ("https", "http") or not host or any(ch.isspace() for ch in url):
+        return "", ""
+    label = " ".join(os.environ.get("LANTERN_SUPPORT_LABEL", "").split())[:40]
+    if not label:
+        where = host + u.path.lower()
+        label = next((name for key, name in _SUPPORT_NAMES if key in where), host.removeprefix("www."))
+    return url, label
+
+
 @app.get("/donate")
 async def donate_page():
-    # Standalone "support LANTERN" page (PayPal tip links).
-    return FileResponse(STATIC / "donate.html")
+    # Standalone "Support LANTERN" page: one button to the configured page, or a "paused" note.
+    page = (STATIC / "donate.html").read_text(encoding="utf-8")
+    url, label = support_link()
+    drop = "off" if url else "on"
+    page = re.sub(rf"<!--support-{drop}-->.*?<!--/support-{drop}-->", "", page, flags=re.S)
+    page = (page.replace("{{SUPPORT_URL}}", _html.escape(url, quote=True))
+                .replace("{{SUPPORT_LABEL}}", _html.escape(label)))
+    return Response(page, media_type="text/html; charset=utf-8", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/terms")

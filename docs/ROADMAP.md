@@ -4,8 +4,9 @@ Owner's working list. Most recent on top.
 
 ## Up next (set 2026-12-03, bedtime brain-dump)
 
-1. **Donation page → PayPal.** A simple "Support LANTERN" page/button linking to the
-   owner's PayPal (a PayPal.me link or donate button). Surface it from the hub/footer.
+1. **Donation page.** A simple "Support LANTERN" page/button, surfaced from Preferences, ⌘K and
+   the page footers. (Done; since 2026-12-27 it links wherever `LANTERN_SUPPORT_URL` points
+   — no personal PayPal — and says donations are paused when that isn't set.)
 
 2. **User agreement.** A Terms / User Agreement for LANTERN shown to testers — e.g. an
    "I agree" checkbox at signup plus a readable `/terms` page.

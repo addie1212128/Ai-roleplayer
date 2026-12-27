@@ -6080,8 +6080,8 @@ function _cmdkActions() {
     { icon: "⌨️", title: "Keyboard shortcuts", sub: "Help", run: () => showShortcuts() },
     { icon: "❓", title: "Help & guide", sub: "Help", run: () => window.open("/help", "_blank", "noopener") },
     { icon: "🛡️", title: "Safety & support", sub: "Help", run: () => window.open("/safety", "_blank", "noopener") },
-    { icon: "💜", title: "Support LANTERN", sub: "Help", run: () => window.open("/donate", "_blank", "noopener") },
   ];
+  if (state.supportOn) A.push({ icon: "💜", title: "Support LANTERN", sub: "Help", run: () => window.open("/donate", "_blank", "noopener") });
   if (state.imagesEnabled) A.splice(8, 0, { icon: "🖼️", title: "Images", sub: "Go to", run: go("#/images") });
   if (state.accounts && state.me) {
     A.push({ icon: "👤", title: "Your profile", sub: "Account", run: () => openProfile() });
@@ -8004,6 +8004,8 @@ async function ensureAuth() {
   let me;
   try { me = await api.me(); } catch { me = { accounts: false, user: null }; }
   state.accounts = !!me.accounts;
+  state.supportOn = !!me.support;          // a "Support LANTERN" page is set up on the server
+  const supRow = $("#set-support"); if (supRow) supRow.classList.toggle("hidden", !state.supportOn);
   state.lock = me.lock || null;
   if (me.lock && me.lock.locked) {            // locked: only the PIN screen until it's entered
     state.me = null; _needsBoot = true;
