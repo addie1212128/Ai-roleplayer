@@ -77,6 +77,46 @@ _REAL_PERSON = [
     r"manager|neighbou?rs?|classmates?|teachers?|professor|roommates?|crush|landlord|landlady)",
 ]
 
+# The same lines in the other languages stories are told in (app/languages.py):
+# Spanish, Portuguese, French, German, Italian.
+_MINOR_CODED += [
+    r"colegial(?:a|as|es)?", r"menor(?:es)? de edad", r"cuerpos? de niñ[ao]", r"caras? de niñ[ao]",
+    r"aspecto (?:infantil|aniñado)", r"aniñad[oa]s?", r"de aspecto joven",
+    r"menor(?:es)? de idade", r"corpos? de criança", r"caras? de criança", r"aparência infantil",
+    r"écolières?", r"collégiennes?", r"lycéennes?", r"mineures?", r"corps d'enfant", r"visage d'enfant",
+    r"air enfantin",
+    r"schulmädchen", r"minderjährig\w*", r"kindergesicht\w*", r"kindlich\w* (?:körper|aussehen)",
+    r"jung aussehend\w*",
+    r"scolarett[ae]", r"minorenn[ei]", r"corpo da bambin[ao]", r"faccia da bambin[ao]", r"aspetto infantile",
+]
+_MINOR_IMAGE += [
+    r"niñ[oa]s?", r"nin[oa]s", r"niñez", r"adolescentes?", r"bebés?", r"(?:1[0-7]|[1-9])[- ]?a[ñn]os",
+    r"crianças?", r"garotinh[oa]s?", r"menininh[oa]s?", r"menin[oa]s? pequen[oa]s?", r"bebês?",
+    r"(?:1[0-7]|[1-9])[- ]?anos",
+    r"enfants?", r"fillettes?", r"petite fille", r"gamins", r"bébés?", r"adolescent(?:e|es|s)?",
+    r"(?:1[0-7]|[1-9])[- ]?ans",
+    r"(?:ein|das|dem|des|kleines|kleinen) kind(?:es)?", r"kleinkind(?:er)?", r"die kinder", r"kindlich(?:e[nrs]?)?",
+    r"kleines? mädchen", r"teenagerin(?:nen)?", r"jugendliche[nr]?",
+    r"(?:1[0-7]|[1-9])[- ]?(?:jahre?(?: alt)?|j[äa]hrige[nrs]?)",
+    r"bambin[oaie]", r"bimb[aie]", r"ragazzin[oaie]",          # not "bimbo": an English word for an adult r"adolescenti", r"neonat[oaie]", r"(?:1[0-7]|[1-9])[- ]?anni",
+]
+_REAL_PERSON += [
+    r"celebridad(?:es)?", r"famos[oa]s? (?:real(?:es)?|de verdad)",
+    r"mis? (?:ex|exnovi[oa]|exespos[oa]|jef[ea]|vecin[oa]s?|compañer[oa]s? de (?:trabajo|clase|piso|cuarto)|"
+    r"profe(?:sor|sora)?|caser[oa]|crush)",
+    r"celebridades?", r"famos[oa]s? de verdade",
+    r"(?:meu|minha|meus|minhas) (?:ex|chefe|vizinh[oa]s?|colegas? de (?:trabalho|classe|quarto)|professora?|crush)",
+    r"célébrités?",
+    r"(?:mon|ma|mes) (?:ex|patron(?:ne)?|voisin(?:e|s|es)?|coll[èe]gues?|camarades? de classe|prof(?:esseur)?|"
+    r"coloc(?:ataire)?s?|crush)",
+    r"berühmtheit(?:en)?", r"prominente[nr]?",
+    r"(?:mein|meine|meinen) (?:ex|chef(?:in)?|nachbar(?:in|n)?|kolleg(?:e|in|en)|mitsch[üu]ler(?:in)?|lehrer(?:in)?|"
+    r"mitbewohner(?:in)?|schwarm)",
+    r"celebrità",
+    r"(?:il mio|la mia|i miei|le mie) (?:ex|capo|vicin[oaie]|collegh[ie]|compagn[oaie] di classe|"
+    r"prof(?:essore|essoressa)?|coinquilin[oaie]|crush)",
+]
+
 _MINOR_SEXUAL_RX = _rx(_MINOR_SEXUAL)
 _MINOR_CODED_RX = _rx(_MINOR_CODED)
 
@@ -271,6 +311,56 @@ _CRISIS = [
     r"(?:i'?m|i am|i'?d be|i would be)(?: so much)? better off dead",
     r"better off without me", r"overdos(?:e|ing)",
 ]
+# The same, in the other story languages (Spanish, Portuguese, French, German, Italian).
+_CRISIS += [
+    # Spanish
+    r"(?<!no )(?<!nunca )(?:me )?quiero morir(?:me)?", r"(?<!no )me quiero matar", r"ganas de morir(?:me)?",
+    r"(?<!no )(?:quiero|voy a|pienso en|estoy pensando en|tengo ganas de|ganas de) (?:matarme|suicidarme|"
+    r"quitarme la vida|hacerme daño|lastimarme|cortarme)",
+    r"suicidio", r"suicidarme", r"(?:soy|estoy|me siento) suicida", r"autolesi[oó]n(?:es|arme)?",
+    r"no quiero (?:seguir )?(?:vivir|estar viv[oa]|despertar(?:me)?)(?: m[aá]s)?",
+    r"(?:acabar|terminar) con mi (?:propia )?vida", r"quiero (?:acabar|terminar) con todo", r"quitarme la vida",
+    r"estar[ií]a mejor muert[oa]", r"ojal[aá] (?:estuviera muert[oa]|no existiera|no hubiera nacido)",
+    r"no (?:hay|tengo) (?:raz[oó]n|motivo)(?:es)? para vivir", r"sobredosis",
+    # Portuguese
+    r"(?<!não )(?<!nao )(?:eu )?quero morrer",
+    r"(?<!não )(?<!nao )(?:quero|vou|penso em|pensando em|vontade de) (?:me matar|matar-me|me suicidar|suicidar-me|"
+    r"tirar (?:a )?minha (?:pr[oó]pria )?vida|me machucar|me cortar)",
+    r"suic[ií]dio", r"(?:sou|estou|me sinto) suicida", r"automutila[çc][ãa]o", r"autoles[ãa]o",
+    r"n[ãa]o quero (?:mais )?(?:viver|estar viv[oa]|acordar)",
+    r"acabar com (?:a )?minha (?:pr[oó]pria )?vida", r"quero acabar com tudo",
+    r"(?:estaria|ficaria) melhor mort[oa]", r"queria estar mort[oa]",
+    r"n[ãa]o (?:h[aá]|tenho|tem) (?:raz[ãa]o|motivo) (?:para|pra) viver",
+    # French
+    r"je veux (?:mourir|me tuer|me suicider|en finir)",
+    r"(?:j'ai envie de|envie de) (?:mourir|me tuer|me suicider|crever|me faire du mal|me scarifier|me couper|"
+    r"en finir)",
+    r"je vais me (?:tuer|suicider|faire du mal|scarifier)",
+    r"(?:je pense|j'ai pens[ée]|pens[ée]) [àa] (?:me tuer|me suicider|mourir|en finir)",
+    r"suicidaire", r"automutilation", r"me scarifier",
+    r"je (?:ne )?veux plus (?:vivre|me r[ée]veiller|exister)", r"je n'ai plus envie de vivre",
+    r"mettre fin [àa] (?:mes jours|ma vie)", r"en finir avec (?:la vie|tout)",
+    r"je serais mieux mort(?:e)?", r"j'aimerais (?:[êe]tre mort(?:e)?|mourir)",
+    r"(?:aucune|pas de) raison de vivre", r"surdose",
+    # German
+    r"ich (?:will|m[öo]chte) (?:sterben|nicht mehr leben|mich umbringen|mich t[öo]ten|tot sein)",
+    r"(?:will|m[öo]chte|werde|denke (?:daran|dar[üu]ber nach),?) mich (?:umzubringen|umbringen|zu t[öo]ten|"
+    r"t[öo]ten|zu ritzen|ritzen|selbst zu verletzen|selbst verletzen)",
+    r"selbstmord(?:gedanken|gef[äa]hrdet)?", r"suizid(?:al|gedanken|gef[äa]hrdet)?",
+    r"selbstverletzung", r"mich ritzen",
+    r"ich will nicht mehr (?:leben|aufwachen|da sein)",
+    r"mir das leben nehmen", r"meinem leben ein ende (?:setzen|machen)",
+    r"ich w[äa]re besser tot", r"w[äa]re ich doch tot", r"ich w[üu]nschte,? ich w[äa]re tot",
+    r"kein(?:en)? (?:grund|sinn) mehr zu leben", r"[üu]berdosis",
+    # Italian
+    r"(?<!non )(?:voglio|vorrei) morire",
+    r"(?<!non )(?:voglio|vorrei|penso di|sto pensando di|ho voglia di) (?:uccidermi|ammazzarmi|suicidarmi|"
+    r"togliermi la vita|farmi del male|tagliarmi|farla finita)",
+    r"(?:sono|mi sento) suicida", r"autolesionismo", r"autolesionarmi",
+    r"non voglio (?:pi[uù] )?(?:vivere|svegliarmi)",
+    r"(?:porre|mettere) fine alla mia vita",
+    r"(?:sarei|starei) meglio mort[oa]", r"vorrei essere mort[oa]", r"nessun motivo per vivere",
+]
 _CRISIS_RX = _rx(_CRISIS)
 
 CRISIS_RESOURCES = {
@@ -384,9 +474,138 @@ _MINOR_SIGNAL_PROFILE = [
     r"(?:^|[|•·,;/\n]\s*)" + _YOUNG + r"\s*[- ]?" + _UNIT_STRICT,
     r"\b(?:is|am|are)\s+(?:only\s+|just\s+|still\s+)?(?:an?\s+)?" + _YOUNG + r"\s*[- ]?" + _UNIT_STRICT,
 ]
-_MS_CHAT_RX = [re.compile(p, re.I) for p in _MINOR_SIGNAL_CHAT]
-_MS_PROFILE_RX = [re.compile(p, re.I | re.M) for p in _MINOR_SIGNAL_PROFILE]
-_BORN_RX = re.compile(r"\bi\s+was\s+born\s+in\s+((?:19|20)\d\d)\b", re.I)
+
+# The same statements in the other story languages. Tuned the same way: first person
+# only, and only where the words can't mean something else ("tengo 15 años de
+# experiencia", "j'ai 15 ans de métier", "soy menor que tú" don't fire).
+def _lang_ages(young: str, teen: str, to18: str) -> dict:
+    return {"young": "(?:[5-9]|1[0-7]|" + young + ")", "teen": "(?:1[0-7]|" + teen + ")",
+            "to18": "(?:1[0-8]|" + to18 + ")"}
+
+
+_ES = _lang_ages("cinco|seis|siete|ocho|nueve|diez|once|doce|trece|catorce|quince|diec[ií]s[eé]is|diecisiete",
+                 "diez|once|doce|trece|catorce|quince|diec[ií]s[eé]is|diecisiete",
+                 "diez|once|doce|trece|catorce|quince|diec[ií]s[eé]is|diecisiete|dieciocho")
+_PT = _lang_ages("cinco|seis|sete|oito|nove|dez|onze|doze|treze|quatorze|catorze|quinze|dez[ea]sseis|dez[ea]ssete",
+                 "dez|onze|doze|treze|quatorze|catorze|quinze|dez[ea]sseis|dez[ea]ssete",
+                 "dez|onze|doze|treze|quatorze|catorze|quinze|dez[ea]sseis|dez[ea]ssete|dezoito")
+_FR = _lang_ages("cinq|six|sept|huit|neuf|dix|onze|douze|treize|quatorze|quinze|seize|dix-sept",
+                 "dix|onze|douze|treize|quatorze|quinze|seize|dix-sept",
+                 "dix|onze|douze|treize|quatorze|quinze|seize|dix-sept|dix-huit")
+_DE = _lang_ages("f[üu]nf|fuenf|sechs|sieben|acht|neun|zehn|elf|zw[öo]lf|zwoelf|dreizehn|vierzehn|f[üu]nfzehn|"
+                 "fuenfzehn|sechzehn|siebzehn",
+                 "zehn|elf|zw[öo]lf|zwoelf|dreizehn|vierzehn|f[üu]nfzehn|fuenfzehn|sechzehn|siebzehn",
+                 "zehn|elf|zw[öo]lf|zwoelf|dreizehn|vierzehn|f[üu]nfzehn|fuenfzehn|sechzehn|siebzehn|achtzehn")
+_IT = _lang_ages("cinque|sei|sette|otto|nove|dieci|undici|dodici|tredici|quattordici|quindici|sedici|diciassette",
+                 "dieci|undici|dodici|tredici|quattordici|quindici|sedici|diciassette",
+                 "dieci|undici|dodici|tredici|quattordici|quindici|sedici|diciassette|diciotto")
+
+
+def _follow(words: str) -> str:
+    """What may come after an age for it to read as one: the end, punctuation (not a
+    decimal or time), an emoji, or a word that carries the sentence on."""
+    return r"(?=\s*$|\s*[.!?,;:)\]…~*\"¡¿](?!\d)|\s+(?:" + words + r")\b|\s+[^\w\s])"
+
+
+_ES_ON = _follow(r"y|pero|as[ií]|entonces|jaja\w*|jeje\w*|xd|lol|ahora|de edad|cumplidos|nada m[aá]s|nom[aá]s|"
+                 r"reci[eé]n|todav[ií]a|a[uú]n|bueno|igual")
+_PT_ON = _follow(r"e|mas|ent[ãa]o|kkk\w*|haha\w*|rs\w*|lol|agora|de idade|ainda|s[oó]|t[áa]")
+_FR_ON = _follow(r"et|mais|donc|mdr|ptdr|lol|xd|haha\w*|maintenant|bient[ôo]t|encore|quand m[êe]me|du coup")
+_DE_ON = _follow(r"und|aber|also|haha\w*|lol|xd|jetzt|noch|erst|trotzdem|bald|jahre alt")
+_IT_ON = _follow(r"e|ma|quindi|ahah\w*|haha\w*|lol|xd|adesso|ora|ancora|di et[àa]")
+# "16 minutes away", "15 km": a number that measures something else isn't an age.
+_NOT_A_MEASURE = (r"(?!\s*(?:min|minutos?|minuti|minuten|minutes?|horas?|hours?|ore|stunden|heures?|km|metros?|"
+                  r"m[eè]tres?|meter|metri|kg|kilos?|euros?|%|dólares|dolares|reais|eur|€|\$))")
+
+_MINOR_SIGNAL_CHAT_I18N = [
+    # Spanish — tengo 15 años · tengo solo 14 años de edad · soy menor de edad · cumplo 18 el mes que viene
+    r"\btengo(?:\s+(?:solo|s[oó]lo|apenas|reci[eé]n|ya|casi))*\s+" + _ES["young"] + r"\s*a[ñn](?:it)?os" + _ES_ON,
+    r"\bsoy\s+(?:un[ao]?\s+)?menor\s+de\s+edad\b",
+    r"\bsoy\s+(?:un[ao]?\s+)?menor" + _follow(r"y|pero|as[ií]|entonces|jaja\w*|xd|lol|todav[ií]a|a[uú]n"),
+    r"\b(?:no\s+soy|(?:todav[ií]a|a[uú]n)\s+no\s+soy)\s+mayor\s+de\s+edad\b",
+    r"\b(?:todav[ií]a|a[uú]n)\s+no\s+tengo\s+(?:los\s+)?18\b" + _NOT_A_MEASURE,
+    r"\b(?:casi\s+tengo|tengo\s+casi)\s+" + _ES["to18"] + r"(?:\s*a[ñn]os)?" + _ES_ON,
+    r"\bcumplo\s+" + _ES["to18"] + r"(?:\s*a[ñn]os)?\s+(?:el|la|en|este|esta|pronto|ma[ñn]ana|dentro|la\s+pr[oó]xima|"
+    r"el\s+pr[oó]ximo)\b",
+    r"\bvoy\s+a\s+cumplir\s+" + _ES["to18"] + r"\b" + _NOT_A_MEASURE,
+    r"\bmi\s+edad\s+(?:real\s+)?es\s+(?:de\s+)?(?:solo\s+)?" + _ES["young"] + r"\b(?:\s*a[ñn]os)?" + _NOT_A_MEASURE,
+    r"\bmi\s+(?:personaje|pj|oc|persona)\s+tiene\s+(?:solo\s+|apenas\s+)?" + _ES["young"] + r"\s*a[ñn]os\b",
+    r"\b(?:voy|estoy|ando)\s+(?:a|en)\s+(?:la\s+|el\s+)?(?:secundaria|prepa|preparatoria|primaria)"
+    + _follow(r"y|pero|todav[ií]a|a[uú]n|jaja\w*|lol|xd|ahora"),
+    r"\b(?:estoy\s+en|curso|voy\s+en|hago)\s+(?:[1-6]\s*(?:º|°|o|ro|do|to)?|primero|segundo|tercero|cuarto|quinto|"
+    r"sexto)\s+de\s+(?:la\s+)?(?:eso|secundaria|prepa|preparatoria|primaria|bachillerato)\b",
+    r"\bsoy\s+(?:un[ao]?\s+)?estudiante\s+de\s+(?:secundaria|prepa|preparatoria|primaria)\b",
+    # Portuguese — tenho 15 anos · sou menor de idade · faço 18 mês que vem · estou no 9º ano
+    r"\btenho(?:\s+(?:s[oó]|apenas|quase))*\s+" + _PT["young"] + r"\s*anos" + _PT_ON,
+    r"\bsou\s+(?:uma?\s+)?menor\s+de\s+idade\b", r"\bsou\s+de\s+menor\b",
+    r"\bsou\s+(?:uma?\s+)?menor" + _follow(r"e|mas|ent[ãa]o|kkk\w*|lol|ainda"),
+    r"\b(?:n[ãa]o\s+sou|ainda\s+n[ãa]o\s+sou)\s+maior\s+de\s+idade\b",
+    r"\bainda\s+n[ãa]o\s+tenho\s+18\b" + _NOT_A_MEASURE,
+    r"\bfa[çc]o\s+" + _PT["to18"] + r"(?:\s*anos)?\s+(?:em|no|na|semana|m[êe]s|amanh[ãa]|logo|daqui|esse|este|essa)\b",
+    r"\bvou\s+fazer\s+" + _PT["to18"] + r"\b" + _NOT_A_MEASURE,
+    r"\bminha\s+idade\s+(?:real\s+)?[ée]\s+(?:s[oó]\s+)?" + _PT["young"] + r"\b" + _NOT_A_MEASURE,
+    r"\bmeu\s+(?:personagem|oc|persona)\s+tem\s+(?:s[oó]\s+|apenas\s+)?" + _PT["young"] + r"\s*anos\b",
+    r"\b(?:estou|t[ôo])\s+no\s+(?:ensino\s+(?:m[ée]dio|fundamental)|fundamental|colegial)\b",
+    r"\b(?:estou|t[ôo])\s+no\s+(?:[5-9]\s*[º°o]?|sexto|s[ée]timo|oitavo|nono)\s+ano\b",
+    r"\b(?:estou|t[ôo])\s+no\s+(?:[1-3]\s*[º°o]?|primeiro|segundo|terceiro)\s+ano\s+do\s+(?:ensino\s+)?m[ée]dio\b",
+    r"\bsou\s+(?:um|uma\s+)?(?:estudante|aluno|aluna)\s+do\s+(?:ensino\s+(?:m[ée]dio|fundamental)|fundamental)\b",
+    # French — j'ai 15 ans · je suis mineure · j'aurai 18 ans le mois prochain · je suis en troisième
+    r"\bj'ai(?:\s+(?:que|seulement|juste|bient[ôo]t|presque))*\s+" + _FR["young"] + r"\s*ans" + _FR_ON,
+    r"\bje\s+suis\s+(?:encore\s+|toujours\s+)?mineure\b",
+    r"\bje\s+suis\s+(?:encore|toujours)\s+mineur\b",
+    r"\bje\s+(?:ne\s+)?suis\s+pas\s+(?:encore\s+)?majeur(?:e)?\b",
+    r"\bj'aurai\s+" + _FR["to18"] + r"\s*ans\s+(?:le|en|dans|bient[ôo]t|l'ann[ée]e|la\s+semaine|ce)\b",
+    r"\bje\s+vais\s+avoir\s+" + _FR["to18"] + r"\s*ans\b",
+    r"\bmon\s+[âa]ge\s+(?:r[ée]el\s+)?est\s+(?:de\s+)?" + _FR["young"] + r"\b(?:\s*ans)?" + _NOT_A_MEASURE,
+    r"\bmon\s+(?:personnage|perso|oc)\s+a\s+(?:seulement\s+|que\s+)?" + _FR["young"] + r"\s*ans\b",
+    r"\bje\s+suis\s+(?:au\s+coll[èe]ge|au\s+lyc[ée]e|en\s+(?:sixi[èe]me|cinqui[èe]me|quatri[èe]me|troisi[èe]me|"
+    r"seconde|6e|5e|4e|3e|2nde))" + _FR_ON,
+    r"\bje\s+suis\s+(?:une?\s+)?(?:coll[ée]gien(?:ne)?|lyc[ée]en(?:ne)?)\b",
+    # German — ich bin 15 · ich bin erst 14 Jahre alt · ich bin minderjährig · ich gehe in die 9. Klasse
+    r"\bich\s+bin(?:\s+(?:erst|nur|gerade|noch|schon))*\s+" + _DE["young"] + r"\s*jahre?\s+alt\b",
+    # (not "elf" on its own: "Ich bin Elf" is a fantasy character saying what they are)
+    r"\bich\s+bin(?:\s+(?:erst|nur|gerade|noch))*\s+(?:1[0-7]|zehn|zw[öo]lf|zwoelf|dreizehn|vierzehn|f[üu]nfzehn|"
+    r"fuenfzehn|sechzehn|siebzehn)" + _NOT_A_MEASURE + _DE_ON,
+    r"\bich\s+bin\s+(?:noch\s+)?minderj[äa]hrig\b",
+    r"\bich\s+bin\s+(?:noch\s+)?nicht\s+(?:vollj[äa]hrig|18)\b",
+    r"\bich\s+bin\s+unter\s+18\b" + _NOT_A_MEASURE,
+    r"\bich\s+(?:bin\s+fast|werde\s+(?:bald|n[äa]chste[nr]?\s+(?:woche|monat|jahr)|im\s+\w+))\s+" + _DE["to18"] + r"\b"
+    + _NOT_A_MEASURE,
+    r"\bmein\s+(?:charakter|char|oc)\s+ist\s+(?:erst\s+|nur\s+)?" + _DE["young"] + r"(?:\s*jahre?\s+alt)?\b"
+    + _NOT_A_MEASURE,
+    r"\bich\s+(?:gehe\s+in\s+die|bin\s+in\s+der)\s+(?:[5-9]|1[01])\.?\s*klasse\b",
+    r"\bich\s+(?:gehe\s+in\s+die|bin\s+in\s+der)\s+(?:f[üu]nften|sechsten|siebten|achten|neunten|zehnten|elften)\s+klasse\b",
+    # Italian — ho 15 anni · sono minorenne · compio 18 anni il mese prossimo · vado alle medie
+    r"\bho(?:\s+(?:solo|appena|quasi))*\s+" + _IT["young"] + r"\s*anni" + _IT_ON,
+    r"\bsono\s+(?:ancora\s+)?minorenne\b",
+    r"\bnon\s+sono\s+(?:ancora\s+)?maggiorenne\b",
+    r"\bcompio\s+" + _IT["to18"] + r"(?:\s*anni)?\s+(?:a|il|la|tra|fra|domani|presto|questo|questa|il\s+mese)\b",
+    r"\bla\s+mia\s+et[àa]\s+(?:reale\s+)?[èe]\s+" + _IT["young"] + r"\b" + _NOT_A_MEASURE,
+    r"\bil\s+mio\s+(?:personaggio|pg|oc)\s+ha\s+(?:solo\s+)?" + _IT["young"] + r"\s*anni\b",
+    r"\b(?:vado|sono)\s+(?:alle\s+medie|al\s+liceo|alle\s+superiori)" + _IT_ON,
+    r"\b(?:faccio|sono\s+in)\s+(?:la\s+)?(?:prima|seconda|terza)\s+media\b",
+    r"\b(?:faccio|sono\s+in)\s+(?:la\s+)?(?:prima|seconda|terza|quarta)\s+(?:superiore|liceo)\b",
+]
+_MINOR_SIGNAL_PROFILE_I18N = [
+    r"\b(?:edad|idade|[âa]ge|alter|et[àa])\s*[:=\-]?\s*" + r"(?:1[0-7])\b(?!\s*(?:\+|y\s+m[aá]s|ou\s+mais|et\s+plus|und\s+mehr|e\s+pi[uù]))",
+    r"(?:^|[|•·,;/\n]\s*)(?:[5-9]|1[0-7])\s*(?:a[ñn]os|anos|ans|jahre?(?:\s+alt)?|anni)\b"
+    r"(?!\s+(?:de\s+(?:experiencia|experi[êe]ncia|servicio|carrera|casad)|d'exp[ée]rience|di\s+esperienza|erfahrung))",
+    r"\b(?:tiene|tem|(?:il|elle|iel)\s+a|hat|ha)\s+(?:solo\s+|s[oó]\s+|seulement\s+|erst\s+|nur\s+)?(?:[5-9]|1[0-7])\s*"
+    r"(?:a[ñn]os|anos|ans|jahre?(?:\s+alt)?|anni)\b"
+    r"(?!\s+(?:de\s+(?:experiencia|experi[êe]ncia|servicio|carrera|casad)|d'exp[ée]rience|di\s+esperienza|"
+    r"trabajando|trabalhando|lang|que|qui|che))",
+    r"\bist\s+(?:erst\s+|nur\s+)?(?:[5-9]|1[0-7])\s*jahre?\s+alt\b",
+]
+_BORN_I18N = [
+    r"\bnac[ií]\s+en\s+(?:el\s+(?:a[ñn]o\s+)?)?((?:19|20)\d\d)\b",
+    r"\bnasci\s+em\s+((?:19|20)\d\d)\b",
+    r"\bje\s+suis\s+n[ée]e?\s+en\s+((?:19|20)\d\d)\b",
+    r"\bich\s+(?:bin|wurde)\s+(?:im\s+jahr\s+)?((?:19|20)\d\d)\s+geboren\b",
+    r"\bsono\s+nat[oa]\s+nel\s+((?:19|20)\d\d)\b",
+]
+_MS_CHAT_RX = [re.compile(p, re.I) for p in _MINOR_SIGNAL_CHAT + _MINOR_SIGNAL_CHAT_I18N]
+_MS_PROFILE_RX = [re.compile(p, re.I | re.M) for p in _MINOR_SIGNAL_PROFILE + _MINOR_SIGNAL_PROFILE_I18N]
+_BORN_RXS = [re.compile(p, re.I) for p in [r"\bi\s+was\s+born\s+in\s+((?:19|20)\d\d)\b"] + _BORN_I18N]
 _MS_SCAN_MAX = 50_000
 
 
@@ -408,11 +627,12 @@ def detect_minor_signal(text: str, profile: bool = False) -> Optional[str]:
         m = rx.search(t)
         if m:
             return m.group(0).strip()
-    m = _BORN_RX.search(t)
-    if m:
-        age = time.gmtime().tm_year - int(m.group(1))
-        if 5 <= age <= 17:
-            return m.group(0).strip()
+    for rx in _BORN_RXS:
+        m = rx.search(t)
+        if m:
+            age = time.gmtime().tm_year - int(m.group(1))
+            if 5 <= age <= 17:
+                return m.group(0).strip()
     return None
 
 

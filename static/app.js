@@ -155,6 +155,7 @@ const api = {
   saveRulecard: (c) => jsend(c.id ? `/api/rulecards/${c.id}` : "/api/rulecards", c.id ? "PUT" : "POST", c),
   deleteRulecard: (id) => jsend(`/api/rulecards/${id}`, "DELETE"),
   playRule: (sid, cardId) => jsend(`/api/stories/${sid}/rules`, "POST", { card_id: cardId }),
+  momentLine: (text, model) => jsend("/api/moment-line", "POST", { text, model: model || "" }),
   liftRule: (sid, playId) => jsend(`/api/stories/${sid}/rules/${playId}`, "DELETE"),
   unpublishShare: (id) => fetch(`/api/share/${id}`, { method: "DELETE", headers: authH() }),
   reportShare: (id, reason) => jsend(`/api/share/${id}/report`, "POST", { reason }),
@@ -300,11 +301,23 @@ function speak(text, btnEl, charId) {
   _speakBrowser(clean, btnEl);
 }
 
+// The browser's voice for the story's language: your chosen voice if it speaks it,
+// else the first voice that does (an English voice reading Spanish sounds wrong).
+function _voiceForLang(u, chosen) {
+  const lang = storyLang();
+  if (!lang || lang === "en") { if (chosen) u.voice = chosen; return; }
+  u.lang = _LANG_TAG[lang] || lang;
+  if (chosen && String(chosen.lang || "").toLowerCase().startsWith(lang)) { u.voice = chosen; return; }
+  try {
+    const v = speechSynthesis.getVoices().find((x) => String(x.lang || "").toLowerCase().startsWith(lang));
+    if (v) u.voice = v;
+  } catch (e) {}
+}
 function _speakBrowser(clean, btnEl) {
   if (!("speechSynthesis" in window)) return;
   try {
     const u = new SpeechSynthesisUtterance(clean);
-    const v = _ttsVoice(); if (v) u.voice = v;
+    _voiceForLang(u, _ttsVoice());
     u.rate = _ttsRate();
     if (btnEl) {
       _ttsBtn = btnEl; btnEl.textContent = "⏹"; btnEl.title = "Stop reading";
@@ -325,7 +338,7 @@ async function _speakServer(clean, btnEl, charId) {
       const res = await fetch("/api/tts", {
         method: "POST",
         headers: authH({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ text: clean, character_id: charId || null }),
+        body: JSON.stringify({ text: clean, character_id: charId || null, language: storyLang() || null }),
         signal: _ttsAbort.signal,
       });
       _ttsAbort = null;
@@ -895,16 +908,23 @@ async function pictureThisMoment() {
   if (!last) { showToast("Nothing to picture yet — say or do something first."); return; }
   const who = (isGroupStory() ? msgCharacter(last) : null) || currentCharacter();
   const acts = (last.content.match(/\*([^*]+)\*/g) || []).map((x) => x.slice(1, -1)).join(" ");
-  const basis = (acts || cleanForTTS(last.content)).replace(/\s+/g, " ").trim().slice(0, 320);
+  let basis = (acts || cleanForTTS(last.content)).replace(/\s+/g, " ").trim().slice(0, 320);
   const look = who ? [who.name, String(who.appearance || who.description || "").split(/(?<=[.!?])\s/)[0]].filter(Boolean).join(", ") : "";
-  const prompt = [look, basis, "story scene illustration, painterly, cinematic lighting, violet night, candle-gold light, no text"]
-    .filter(Boolean).join(". ");
   pictureThisMoment.busy = true;
   const mb = $("#moment-btn");
   if (mb) { mb.classList.add("busy"); mb.setAttribute("aria-busy", "true"); }
   showToast("🖼 Picturing this moment…");
   announce("Picturing this moment.");
   try {
+    const lang = storyLang();
+    if (lang && lang !== "en") {               // the image model reads English: say the moment in English first
+      try {
+        const r = await api.momentLine(cleanForTTS(last.content).slice(0, 1200), state.story.model);
+        if (r && r.line) basis = r.line;
+      } catch (e) { /* use the words as they are */ }
+    }
+    const prompt = [look, basis, "story scene illustration, painterly, cinematic lighting, violet night, candle-gold light, no text"]
+      .filter(Boolean).join(". ");
     const img = await api.imagesCreate({ prompt, width: 1024, height: 576 });
     const blob = await (await fetch(img.url, { headers: authH() })).blob();
     const b64 = await new Promise((res, rej) => {
@@ -1873,7 +1893,7 @@ async function _callHeard() {
   _callSet("thinking", "…");
   let text = "";
   try {
-    const lang = (navigator.language || "en").slice(0, 2).toLowerCase();
+    const lang = storyLang() || (navigator.language || "en").slice(0, 2).toLowerCase();   // what you'll speak
     const res = await fetch("/api/stt?lang=" + encodeURIComponent(lang), {
       method: "POST", headers: authH({ "Content-Type": "audio/wav" }), body: _callWav(parts, CALL.rate) });
     if (!res.ok) {
@@ -1953,7 +1973,7 @@ async function _callFetchVoice(text) {
   try {
     const res = await fetch("/api/tts", {
       method: "POST", headers: authH({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ text, character_id: CALL.char ? CALL.char.id : null }), signal: ac.signal });
+      body: JSON.stringify({ text, character_id: CALL.char ? CALL.char.id : null, language: storyLang() || null }), signal: ac.signal });
     if (!res.ok) throw new Error("tts " + res.status);
     return { text, buf: await CALL.ctx.decodeAudioData(await res.arrayBuffer()) };
   } catch (e) {
@@ -1984,6 +2004,7 @@ async function _callPlayNext() {
   if ("speechSynthesis" in window) {           // the voice server didn't answer this time
     try {
       const u = new SpeechSynthesisUtterance(item.text);
+      _voiceForLang(u, null);
       u.onend = after; u.onerror = after; window.speechSynthesis.speak(u);
       return;
     } catch (e) {}
@@ -5574,7 +5595,7 @@ function wireMobileTabs() {
 }
 
 // --- Preferences: grouped pages (one at a time) and a search across every label ---
-const PREF_GROUPS = ["appearance", "content", "checkins", "privacy", "voice", "model", "account", "data", "help"];
+const PREF_GROUPS = ["appearance", "language", "content", "checkins", "privacy", "voice", "model", "account", "data", "help"];
 let _prefGroup = "appearance";
 function renderPreferences(group) {
   applyTheme(_theme());
@@ -5666,6 +5687,35 @@ function syncAppearancePrefs() {
   _setSwitch("#prefs-hover-actions", _flag("rp-hover-actions", true));
 }
 
+// ---------- languages: what stories are told in (and, where translated, the menus) ----------
+const _LANG_TAG = { en: "en-US", es: "es-ES", pt: "pt-BR", fr: "fr-FR", de: "de-DE", it: "it-IT" };
+function langName(code) { const l = (state.languages || []).find((x) => x.code === code); return l ? l.native : code; }
+// The open story's language: its own setting, else the account's; "" = automatic.
+function storyLang(st) {
+  st = st || state.story;
+  return ((st && st.settings && st.settings.reply_language) || (state.uprefs && state.uprefs.reply_language) || "");
+}
+function _fillLangSelect(sel, firstLabel, codes) {
+  if (!sel) return;
+  const cur = sel.value;
+  const list = (state.languages || []).filter((l) => !codes || codes.includes(l.code));
+  sel.innerHTML = `<option value="">${escapeHtml(firstLabel)}</option>` +
+    list.map((l) => `<option value="${escapeHtml(l.code)}">${escapeHtml(l.native)}${l.native !== l.name ? " · " + escapeHtml(l.name) : ""}</option>`).join("");
+  sel.value = cur;
+}
+async function setMenuLanguage(code) {
+  await savePrefsPatch({ ui_language: code }, "✓ Menu language saved");
+}
+function renderLanguagePrefs() {
+  const p = state.uprefs || {};
+  const rs = $("#prefs-reply-lang");
+  if (rs) { _fillLangSelect(rs, "Automatic (the language you write in)"); rs.value = p.reply_language || ""; }
+  const menus = state.menuLanguages || ["en"];
+  const row = $("#prefs-ui-lang-row"); if (row) row.classList.toggle("hidden", menus.length < 2);
+  const us = $("#prefs-ui-lang");
+  if (us) { _fillLangSelect(us, "Automatic (this device's language)", menus); us.value = p.ui_language || ""; }
+}
+
 // Content & limits, and the discretion switches (the account's, on the server)
 async function loadUserPrefs() {
   try { state.uprefs = await api.prefs(); } catch (e) { /* keep what we had */ }
@@ -5674,6 +5724,7 @@ async function loadUserPrefs() {
 }
 function applyUserPrefs() {
   const p = state.uprefs || {};
+  renderLanguagePrefs();
   document.body.classList.toggle("blur-nsfw", p.blur_nsfw !== false);
   if (state.uprefs) {                       // remembered on this device so the first paint is right
     _setFlag("rp-discreet", !!p.discreet_title);
@@ -5954,6 +6005,11 @@ function wirePreferences() {
   document.querySelectorAll("#prefs-pacing [data-pacing]").forEach((b) => {
     b.onclick = () => savePrefsPatch({ pacing: b.dataset.pacing }, `Pacing: ${PACING_LABEL[b.dataset.pacing]}`);
   });
+  const rlang = $("#prefs-reply-lang");
+  if (rlang) rlang.onchange = () => savePrefsPatch({ reply_language: rlang.value },
+    rlang.value ? `✓ Stories will be told in ${langName(rlang.value)}` : "✓ Stories follow the language you write in");
+  const ulang = $("#prefs-ui-lang");
+  if (ulang) ulang.onchange = () => setMenuLanguage(ulang.value);
   document.querySelectorAll("#page-preferences .chip-edit").forEach((ed) => {
     const form = ed.querySelector(".chip-add"), input = form.querySelector("input"), k = ed.dataset.key;
     form.addEventListener("submit", async (e) => {
@@ -6452,6 +6508,8 @@ async function openSettings() {
   $("#s-autoobj").checked = s.auto_objectives !== false;    // default on
   $("#s-style").value = s.style || "";
   $("#s-length").value = s.length || "";
+  _fillLangSelect($("#s-lang"), "Use my default" + (state.uprefs && state.uprefs.reply_language ? ` (${langName(state.uprefs.reply_language)})` : " (automatic)"));
+  $("#s-lang").value = s.reply_language || "";
   $("#s-varyopenings").checked = s.vary_openings !== false; // default on
   $("#s-scene").value = state.story.scene || "";
   $("#s-lines").value = state.story.lines || "";
@@ -6520,6 +6578,7 @@ async function saveSettings() {
     auto_memory: $("#s-automem").checked, auto_relationship: $("#s-autorel").checked,
     auto_objectives: $("#s-autoobj").checked,
     style: $("#s-style").value, length: $("#s-length").value, vary_openings: $("#s-varyopenings").checked,
+    reply_language: $("#s-lang").value,
   };
   const tags = [...new Set($("#s-tags").value.split(",").map((t) => t.trim()).filter(Boolean))];
   const item_ids = [...document.querySelectorAll("#s-items input[type=checkbox]:checked")].map((cb) => cb.value);
@@ -8442,6 +8501,8 @@ async function ensureAuth() {
   state.accounts = !!me.accounts;
   state.supportOn = !!me.support;          // a "Support LANTERN" page is set up on the server
   state.signupOpen = !!me.signup_open;      // signups are open: no invite code needed
+  state.languages = me.languages || [];     // what stories can be told in
+  state.menuLanguages = me.menu_languages || ["en"];
   const supRow = $("#set-support"); if (supRow) supRow.classList.toggle("hidden", !state.supportOn);
   state.lock = me.lock || null;
   if (me.lock && me.lock.locked) {            // locked: only the PIN screen until it's entered

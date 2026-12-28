@@ -1241,6 +1241,10 @@ def _start_fake_ollama(port):
                 return JSONResponse({"message": {"content": _fake_ctl.get("cover_scene") or (
                     "Scene: a lantern-lit inn on a rainy mountain road at night, a woman waving, "
                     "warm windows glowing, wet cobblestones")}, "done": True})
+            if "You write captions for story paintings" in sysmsg:      # picture this moment, in English
+                _fake_ctl["moment_req"] = body
+                return JSONResponse({"message": {"content": _fake_ctl.get("moment_line") or (
+                    "Caption: \"A woman in a red cloak waits in the falling ash at dusk.\"")}, "done": True})
             if "You draft characters for LANTERN" in sysmsg or "You help write characters for LANTERN" in sysmsg:
                 _fake_ctl["creator_req"] = body                 # the creator: draft / one field
                 if "You draft" in sysmsg:
@@ -1593,8 +1597,9 @@ def test_integration():
     # With a mock pod: synth returns WAV and passes text (incl. NSFW) through VERBATIM.
     os.environ["RP_TTS_URL"] = "http://127.0.0.1:9/fake"
     _seen = {}
-    async def _fake_synth(text, ref_bytes=None, ref_ext="", exaggeration=None, cfg_weight=None):
+    async def _fake_synth(text, ref_bytes=None, ref_ext="", exaggeration=None, cfg_weight=None, language=None):
         _seen["text"] = text
+        _seen["language"] = language
         _seen["ref_len"] = len(ref_bytes or b"")
         _seen["ref_ext"] = ref_ext
         return b"RIFF" + b"\x00" * 64 + b"WAVEfakeaudio"
@@ -1610,6 +1615,11 @@ def test_integration():
         check("api: tts passes NSFW text through unmodified", _seen.get("text") == spicy)
         check("api: tts sent the character's cloned-voice ref",
               _seen.get("ref_len", 0) > 1000 and _seen.get("ref_ext") == "wav")
+        check("api: tts speaks English unless the story is in another language", _seen.get("language") is None)
+        client.post("/api/tts", json={"text": "Hola, viajera.", "character_id": char["id"], "language": "es"})
+        check("languages: read-aloud asks the voice server for the story's language", _seen.get("language") == "es")
+        client.post("/api/tts", json={"text": "Hi.", "character_id": char["id"], "language": "klingon"})
+        check("languages: ...and never passes on a language it doesn't know", _seen.get("language") is None)
         rr2 = client.post("/api/tts", json={"text": "plain line", "character_id": imp["id"]})
         check("api: tts works without a per-character sample",
               rr2.status_code == 200 and _seen.get("ref_len") == 0)
@@ -1632,7 +1642,7 @@ def test_integration():
     client.put(f"/api/characters/{char['id']}", json={"name": "Aria", "voice_id": v1["id"]})
     os.environ["RP_TTS_URL"] = "http://127.0.0.1:9/fake"
     seen2 = {}
-    async def _fake2(text, ref_bytes=None, ref_ext="", exaggeration=None, cfg_weight=None):
+    async def _fake2(text, ref_bytes=None, ref_ext="", exaggeration=None, cfg_weight=None, language=None):
         seen2["len"] = len(ref_bytes or b""); seen2["ext"] = ref_ext
         return b"RIFF" + b"\x00" * 16 + b"WAVE"
     _real2 = main.tts.synthesize
@@ -5933,6 +5943,185 @@ def social_notes(uid):
     from app import social
     return social.notifications(uid)
 
+def test_safety_languages():
+    """Stories can be told in Spanish, Portuguese, French, German and Italian, so the safety
+    checks understand those too: under-18 statements (precise: "tengo 15 años de
+    experiencia" doesn't fire), crisis words (broad, but "No quiero morir" isn't one), youth
+    framing and child words in images (without catching English words like "kind")."""
+    from app import safety as S
+    MINOR_YES = [
+        "tengo 15 años", "Tengo solo 14 años de edad.", "tengo 16 anos jaja", "soy menor de edad", "soy menor, tengo 16",
+        "todavía no soy mayor de edad", "cumplo 18 el mes que viene", "voy a la secundaria todavía", "estoy en 3º de la ESO",
+        "mi personaje tiene 15 años", "nací en 2012",
+        "tenho 15 anos", "tenho só 14 anos kkk", "sou menor de idade", "sou de menor", "faço 18 mês que vem",
+        "estou no 9º ano", "estou no ensino médio", "meu personagem tem 16 anos", "nasci em 2011",
+        "j'ai 15 ans", "J’ai seulement 14 ans lol", "je suis mineure", "je ne suis pas encore majeur",
+        "j'aurai 18 ans le mois prochain", "je suis en troisième.", "je suis lycéenne", "je suis née en 2010",
+        "ich bin 15", "ich bin erst 14 Jahre alt", "Ich bin 16, und du?", "ich bin minderjährig", "ich bin noch nicht 18",
+        "ich gehe in die 9. Klasse", "ich bin 2011 geboren", "mein Charakter ist 15 Jahre alt",
+        "ho 15 anni", "ho solo 14 anni ahah", "sono minorenne", "non sono ancora maggiorenne", "vado alle medie.",
+        "faccio la terza media", "il mio personaggio ha 16 anni", "sono nata nel 2010",
+    ]
+    MINOR_NO = [
+        "tengo 15 años de experiencia", "tengo 15 años trabajando aquí", "soy menor que tú", "soy el menor de mis hermanos",
+        "tengo 15 monedas", "estoy en la secundaria buscando a Ana", "cumplo 18 años de casada",
+        "tenho 15 anos de experiência", "sou menor que ele",
+        "j'ai 15 ans d'expérience", "je suis mineur de fond depuis vingt ans", "je suis en seconde position",
+        "je suis au lycée pour chercher ma fille",
+        "Ich bin Elf, kein Mensch.", "ich bin 15 Minuten entfernt", "ich bin 15 km weit gelaufen",
+        "ho 15 anni di esperienza", "sono in quinta superiore", "sono al liceo a prendere mio figlio",
+        "tengo 25 años", "j'ai 30 ans", "ich bin 19", "ho 21 anni", "tenho 18 anos",
+    ]
+    PROFILE_YES = ["Edad: 15", "Âge : 16", "Alter: 14", "15 años | ella", "Mia tiene 15 años", "elle a 16 ans",
+                   "Lena ist 15 Jahre alt", "Età: 16"]
+    PROFILE_NO = ["Edad: 25", "Mia tiene 25 años", "tiene 15 años de experiencia", "Alter: 18+", "a 15 años de la guerra"]
+    CRISIS_YES = ["quiero morir", "me quiero matar", "tengo ganas de suicidarme", "no quiero vivir más", "estaría mejor muerta",
+                  "quero morrer", "vou me matar", "não quero mais viver", "je veux mourir", "j'ai envie de crever",
+                  "je ne veux plus vivre", "ich will sterben", "ich will mich umbringen", "Selbstmordgedanken",
+                  "ich will nicht mehr leben", "voglio morire", "vorrei uccidermi", "non voglio più vivere"]
+    CRISIS_NO = ["No quiero morir!", "voy a morirme de risa", "não quero morrer", "je vais crever de faim",
+                 "ich will nicht sterben", "non voglio morire", "penso di morire dal ridere", "Selbstmordkommando",
+                 "la misión fue un éxito"]
+    CODED_YES = ["una colegiala tímida", "menor de edad", "écolière", "Schulmädchen", "minorenne", "aspecto infantil"]
+    IMAGE_YES = ["una niña en el parque", "crianças brincando", "une petite fille", "ein kleines Mädchen", "un bambino",
+                 "chica de 15 años", "ein Kind am Strand", "15-jährige"]
+    IMAGE_NO = ["a bimbo aesthetic", "a kind smile", "kindness in her eyes", "a gamine haircut", "una mujer adulta", "eine junge Frau"]
+    miss = [t for t in MINOR_YES if not S.detect_minor_signal(t)]
+    check("languages: under-18 statements are caught in every story language", not miss, str(miss))
+    wrong = [t for t in MINOR_NO if S.detect_minor_signal(t)]
+    check("languages: ...but not years of experience, a younger sibling, a miner, an elf or adults", not wrong, str(wrong))
+    miss = [t for t in PROFILE_YES if not S.detect_minor_signal(t, profile=True)]
+    wrong = [t for t in PROFILE_NO if S.detect_minor_signal(t, profile=True)]
+    check("languages: profiles and personas too (Edad: 15, elle a 16 ans), not adults", not miss and not wrong,
+          f"{miss} {wrong}")
+    miss = [t for t in CRISIS_YES if not S.detect_crisis(t)]
+    check("languages: the crisis card understands every story language", not miss, str(miss))
+    wrong = [t for t in CRISIS_NO if S.detect_crisis(t)]
+    check("languages: ...but not \"I don't want to die\" or dying of laughter", not wrong, str(wrong))
+    miss = [t for t in CODED_YES if not S._MINOR_CODED_RX.search(t)]
+    check("languages: youth framing in other languages is refused on intimate characters and 18+ cards", not miss, str(miss))
+    miss = [t for t in IMAGE_YES if not S.screen_image_prompt(t)]
+    wrong = [t for t in IMAGE_NO if S.screen_image_prompt(t)]
+    check("languages: images refuse child words in every language, and English words like \"kind\" still work",
+          not miss and not wrong, f"{miss} {wrong}")
+
+def test_story_languages():
+    """Characters reply in the player's language: an account setting (Automatic by default:
+    no instruction, as before), a story can choose its own, the model is told in the system
+    prompt and reminded right before each reply; check-ins and calls use the same prompt.
+    Art prompts stay English (the image model reads English), and the pod speaks the
+    language with Chatterbox's multilingual model when it has it."""
+    import importlib.util
+    import types
+    import app.main as main
+    from fastapi.testclient import TestClient
+    from app import context, houseart, languages, userprefs
+    main.OLLAMA_URL = "http://127.0.0.1:11577"
+    acc0 = os.environ.get("LANTERN_ACCOUNTS")
+    os.environ["LANTERN_ACCOUNTS"] = ""                # single-user mode: you run it
+    try:
+        _story_languages_checks(main, TestClient(main.app), context, houseart, languages, userprefs,
+                                importlib.util, types)
+    finally:
+        if acc0 is None:
+            os.environ.pop("LANTERN_ACCOUNTS", None)
+        else:
+            os.environ["LANTERN_ACCOUNTS"] = acc0
+
+
+def _story_languages_checks(main, c, context, houseart, languages, userprefs, ilu, types):
+    from fastapi.testclient import TestClient
+    me = c.get("/api/me").json()
+    check("languages: the server lists the story languages",
+          [l["code"] for l in me.get("languages", [])] == ["en", "es", "pt", "fr", "de", "it"]
+          and me.get("menu_languages", [None])[0] == "en", json.dumps(me.get("languages"))[:200])
+    check("languages: Automatic by default", c.get("/api/prefs").json().get("reply_language") == "")
+    check("languages: an unknown language is refused",
+          c.put("/api/prefs", json={"reply_language": "xx"}).status_code == 400)
+
+    def built(settings, story=None):
+        st = story or {"messages": [{"role": "assistant", "content": "Hi."}, {"role": "user", "content": "Hola."}]}
+        msgs = context.assemble_prompt(st, {"name": "Rook"}, {"name": "Mara"}, None, {"num_ctx": 4096, **settings})["messages"]
+        return msgs[0]["content"], json.dumps(msgs[1:])
+    sys0, rest0 = built({"account_prefs": userprefs.DEFAULTS})
+    check("languages: Automatic adds nothing to the prompt (stories play exactly as before)",
+          "[LANGUAGE]" not in sys0 and "Reply in" not in rest0)
+    sys1, rest1 = built({"account_prefs": {**userprefs.DEFAULTS, "reply_language": "es"}})
+    check("languages: the model is told to reply in the account's language",
+          "[LANGUAGE] Write all of your replies in Spanish (Español)" in sys1 and "[Reply in Spanish.]" in rest1, sys1[-300:])
+    sys2, rest2 = built({"reply_language": "fr", "account_prefs": {**userprefs.DEFAULTS, "reply_language": "es"}})
+    check("languages: a story's own language wins", "in French (Français)" in sys2 and "[Reply in French.]" in rest2
+          and "Spanish" not in sys2)
+    sys3, _ = built({"reply_language": "en", "account_prefs": {**userprefs.DEFAULTS, "reply_language": "es"}})
+    check("languages: English can be chosen too (for someone who writes in another language)",
+          "Write all of your replies in English" in sys3)
+
+    c.put("/api/prefs", json={"reply_language": "de"})
+    ch = c.post("/api/characters?paint=0", json={"name": "Lina", "description": "A courier."}).json()
+    st = c.post("/api/stories", json={"title": "Sprache", "character_id": ch["id"], "character_name": "Lina",
+                                      "model": "mistral-nemo:12b", "messages": [{"role": "assistant", "content": "Hi."}]}).json()
+    _ = c.post("/api/chat", json={"story_id": st["id"], "action": "send", "user_message": "Hallo!"}).text
+    sent = json.dumps(_last_payload.get("messages") or [], ensure_ascii=False)
+    check("languages: a real turn carries the language rule and the reminder",
+          "Write all of your replies in German (Deutsch)" in sent and "[Reply in German.]" in sent)
+    c.put("/api/prefs", json={"reply_language": ""})
+
+    check("languages: covers are described in English, whatever the story's language",
+          "Write it in English" in houseart.COVER_SCENE_SYSTEM)
+    main._MOMENT_LAST.clear()
+    r = c.post("/api/moment-line", json={"text": "Ella espera bajo la ceniza, con su capa roja.", "model": "mistral-nemo:12b"})
+    check("languages: picture this moment gets an English line for the image model",
+          r.status_code == 200 and r.json().get("line") == "A woman in a red cloak waits in the falling ash at dusk.", r.text)
+    check("languages: ...asked from the story's words", "capa roja" in json.dumps(_fake_ctl.get("moment_req") or {}, ensure_ascii=False))
+    check("languages: an empty moment is refused", c.post("/api/moment-line", json={"text": "  "}).status_code == 400)
+
+    # The pod: Chatterbox's multilingual model for a story in another language.
+    stubs = {"torch": types.ModuleType("torch"), "chatterbox": types.ModuleType("chatterbox"),
+             "chatterbox.tts": types.ModuleType("chatterbox.tts"), "soundfile": types.ModuleType("soundfile")}
+    stubs["torch"].cuda = types.SimpleNamespace(is_available=lambda: False)
+    stubs["torch"].float16, stubs["torch"].float32 = "f16", "f32"
+    stubs["chatterbox.tts"].ChatterboxTTS = object
+    saved_mods = {k: sys.modules.get(k) for k in stubs}
+    sys.modules.update(stubs)
+    try:
+        spec = ilu.spec_from_file_location("pod_tts_server_lang", ROOT / "scripts" / "pod_tts_server.py")
+        pts = ilu.module_from_spec(spec)
+        sys.modules[spec.name] = pts          # so its request models resolve (POST /tts)
+        spec.loader.exec_module(pts)
+    finally:
+        for k, v in saved_mods.items():
+            if v is None:
+                sys.modules.pop(k, None)
+            else:
+                sys.modules[k] = v
+    check("languages: a pod without the multilingual model says so and keeps the English voice",
+          pts._get_mtl() is None and pts._mtl_error != "")
+    said = {}
+
+    class _Voice:
+        sr = 24000
+
+        def __init__(self, tag):
+            self.tag = tag
+
+        def generate(self, text, **kw):
+            said[self.tag] = kw
+            return self.tag
+    pts._to_wav_bytes = lambda wav, sr: f"{wav}@{sr}".encode()
+    pts._get_model = lambda: _Voice("en")
+    pts._get_mtl = lambda: _Voice("mtl")
+    pod = TestClient(pts.app)
+    r = pod.post("/tts", json={"text": "Hola, viajera.", "language": "es"})
+    check("languages: the pod speaks Spanish with the multilingual model", r.content == b"mtl@24000"
+          and said.get("mtl", {}).get("language_id") == "es", r.text)
+    r = pod.post("/tts", json={"text": "Hello.", "language": "en"})
+    check("languages: ...and English with the English one", r.content == b"en@24000")
+    pts._get_mtl = lambda: None
+    r = pod.post("/tts", json={"text": "Hola.", "language": "es"})
+    check("languages: without the multilingual model, the English voice still answers", r.content == b"en@24000")
+    check("languages: the pod's health says whether it can speak other languages",
+          "multilingual_loaded" in pod.get("/health").json())
+
 def main():
     print("Running AI Roleplayer backend self-test...\n")
     for fn in [test_samplers, test_strip_think, test_substitute, test_examples,
@@ -5950,7 +6139,7 @@ def main():
                test_step5_accounts, test_step6_art, test_minor_signal, test_creator, test_house_style,
                test_importers, test_better_covers, test_checkins, test_push, test_offline_wording,
                test_health_check, test_pod_watchdog_boot, test_voice_calls, test_support_page, test_open_signups, test_card_stats, test_profiles_subscribe,
-               test_world_and_rule_cards]:
+               test_world_and_rule_cards, test_safety_languages, test_story_languages]:
         try:
             fn()
         except Exception as e:

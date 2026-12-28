@@ -57,6 +57,12 @@ CACHE_DIR.mkdir(parents=True, exist_ok=True)
 app = FastAPI(title="LANTERN TTS (Chatterbox)")
 _model = None
 _gpu_lock = asyncio.Lock()   # one GPU → serialize generations
+# Stories in other languages (Spanish, French, …): Chatterbox's multilingual model,
+# loaded the first time a non-English line comes in. If this chatterbox-tts doesn't
+# have it (older install), lines are spoken by the English model as before.
+_mtl_model = None
+_mtl_error = ""
+_mtl_init = threading.Lock()
 
 STT_ON = os.environ.get("LANTERN_STT", "1").strip() != "0"
 STT_MODEL = os.environ.get("LANTERN_STT_MODEL", "").strip() or "openai/whisper-large-v3-turbo"
@@ -82,12 +88,29 @@ def _get_model():
     return _model
 
 
+def _get_mtl():
+    """The multilingual model, or None when it can't load here (the English one speaks)."""
+    global _mtl_model, _mtl_error
+    with _mtl_init:
+        if _mtl_model is None and not _mtl_error:
+            try:
+                from chatterbox.mtl_tts import ChatterboxMultilingualTTS
+                _mtl_model = ChatterboxMultilingualTTS.from_pretrained(device=DEVICE)
+                print(f"[lantern-tts] multilingual voice loaded on {DEVICE}", flush=True)
+            except Exception as e:   # older chatterbox-tts, or the download failed
+                _mtl_error = f"{type(e).__name__}: {e}"[:300]
+                print(f"[lantern-tts] multilingual voice unavailable ({_mtl_error}); "
+                      "speaking with the English model", flush=True)
+    return _mtl_model
+
+
 class TtsReq(BaseModel):
     text: str
     ref_audio_b64: Optional[str] = None
     ref_ext: str = "wav"
     exaggeration: Optional[float] = None
     cfg_weight: Optional[float] = None
+    language: Optional[str] = None   # e.g. "es": the multilingual model, when it's here
 
 
 def _cache_ref(raw: bytes, ext: str) -> str:
@@ -111,9 +134,15 @@ def _to_wav_bytes(wav, sr: int) -> bytes:
 
 
 def _generate(text: str, ref_path: Optional[str],
-              exaggeration: Optional[float], cfg_weight: Optional[float]) -> bytes:
-    model = _get_model()
+              exaggeration: Optional[float], cfg_weight: Optional[float],
+              language: Optional[str] = None) -> bytes:
+    lang = (language or "").strip().lower()
+    model = _get_mtl() if re.fullmatch(r"[a-z]{2}", lang) and lang != "en" else None
     kw: dict = {}
+    if model is not None:
+        kw["language_id"] = lang
+    else:
+        model = _get_model()
     if ref_path:
         kw["audio_prompt_path"] = ref_path
     if exaggeration is not None:
@@ -188,7 +217,8 @@ async def health():
     return {"status": "ok", "model": "chatterbox", "device": DEVICE,
             "loaded": _model is not None,
             "stt": STT_MODEL if STT_ON else "", "stt_loaded": _stt is not None,
-            "stt_error": _stt_error}
+            "stt_error": _stt_error,
+            "multilingual_loaded": _mtl_model is not None, "multilingual_error": _mtl_error}
 
 
 @app.post("/transcribe")
@@ -229,7 +259,7 @@ async def tts(req: TtsReq):
         async with _gpu_lock:   # single GPU: one synth at a time, off the event loop
             loop = asyncio.get_running_loop()
             audio = await loop.run_in_executor(
-                None, _generate, text, ref_path, req.exaggeration, req.cfg_weight)
+                None, _generate, text, ref_path, req.exaggeration, req.cfg_weight, req.language)
     except Exception as e:
         raise HTTPException(500, f"synthesis failed: {e}")
     return Response(content=audio, media_type="audio/wav")

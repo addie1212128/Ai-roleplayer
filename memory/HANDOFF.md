@@ -4,6 +4,28 @@ LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod, reac
 Tailscale (pod node `lantern-pod` = 100.109.84.121; /etc/lantern.env OLLAMA_URL / RP_TTS_URL / RP_IMG_URL
 point at :11434 / :5005 / :5006 there), built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## Shipped 2026-12-28 — LANGUAGES, step 1: REPLIES IN YOUR LANGUAGE (deploy: VPS pull + restart; pod: see below)
+Owner chose BOTH (replies + translated menus). Step 2 (menus) is next.
+- app/languages.py: en/es/pt/fr/de/it. A language joins only once safety understands it too.
+- Prefs `reply_language` ("" = Automatic: NO instruction, stories play exactly as before) + `ui_language` (for step 2).
+  A story's own `settings.reply_language` wins (story settings › Language). context.assemble_prompt adds
+  "[LANGUAGE] Write all of your replies in Spanish (Español)…" to the system block + "[Reply in Spanish.]" at
+  depth 1. Check-ins and calls build the same prompt. Memories/summaries stay English (internal).
+- Art stays English: cover place line says "Write it in English"; picture this moment in a non-English story first
+  asks POST /api/moment-line (houseart.MOMENT_SYSTEM) for an English caption, then paints that.
+- Voice: /api/tts takes `language` (UI sends the story's); calls send it to STT (Whisper) too. The pod
+  (scripts/pod_tts_server.py) loads chatterbox.mtl_tts.ChatterboxMultilingualTTS on the first non-English line
+  (`language_id`), falling back to the English model if this chatterbox-tts lacks it (/health shows
+  multilingual_loaded / multilingual_error). POD: `restart tts` re-downloads the script; if /health shows a
+  multilingual_error about chatterbox.mtl_tts, run `pip install -U chatterbox-tts` in the TTS venv, then restart.
+  Browser voice fallback picks a voice that speaks the story's language.
+- SAFETY parity (safety.py): crisis words, under-18 statements (chat + profile + "born in"), youth framing
+  (_MINOR_CODED), child words in images (_MINOR_IMAGE) and real-person cues, in es/pt/fr/de/it. Precision guards:
+  "tengo 15 años de experiencia", "soy menor que tú", "je suis mineur" (miner), "Ich bin Elf" (an elf), "No quiero
+  morir", hyperbole ("je vais crever de faim"), English "kind"/"bimbo"/"gamine" in image prompts all DON'T fire.
+- Tests: selftest test_safety_languages (7, ~100 phrases), test_story_languages (19: prefs, prompt rule +
+  reminder, story override, real turn, moment line, pod multilingual + fallback); browser: Preferences › Language.
+
 ## Shipped 2026-12-28 — WORLD CARDS + RULE CARDS (deploy: VPS pull + restart)
 Batch 3 of the pre-launch list ("world cards that change how the world works"; owner chose BOTH kinds).
 Next: languages (both: translated menus + replies in the player's language), then the public test.

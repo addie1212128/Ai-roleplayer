@@ -36,7 +36,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 
-from . import auth, cardstats, cards, chapters, checkins, context, creator, houseart, images, importers, llm, memory, objectives, rag, recall, relationship, rulecards, safety, sharing, social, starters, storage, tts, userprefs, vault, webpush, worldvault
+from . import auth, cardstats, cards, chapters, checkins, context, creator, houseart, images, importers, languages, llm, memory, objectives, rag, recall, relationship, rulecards, safety, sharing, social, starters, storage, tts, userprefs, vault, webpush, worldvault
 from .samplers import DEFAULTS, build_options, pick_sampler_fields, preset_for
 
 # If the server ever freezes, `kill -USR1 <pid>` writes every thread's stack to the
@@ -511,6 +511,12 @@ class TtsReq(BaseModel):
     voice_id: Optional[str] = None       # explicit library voice (e.g. preview); wins over the character's
     exaggeration: Optional[float] = None
     cfg_weight: Optional[float] = None
+    language: Optional[str] = None       # the story's language (a non-English one uses the pod's multilingual voice)
+
+
+class MomentReq(BaseModel):
+    text: str = ""
+    model: str = ""
 
 
 class VoiceCreate(BaseModel):
@@ -1018,6 +1024,12 @@ async def llm_status():
 
 # --- accounts (multi-tenant; dormant unless LANTERN_ACCOUNTS is set) -----------
 
+def _menu_languages() -> list:
+    """English, plus every language with a menu translation in static/i18n/."""
+    have = {p.stem for p in (STATIC / "i18n").glob("*.json")} if (STATIC / "i18n").is_dir() else set()
+    return ["en"] + [c for c in languages.LANGUAGES if c != "en" and c in have]
+
+
 @app.get("/api/me")
 async def api_me(request: Request):
     """Whether accounts are on, and who (if anyone) is logged in. Always open."""
@@ -1028,6 +1040,8 @@ async def api_me(request: Request):
             "needs_admin": bool(os.environ.get("LANTERN_ADMIN", "").strip()),
             "support": bool(support_link()[0]),       # a "Support LANTERN" page is set up
             "signup_open": auth.accounts_enabled() and auth.signup_status()["open"],   # no invite needed
+            "languages": languages.listing(),          # what stories can be told in
+            "menu_languages": _menu_languages(),       # what the menus are translated into
             # A locked session learns only that it's locked — not whose it is.
             "user": None if locked else auth.public_user(user),
             "lock": dict(lock, locked=locked)}
@@ -2286,13 +2300,45 @@ async def tts_speak(req: TtsReq):
     cfg = None if req.cfg_weight is None else max(0.0, min(1.0, req.cfg_weight))
     try:
         audio = await tts.synthesize(text, ref_bytes=ref, ref_ext=ref_ext,
-                                     exaggeration=exag, cfg_weight=cfg)
+                                     exaggeration=exag, cfg_weight=cfg,
+                                     language=languages.clean(req.language) or None)
     except Exception as e:
         # Pod asleep / unreachable / model error — let the client fall back.
         raise HTTPException(502, _pod_error("voice service", e))
     if not audio:
         raise HTTPException(502, "The voice service returned no audio.")
     return Response(content=audio, media_type="audio/wav", headers={"Cache-Control": "no-store"})
+
+
+# "Picture this moment" in a story told in another language: the image model only reads
+# English, so the model first says what the moment looks like, in English.
+_MOMENT_LAST: dict = {}
+MOMENT_MIN_INTERVAL = 3.0
+MOMENT_TIMEOUT = 30
+
+
+@app.post("/api/moment-line")
+async def api_moment_line(req: MomentReq):
+    """{"line": one English line describing the moment}, or {"line": ""} when the model
+    can't say (the picture then uses the words as they are)."""
+    msgs = houseart.moment_messages(req.text)
+    if not msgs:
+        raise HTTPException(400, "Nothing to picture yet.")
+    key = (_current_user() or {}).get("id") or "_local"
+    now = time.time()
+    if now - _MOMENT_LAST.get(key, 0.0) < MOMENT_MIN_INTERVAL:
+        raise HTTPException(429, "One moment — give it a few seconds.")
+    _MOMENT_LAST[key] = now
+    model = locked_model() or (req.model or "").strip()
+    if not model:
+        return {"line": ""}
+    try:
+        out = await asyncio.wait_for(
+            llm.complete_chat(msgs, {"temperature": 0.4, "num_predict": 80, "num_ctx": 4096}, model, OLLAMA_URL),
+            MOMENT_TIMEOUT)
+    except Exception:
+        return {"line": ""}
+    return {"line": houseart.clean_moment_line(context.strip_think(out))}
 
 
 # --- image generation (Stable Diffusion on the GPU pod) -----------------------

@@ -159,8 +159,37 @@ COVER_SCENE_SYSTEM = (
     "place where it begins in one line of 8 to 20 words, the way a painter would see it: the "
     "setting, the time of day or night, the weather and light, and two or three concrete details. "
     "Describe only the place: no people, no characters, no names, no dialogue. "
-    "Reply with the description only."
+    "Write it in English, whatever language the story is in. Reply with the description only."
 )
+
+# "Picture this moment" in a story told in another language: the image model reads
+# English, so the model first says what the moment looks like, in English.
+MOMENT_SYSTEM = (
+    "You write captions for story paintings. Read the passage and describe what a painter would "
+    "show in one line of 10 to 30 words, in English: who is there, what they are doing, the place "
+    "and the light. No dialogue and no names. Reply with the description only."
+)
+MOMENT_MAX_CHARS = 1200
+
+
+def moment_messages(text: str) -> Optional[list]:
+    """The request for an English line about a story moment, or None if there's no text."""
+    text = re.sub(r"\s+", " ", str(text or "")).strip()[:MOMENT_MAX_CHARS]
+    if not text:
+        return None
+    return [{"role": "system", "content": MOMENT_SYSTEM}, {"role": "user", "content": text}]
+
+
+def clean_moment_line(raw: str) -> str:
+    """The model's answer as one plain line: no label, quotes or second paragraph."""
+    line = next((x.strip() for x in str(raw or "").splitlines() if x.strip()), "")
+    m = _PREAMBLE.match(line)
+    if m and len(m.group(1).split()) <= 6:
+        line = m.group(2)
+    line = _SCENE_LABEL.sub("", line).strip().strip('"\'“”*').strip()
+    return line[:300]
+
+
 _SCENE_SOURCE_CHARS = 2400
 # Words that put someone in the picture: the viewer or narrator (you, I, we) or a
 # third person (he, she). A cover is an empty place, so clauses with them go.

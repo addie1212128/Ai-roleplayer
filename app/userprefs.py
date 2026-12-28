@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import re
 
-from . import storage
+from . import languages, storage
 
 INTENSITIES = ("fade", "suggestive", "explicit")
 PACINGS = ("slow", "natural", "fast")
@@ -51,6 +51,9 @@ DEFAULTS = {
     "tz": "",                   # your timezone, as the browser reports it
     "tz_offset": 0,             # minutes east of UTC (used when the name isn't known here)
     "push_preview": False,      # phone notifications show the message itself (off: just who)
+    # Languages (app/languages.py): "" = automatic.
+    "reply_language": "",       # characters reply in this ("": the language you write in)
+    "ui_language": "",          # the menus ("": this device's language, when there's a translation)
 }
 
 
@@ -103,6 +106,9 @@ def _normalize(doc: dict) -> dict:
         out["tz"] = _tz_name(doc.get("tz"))
     if "tz_offset" in doc:
         out["tz_offset"] = _tz_offset(doc.get("tz_offset"))
+    for k in ("reply_language", "ui_language"):
+        if k in doc:
+            out[k] = languages.clean(doc.get(k))
     return out
 
 
@@ -139,6 +145,10 @@ def update(patch: dict) -> dict:
             cur[k] = _tz_name(v)        # an odd value just falls back to the offset
         elif k == "tz_offset":
             cur[k] = _tz_offset(v)
+        elif k in ("reply_language", "ui_language"):
+            if v and not languages.clean(v):
+                raise ValueError("That language isn't available yet.")
+            cur[k] = languages.clean(v)
         # unknown keys are ignored (forward-compatible clients)
     storage.save_user_prefs(cur)
     return cur

@@ -19,7 +19,7 @@ from __future__ import annotations
 import re
 from typing import Optional
 
-from . import rulecards, safety
+from . import languages, rulecards, safety
 
 # ---------------------------------------------------------------------------
 # token estimation (pre-call). Ground-truth counts come back from Ollama as
@@ -1039,7 +1039,8 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
     # --- fixed (stable-ish) head ---
     system_block = substitute(build_system_block(character, persona, settings.get("content_allowed", True))
                               + world_sections(lorebook)
-                              + rulecards.prompt_block(story),       # rule cards the player put in play
+                              + rulecards.prompt_block(story)        # rule cards the player put in play
+                              + languages.reply_rule(languages.story_language(settings)),
                               char_name, user_name)
     if settings.get("inner_monologue"):
         system_block += (
@@ -1113,6 +1114,11 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
     rc_nudge = rulecards.nudge(story)
     if rc_nudge:
         depth_injections.append((1, {"role": "system", "content": substitute(rc_nudge, char_name, user_name)}))
+
+    # The story's language: a reminder right before the reply (models drift back to English).
+    lang_line = languages.reminder(languages.story_language(settings))
+    if lang_line:
+        depth_injections.append((1, {"role": "system", "content": lang_line}))
 
     wd = writing_directives(settings, history_all)
     if wd:

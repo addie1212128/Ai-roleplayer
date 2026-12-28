@@ -864,6 +864,16 @@ def main():
         nav(page, "preferences")
         check("UI: no Support button while donations aren't set up",
               page.evaluate("document.querySelector('#set-support').classList.contains('hidden') && !state.supportOn"))
+        # Preferences › Language: what stories are told in
+        page.click('.prefs-nav [data-jump="language"]')
+        page.wait_for_selector("#prefs-reply-lang option", state="attached", timeout=3000)
+        check("UI: Preferences › Language offers Automatic and six story languages",
+              page.locator("#prefs-reply-lang option").count() == 7 and page.is_visible("#prefs-reply-lang"))
+        page.select_option("#prefs-reply-lang", "it")
+        page.wait_for_function("state.uprefs && state.uprefs.reply_language === 'it'", timeout=4000)
+        check("UI: choosing a story language saves it for every story", page.evaluate("storyLang({})") == "it")
+        page.select_option("#prefs-reply-lang", "")
+        page.wait_for_function("state.uprefs && state.uprefs.reply_language === ''", timeout=4000)
         page.click('.prefs-nav [data-jump="appearance"]')
         page.click('#prefs-theme [data-theme-opt="light"]')
         check("UI: theme picker applies light", page.evaluate("document.documentElement.getAttribute('data-theme')") == "light")

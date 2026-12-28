@@ -45,7 +45,7 @@ def clamp_text(text: str) -> str:
 
 async def synthesize(text: str, ref_bytes: Optional[bytes] = None, ref_ext: str = "",
                      exaggeration: Optional[float] = None,
-                     cfg_weight: Optional[float] = None) -> bytes:
+                     cfg_weight: Optional[float] = None, language: Optional[str] = None) -> bytes:
     """Return WAV audio bytes for `text`, cloning `ref_bytes` when given.
 
     Raises RuntimeError when TTS isn't configured and httpx errors when the pod
@@ -66,6 +66,8 @@ async def synthesize(text: str, ref_bytes: Optional[bytes] = None, ref_ext: str 
         payload["exaggeration"] = exaggeration
     if cfg_weight is not None:
         payload["cfg_weight"] = cfg_weight
+    if language and language != "en":       # the pod's multilingual voice (English is the default model)
+        payload["language"] = language
     async with httpx.AsyncClient(timeout=_timeout()) as client:
         r = await client.post(f"{url}/tts", json=payload)
         r.raise_for_status()
