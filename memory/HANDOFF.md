@@ -4,6 +4,13 @@ LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod, reac
 Tailscale (pod node `lantern-pod` = 100.109.84.121; /etc/lantern.env OLLAMA_URL / RP_TTS_URL / RP_IMG_URL
 point at :11434 / :5005 / :5006 there), built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## 2026-12-28 — DEV LOG #2 (Patreon PDF) + a dev-log builder
+docs/devlogs/devlog-02.md → docs/devlogs/devlog-02.pdf via `python scripts/build_devlog_pdf.py <md>` (dark
+LANTERN look, US Letter, one page per `<!-- page -->` block, masthead from the --- header (issue/title/date),
+`> quotes` = boxes, `![side: caption](img)` = picture beside the text; the build stops if a page overflows).
+Pictures in docs/devlogs/img/ (sample cards from a seeded test copy, captioned as a preview). Dev Log #1 was a
+Patreon post written in chat (no file). The thank-you list (Hearth $15+ perk) is still empty: add names there.
+
 ## Shipped 2026-12-28 — COMMUNITY STATS & RANKING (deploy: VPS pull + restart)
 Batch 1 of the pre-launch list (docs/ROADMAP.md top table; languages = BOTH, menus + replies, still to do).
 - app/cardstats.py: per-card stats in their OWN small doc (shared "card_stats"; a card holds its whole payload,
