@@ -4,6 +4,22 @@ LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod, reac
 Tailscale (pod node `lantern-pod` = 100.109.84.121; /etc/lantern.env OLLAMA_URL / RP_TTS_URL / RP_IMG_URL
 point at :11434 / :5005 / :5006 there), built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## Shipped 2026-12-28 — PROFILES & SUBSCRIBE (deploy: VPS pull + restart)
+Batch 2 of the pre-launch list. Next: world cards, then languages (both), then the public test.
+- Following = subscribing: publishing a card notifies each follower (kind "new_card", ✨, ref = card id;
+  main._notify_followers_new_card): not while one from that creator is still unread, not across a block, not
+  to suspended accounts, and an 18+ card only to followers allowed 18+ (_may_see_nsfw). Tapping it opens the
+  Community page on that card, outlined in gold (focusCommunityCard; clears filters, turns on 18+ if needed).
+- /api/share cards carry `followed`; Community has a Following checkbox (signed in only) + clearer empty text.
+- Profiles: counts.messages (social.messages_sent: a per-user "user_stats" doc; the first look counts all
+  history once via storage.count_user_messages, then chat sends add one) and `earned` (social.card_totals:
+  stars/clones/plays/messages across their cards). Stats row = Followers · Following · Stories · Messages, plus
+  "Their cards earned ⭐ 1 star · ⇩ 2 downloads · …". Follow button says it brings notifications.
+- FIX: profiles listed someone's published and favorite cards WITHOUT the 18+ gate; now same gate as the
+  Community page (your own profile still shows all yours). purge_user also drops card_stats + user_stats.
+- Tests: selftest test_profiles_subscribe (14); browser: focus, Following empty text, profile stats/earned
+  (plural), follow title. Hand-checked in accounts mode (follow → publish → notification → card lit → filter).
+
 ## 2026-12-28 — DEV LOG #2 (Patreon PDF) + a dev-log builder
 docs/devlogs/devlog-02.md → docs/devlogs/devlog-02.pdf via `python scripts/build_devlog_pdf.py <md>` (dark
 LANTERN look, US Letter, one page per `<!-- page -->` block, masthead from the --- header (issue/title/date),

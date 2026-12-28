@@ -1898,10 +1898,12 @@ async def chat(req: ChatReq):
                 story["last_turn_at"] = time.time()  # when you last played (check-ins wait on it)
             story.pop("checkin_unread", None)        # you're here: any check-in has been seen
             storage.save_story(story)
-            if action == "send":                     # community stats: a message for its card(s)
+            if action == "send":                     # stats: a message for its card(s), and for you
                 try:
                     for cid in cardstats.card_ids_for([character] + list(members or [])):
                         cardstats.bump(cid, "messages", 1, uid=storage.get_scope() or None)
+                    if auth.accounts_enabled() and storage.get_scope():
+                        social.note_message_sent(storage.get_scope())
                 except Exception:
                     pass                             # stats must never break a turn
             summarized = False
@@ -3037,15 +3039,44 @@ def _share_card_public(card: dict, uid: Optional[str]) -> dict:
     }
 
 
+def _may_see_nsfw(user: Optional[dict]) -> bool:
+    """Maturity gate: only an admin-approved (content_allowed) account — or the admin —
+    ever receives 18+ cards; everyone else can't surface them at all, regardless of the
+    client's "show 18+" toggle. An account held for saying it's under 18 gets none,
+    whatever its approval says."""
+    return bool(user and ((user.get("content_allowed") and not auth.age_held(user))
+                          or user.get("role") == "admin"))
+
+
 def _visible_cards(user: Optional[dict]) -> list[dict]:
-    """Published, non-hidden cards this viewer may see. Maturity gate: only an
-    admin-approved (content_allowed) account — or the admin — ever receives 18+ cards;
-    everyone else can't surface them at all, regardless of the client's "show 18+"
-    toggle. An account held for saying it's under 18 gets none, whatever its approval."""
-    may_see_nsfw = bool(user and ((user.get("content_allowed") and not auth.age_held(user))
-                                  or user.get("role") == "admin"))
+    """Published, non-hidden cards this viewer may see (see _may_see_nsfw)."""
+    may_see_nsfw = _may_see_nsfw(user)
     return [c for c in storage.shared_list("cards")
             if not c.get("hidden") and (may_see_nsfw or not c.get("nsfw"))]
+
+
+def _notify_followers_new_card(author: Optional[dict], card: dict) -> int:
+    """Following is subscribing: tell each follower about this creator's new card. Not
+    while one about this creator is still unread (no pile-ups), not across a block, not
+    to suspended accounts, and an 18+ card only reaches followers who may see it."""
+    if not author or not author.get("id"):
+        return 0
+    aid, name = author["id"], author.get("username") or ""
+    fans = social.followers(aid)
+    if not fans or not name:
+        return 0
+    unread = {n.get("uid") for n in storage.account_list("notifications")
+              if n.get("kind") == "new_card" and n.get("actor") == name and not n.get("read")}
+    sent = 0
+    for fid in fans:
+        if fid in unread or social.blocked_between(fid, aid):
+            continue
+        fan = auth.get_user(fid)
+        if not fan or fan.get("suspended") or (card.get("nsfw") and not _may_see_nsfw(fan)):
+            continue
+        social.notify(fid, "new_card", name, f"@{name} shared “{card.get('title') or 'a new card'}”", card.get("id"))
+        sent += 1
+    return sent
 
 
 @app.get("/api/share")
@@ -3053,7 +3084,9 @@ async def api_share_list(request: Request):
     """Every published card this viewer may see, top of all time first."""
     user = auth.user_for_request(request)
     uid = user.get("id") if user else None
-    out = [_share_card_public(c, uid) for c in _visible_cards(user)]
+    following = set(social.following(uid)) if uid else set()
+    out = [{**_share_card_public(c, uid), "followed": c.get("author_uid") in following}
+           for c in _visible_cards(user)]
     out.sort(key=lambda c: (c["score_all"], c.get("created") or 0), reverse=True)
     return out
 
@@ -3131,6 +3164,10 @@ async def api_share_publish(req: ShareReq, request: Request):
         "created": now,
         "updated": now,
     })
+    try:
+        _notify_followers_new_card(user, storage.shared_get("cards", cid) or {})
+    except Exception:
+        pass                                  # a notification must never block publishing
     return {"ok": True, "id": cid}
 
 
@@ -3258,11 +3295,14 @@ def _profile_view(target: dict, viewer: dict) -> dict:
     with storage.using_scope(tid):
         n_stories = len(storage.list_stories())
         n_chars = len(storage.list_characters())
-    pub = social.published_cards(tid)
+    # The same 18+ gate as the Community page: a profile mustn't show the viewer cards
+    # they couldn't see there (your own are always yours to see).
+    nsfw_ok = is_me or _may_see_nsfw(viewer)
+    pub = [c for c in social.published_cards(tid) if nsfw_ok or not c.get("nsfw")]
     fav_cards = []
     for ref in social.favorite_refs(tid, "card"):
         c = storage.shared_get("cards", ref)
-        if c and not c.get("hidden"):
+        if c and not c.get("hidden") and (nsfw_ok or not c.get("nsfw")):
             fav_cards.append(_share_card_public(c, vid))
 
     view = {
@@ -3283,9 +3323,11 @@ def _profile_view(target: dict, viewer: dict) -> dict:
             "following": len(social.following(tid)),
             "interactions": social.interactions_received(tid),
             "stories": n_stories,
+            "messages": social.messages_sent(tid),
             "characters": n_chars,
             "published": len(pub),
         },
+        "earned": social.card_totals(tid),       # what their cards earned: stars, downloads, plays
         "published": [_share_card_public(c, vid) for c in pub],
         "favorites_cards": fav_cards,
     }

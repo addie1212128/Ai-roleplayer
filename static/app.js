@@ -6615,12 +6615,24 @@ let _communityCards = [];
 async function openCommunity() { navigate("#/community"); }
 
 let _communityTag = "";          // the tag the grid is filtered to ("" = none)
+let _communityFocus = "";        // a card to scroll to and light up once it's drawn
+
+// From a "new card" notification: show that card, clearing filters that could hide it.
+function focusCommunityCard(cid) {
+  _communityFocus = cid; _communityTag = "";
+  const s = $("#community-search"); if (s) s.value = "";
+  const f = $("#community-following"); if (f) f.checked = false;
+  const g = $("#community-genre"); if (g) g.value = "";
+  if (location.hash === "#/community") loadCommunity(); else navigate("#/community");
+}
 
 async function loadCommunity() {
   const grid = $("#community-grid");
   grid.innerHTML = `<div class="hint" style="padding:20px">Loading…</div>`;
   try { _communityCards = await api.listShared(); }
   catch (e) { grid.innerHTML = ""; showToast("⚠️ Couldn't load community — " + (e.message || "")); return; }
+  const fw = $("#community-following-wrap");
+  if (fw) fw.classList.toggle("hidden", !(state.accounts && state.me));
   populateCommunityGenres();
   renderCommunityCards();
   renderCommunityCreators();
@@ -6706,6 +6718,8 @@ function renderCommunityCards() {
   if (genre) list = list.filter((c) => (c.genre || "") === genre);
   renderCommunityTags(list);
   if (tag) list = list.filter((c) => (c.tags || []).includes(tag));
+  const onlyFollowing = !!($("#community-following") && $("#community-following").checked);
+  if (onlyFollowing) list = list.filter((c) => c.followed);
   if (q) list = list.filter((c) =>
     (c.title || "").toLowerCase().includes(q) || (c.author || "").toLowerCase().includes(q) ||
     (c.blurb || "").toLowerCase().includes(q) || ((c.preview || {}).name || "").toLowerCase().includes(q) ||
@@ -6718,11 +6732,17 @@ function renderCommunityCards() {
   list = list.slice().sort((a, b) => (key(b) - key(a)) || ((b.created || 0) - (a.created || 0)));
   const ranked = sort === "trending" || sort === "top";
   grid.innerHTML = "";
-  $("#community-empty").classList.toggle("hidden", list.length > 0);
+  const empty = $("#community-empty");
+  empty.classList.toggle("hidden", list.length > 0);
+  empty.textContent = !_communityCards.length
+    ? "No cards shared yet — be the first! Open a character and hit “Share to community”."
+    : onlyFollowing ? "No cards from people you follow yet. Follow creators from their profile to see their cards here."
+    : "Nothing matches these filters.";
   list.forEach((c, i) => {
     const pv = c.preview || {};
     const card = document.createElement("div");
     card.className = "hub-card community-card" + (c.nsfw ? " nsfw-art" : "");
+    card.dataset.card = c.id;
     const earned = sort === "trending" ? c.score_week : c.score_all;
     const rank = ranked && i < 3 && earned > 0 ? `<span class="cc-rank r${i + 1}" title="#${i + 1} ${sort === "trending" ? "this week" : "of all time"}">#${i + 1}</span>` : "";
     const tags = (c.tags || []).slice(0, 4).map((t) =>
@@ -6769,6 +6789,21 @@ function renderCommunityCards() {
     card.appendChild(acts);
     grid.appendChild(card);
   });
+  if (_communityFocus) {
+    const target = _communityFocus;
+    _communityFocus = "";
+    const el = grid.querySelector(`[data-card="${CSS.escape(target)}"]`);
+    if (el) {
+      el.scrollIntoView({ block: "center", behavior: "smooth" });
+      el.classList.add("cc-focus");
+      setTimeout(() => el.classList.remove("cc-focus"), 3000);
+    } else {
+      const c = _communityCards.find((x) => x.id === target);
+      if (c && c.nsfw && !$("#community-nsfw").checked) {     // an 18+ card: show 18+ and look again
+        $("#community-nsfw").checked = true; _communityFocus = target; renderCommunityCards();
+      } else showToast("That card isn't on the Community page anymore.");
+    }
+  }
 }
 
 async function cloneSharedCard(id, btn) {
@@ -6856,7 +6891,7 @@ function renderProfile(p) {
   const photo = p.photo ? `<img src="${escapeHtml(p.photo)}" alt="" />` : "👤";
   const actions = p.is_me
     ? `<button class="primary" id="pf-edit">✎ Edit profile</button>`
-    : `<button class="primary follow-btn${p.is_following ? " following" : ""}" id="pf-follow">${p.is_following ? "✓ Following" : "+ Follow"}</button>` +
+    : `<button class="primary follow-btn${p.is_following ? " following" : ""}" id="pf-follow" title="Follow to get a notification when they share something new">${p.is_following ? "✓ Following" : "+ Follow"}</button>` +
       `<button class="ghost" id="pf-block">${p.blocked_by_me ? "Unblock" : "Block"}</button>` +
       `<button class="ghost" id="pf-report">⚑ Report</button>`;
   const chips = (arr, make) => arr.map(make).join("");
@@ -6873,7 +6908,7 @@ function renderProfile(p) {
   }
   const pubHtml = pub.length
     ? `<div class="profile-section"><h4>🌐 Published (${pub.length})</h4><div class="fav-chip-row">` +
-      chips(pub, (x) => { const pv = x.preview || {}; return `<div class="fav-chip"><span class="fc-emoji">${escapeHtml(pv.avatar || "🎭")}</span><span class="fc-title">${escapeHtml(x.title || "Untitled")}</span><span class="fc-by">⇩ ${x.clones || 0}</span></div>`; }) +
+      chips(pub, (x) => { const pv = x.preview || {}; return `<div class="fav-chip"><span class="fc-emoji">${escapeHtml(pv.avatar || "🎭")}</span><span class="fc-title">${escapeHtml(x.title || "Untitled")}</span><span class="fc-by">⭐ ${fmtCount(x.stars)} · ⇩ ${fmtCount(x.clones)}</span></div>`; }) +
       `</div></div>`
     : "";
   card.innerHTML = `<div class="profile-card-body">` +
@@ -6884,8 +6919,12 @@ function renderProfile(p) {
     `<div class="profile-stats">` +
     `<div class="stat clickable" id="pf-followers"><b>${c.followers || 0}</b><span>Followers</span></div>` +
     `<div class="stat clickable" id="pf-following"><b>${c.following || 0}</b><span>Following</span></div>` +
-    `<div class="stat"><b>${c.interactions || 0}</b><span>Interactions</span></div>` +
-    `<div class="stat"><b>${c.stories || 0}</b><span>Stories</span></div></div>` +
+    `<div class="stat"><b>${fmtCount(c.stories)}</b><span>Stories</span></div>` +
+    `<div class="stat"><b>${fmtCount(c.messages)}</b><span>Messages</span></div></div>` +
+    (pub.length ? `<div class="profile-earned">${p.is_me ? "Your" : "Their"} cards earned ` +
+      [["⭐", "stars", "star"], ["⇩", "clones", "download"], ["▶", "plays", "play"], ["💬", "messages", "message"]]
+        .map(([icon, key, word]) => { const n = (p.earned || {})[key] || 0;
+          return `<b>${icon} ${fmtCount(n)}</b> ${word}${n === 1 ? "" : "s"}`; }).join(" · ") + `</div>` : "") +
     `<div class="profile-actions">${actions}</div>` + favHtml + pubHtml + close + `</div>`;
   $("#pf-close").onclick = () => $("#profile-modal").classList.add("hidden");
   $("#pf-followers").onclick = () => openFollowList(p.username, "followers");
@@ -7366,7 +7405,7 @@ function checkinsSection() {
 }
 
 // --- notifications ---
-const _NOTIF_ICON = { follow: "👤", favorite: "⭐", clone: "⇩" };
+const _NOTIF_ICON = { follow: "👤", favorite: "⭐", clone: "⇩", new_card: "✨" };
 async function refreshNotifBadge() {
   if (!(state.accounts && state.me)) return;
   try {
@@ -7387,7 +7426,8 @@ async function openNotifications() {
       const when = n.created ? new Date(n.created * 1000).toLocaleString() : "";
       row.innerHTML = `<div class="fu-ava">${_NOTIF_ICON[n.kind] || "🔔"}</div>` +
         `<div class="fu-name"><b>${escapeHtml(n.text || "")}</b><span>${escapeHtml(when)}</span></div>`;
-      if (n.actor) row.onclick = () => { $("#notif-modal").classList.add("hidden"); openProfile(n.actor); };
+      if (n.kind === "new_card" && n.ref) row.onclick = () => { $("#notif-modal").classList.add("hidden"); focusCommunityCard(n.ref); };
+      else if (n.actor) row.onclick = () => { $("#notif-modal").classList.add("hidden"); openProfile(n.actor); };
       box.appendChild(row);
     }
     await api.markNotifsRead();
@@ -7710,7 +7750,7 @@ function init() {
   }
   $("#community-refresh").onclick = loadCommunity;
   { const cs = $("#community-search"); if (cs) cs.addEventListener("input", renderCommunityCards); }
-  ["#community-sort", "#community-genre", "#community-nsfw"].forEach((s) => {
+  ["#community-sort", "#community-genre", "#community-nsfw", "#community-following"].forEach((s) => {
     const el = $(s); if (el) el.addEventListener("change", renderCommunityCards);
   });
   $("#community-nsfw").addEventListener("change", renderCommunityCards);

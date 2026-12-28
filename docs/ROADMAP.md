@@ -9,13 +9,13 @@ The owner decided to hold the public test until these are in. (Open signups is b
 | Idea | Already there | Still to build |
 |---|---|---|
 | Ranking | **DONE 2026-12-28:** trending this week, top of all time, most stars / played / downloaded, newest; #1–#3 badges; top creators | — |
-| Favorite / subscribe notifications | Favorites; following creators; creators are notified of favorites, clones and follows | "New from someone you follow" notifications |
-| Profile system | Public profiles: photo, followers / following, published cards, block / report | Stats on profiles (stories made, messages sent, stars received) |
+| Favorite / subscribe notifications | **DONE 2026-12-28:** following = subscribing: a ✨ notification when someone you follow shares a card (opens it, lit up); a Following filter | — |
+| Profile system | **DONE:** profiles show stories made, messages sent, and what their cards earned (stars, downloads, plays, messages) | — |
 | Search bar | Community search (title, author, blurb, character, **tags**; `#tag` filters); ⌘K for your own things | — |
 | Like / star | **DONE:** favorites are public ⭐ stars with a count on every card | — |
 | Tags on worlds | **DONE:** tags on worlds (world editor) and cards (from the character + world, editable at publish), clickable to filter, popular-tags row | — |
 | Downloads and runs | **DONE:** ⇩ downloads and ▶ plays (stories started from a download, once per player per day) | — |
-| Messages sent, stories made | **Cards DONE:** 💬 messages sent; profiles already show stories made | Messages sent on profiles (with the profile batch) |
+| Messages sent, stories made | **DONE:** on cards (💬) and on profiles (stories, messages) | — |
 | World cards that change how the world works | Worlds only travel bundled with a character card | Open question: shareable world cards, "rule cards" that twist a world, or both |
 | Languages | — | **Owner chose BOTH:** translated menus and characters replying in the player's language |
 

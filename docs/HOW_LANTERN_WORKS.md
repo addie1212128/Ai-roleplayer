@@ -135,7 +135,9 @@ Screen like an app.
 - **Community:** publish a character, with its world, for others to download. Every card
   shows its ⭐ stars, ⇩ downloads, ▶ plays and 💬 messages sent; sort by what's trending
   this week or the top of all time, tap a #tag (or search one) to filter, and see the top
-  creators. Star the cards you love and follow their creators.
+  creators. Star the cards you love, and follow creators to get a notification whenever
+  they share something new (**Following** shows just their cards). Profiles show stories
+  made, messages sent and what someone's cards have earned.
 
 ---
 

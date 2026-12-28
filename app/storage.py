@@ -409,6 +409,12 @@ def delete_character(cid: str) -> bool:
 
 # ----- stories ----------------------------------------------------------------
 
+def count_user_messages() -> int:
+    """Messages the player has written across their stories (the current scope)."""
+    return sum(1 for s in _list(STORY_DIR) for m in (s.get("messages") or [])
+               if isinstance(m, dict) and m.get("role") == "user")
+
+
 def list_stories() -> list[dict]:
     out = []
     for s in _list(STORY_DIR):

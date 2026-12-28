@@ -765,6 +765,33 @@ def main():
             _st.shared_delete("cards", cid)
             _st.shared_delete("card_stats", cid)
 
+        # ---- subscribe + profiles (accounts-only screens, drawn with stand-in data) ---------------
+        page.evaluate("loadCommunity()")                       # the sample cards above are gone now
+        page.wait_for_function("_communityCards.length > 0 && !_communityCards.some(c => c.id.startsWith('bt-'))",
+                               timeout=4000)
+        target = page.evaluate("(_communityCards[0] || {}).id")
+        page.evaluate("focusCommunityCard(arguments[0])".replace("arguments[0]", json.dumps(target)))
+        page.wait_for_function(f"document.querySelector('[data-card={json.dumps(target)}]') && "
+                               f"document.querySelector('[data-card={json.dumps(target)}]').classList.contains('cc-focus')", timeout=4000)
+        check("UI: a new-card notification opens the card, lit up", True)
+        page.evaluate("document.querySelector('#community-following').checked = true; renderCommunityCards()")
+        check("UI: Following with nobody followed explains itself",
+              "people you follow" in page.inner_text("#community-empty") and page.locator("#community-grid .community-card").count() == 0)
+        page.evaluate("document.querySelector('#community-following').checked = false; renderCommunityCards()")
+        prof = page.evaluate("""() => { renderProfile({ username: 'mira', display_name: 'mira', is_me: false, is_following: true,
+            counts: { followers: 3, following: 1, stories: 12, messages: 1500 },
+            earned: { stars: 1, clones: 2, plays: 0, messages: 40 },
+            published: [{ title: 'Vesper', stars: 1, clones: 2, preview: {} }] });
+          const out = { stats: [...document.querySelectorAll('#profile-card .profile-stats .stat span')].map(s => s.textContent),
+                        earned: document.querySelector('#profile-card .profile-earned').textContent,
+                        follow: document.querySelector('#pf-follow').title };
+          document.querySelector('#profile-modal').classList.add('hidden'); return out; }""")
+        check("UI: profiles show followers, following, stories and messages",
+              prof["stats"] == ["Followers", "Following", "Stories", "Messages"], json.dumps(prof))
+        check("UI: profiles show what their cards earned",
+              prof["earned"] == "Their cards earned ⭐ 1 star · ⇩ 2 downloads · ▶ 0 plays · 💬 40 messages", prof["earned"])
+        check("UI: Follow says it brings notifications", "notification" in prof["follow"])
+
         # ---- world tags: typed in the world editor, saved clean -------------------------------
         page.evaluate("openLoreModal()")
         page.wait_for_selector("#lore-modal:not(.hidden)", timeout=3000)

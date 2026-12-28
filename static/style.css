@@ -2482,3 +2482,8 @@ body.in-call .toast, body.in-call[data-page="story"] .toast { top: max(16px, env
 .cc-cstars { color: var(--muted); }
 .community-tags .chip.on { color: var(--ink, #fff); background: color-mix(in srgb, var(--accent, #9a6cf5) 30%, var(--panel-2));
   border-color: color-mix(in srgb, var(--accent, #9a6cf5) 70%, var(--border)); }
+/* Community: a card you arrived at from a notification */
+.community-card.cc-focus { outline: 2px solid #e8b06a; outline-offset: 2px; box-shadow: 0 0 0 6px rgba(232, 176, 106, .22); }
+/* Profile: what someone's cards have earned */
+.profile-earned { font-size: 12.5px; color: var(--muted); margin: -4px 0 12px; text-align: center; line-height: 1.6; }
+.profile-earned b { color: var(--ink, #fff); font-weight: 600; }

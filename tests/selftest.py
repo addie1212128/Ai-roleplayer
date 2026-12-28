@@ -5614,6 +5614,110 @@ def test_card_stats():
         else:
             os.environ["LANTERN_ACCOUNTS"] = saved
 
+def test_profiles_subscribe():
+    """Following is subscribing: followers hear about a creator's new cards (no pile-ups,
+    blocks and the 18+ gate respected); the Community can show only people you follow;
+    profiles show messages sent and what someone's cards earned, and never show a viewer
+    18+ cards they couldn't see on the Community page."""
+    import time as _t
+    import app.main as main
+    from fastapi.testclient import TestClient
+    from app import auth, cardstats, social, storage
+    saved = os.environ.get("LANTERN_ACCOUNTS")
+    try:
+        os.environ["LANTERN_ACCOUNTS"] = "1"
+        main.OLLAMA_URL = "http://127.0.0.1:11577"          # the stand-in model from test_integration
+        cl, ids = {}, {}
+        for name, ok18 in (("pscreator", True), ("psfan", False), ("psfan2", True), ("psblock", True), ("psother", True)):
+            uid = storage.new_id()
+            salt, ph = auth.hash_password("pw-" + name)
+            storage.account_save("users", uid, {"id": uid, "username": name, "salt": salt, "password_hash": ph,
+                                                "role": "user", "content_allowed": ok18, "suspended": False,
+                                                "created": _t.time()})
+            c = TestClient(main.app)
+            c.post("/api/login", json={"username": name, "password": "pw-" + name})
+            cl[name], ids[name] = c, uid
+        creator = cl["pscreator"]
+        for f in ("psfan", "psfan2", "psblock"):
+            cl[f].post("/api/users/pscreator/follow")
+        cl["psblock"].post("/api/users/pscreator/block")
+
+        def news(name, unread_only=False):
+            return [n for n in social.notifications(ids[name])
+                    if n.get("kind") == "new_card" and (not unread_only or not n.get("read"))]
+
+        def publish(title, nsfw=False):
+            ch = creator.post("/api/characters?paint=0", json={"name": title, "description": "Someone new."}).json()
+            return creator.post("/api/share", json={"character_id": ch["id"], "title": title, "nsfw": nsfw,
+                                                    "confirm": True}).json()["id"]
+        a = publish("Ashen Bride")
+        n1, n2 = news("psfan"), news("psfan2")
+        check("subscribe: followers hear about a new card",
+              len(n1) == 1 and len(n2) == 1 and n1[0]["ref"] == a and n1[0]["actor"] == "pscreator"
+              and "Ashen Bride" in n1[0]["text"], json.dumps(n1))
+        check("subscribe: someone who blocked the creator hears nothing", not news("psblock"))
+        check("subscribe: nobody else does either", not news("psother"))
+        publish("Second Card")
+        check("subscribe: no pile-up while one is still unread", len(news("psfan")) == 1 and len(news("psfan2")) == 1)
+        cl["psfan"].post("/api/notifications/read")
+        c3 = publish("Third Card")
+        check("subscribe: once read, the next card notifies again",
+              len(news("psfan", True)) == 1 and news("psfan", True)[0]["ref"] == c3 and len(news("psfan2")) == 1)
+        cl["psfan"].post("/api/notifications/read")
+        cl["psfan2"].post("/api/notifications/read")
+        d = publish("After Dark", nsfw=True)
+        check("subscribe: an 18+ card only reaches followers who may see it",
+              not news("psfan", True) and [n["ref"] for n in news("psfan2", True)] == [d])
+
+        other = cl["psother"].post("/api/characters?paint=0", json={"name": "Outsider", "description": "Elsewhere."}).json()
+        cl["psother"].post("/api/share", json={"character_id": other["id"], "title": "Outsider", "confirm": True})
+        mine = {c["title"]: c.get("followed") for c in cl["psfan"].get("/api/share").json()}
+        check("subscribe: cards from people you follow are marked for the Following filter",
+              mine.get("Ashen Bride") is True and mine.get("Outsider") is False, json.dumps(mine))
+
+        titles = lambda prof: [x["title"] for x in prof.get("published", [])]
+        check("profiles: an 18+ card stays off the profile for a viewer not approved for 18+",
+              "After Dark" not in titles(cl["psfan"].get("/api/users/pscreator").json())
+              and "Ashen Bride" in titles(cl["psfan"].get("/api/users/pscreator").json()))
+        check("profiles: ...but shows for an approved viewer, and on your own profile",
+              "After Dark" in titles(cl["psfan2"].get("/api/users/pscreator").json())
+              and "After Dark" in titles(creator.get("/api/profile").json()))
+
+        talker = cl["psother"]                               # nobody has looked at their profile yet
+        ch = talker.post("/api/characters?paint=0", json={"name": "Talker", "description": "Chatty."}).json()
+        story = talker.post("/api/stories", json={"title": "Old talk", "character_id": ch["id"], "character_name": "Talker",
+                                                   "model": "mistral-nemo:12b", "messages": [
+                                                       {"role": "assistant", "content": "Hi."},
+                                                       {"role": "user", "content": "Hello."},
+                                                       {"role": "assistant", "content": "How are you?"},
+                                                       {"role": "user", "content": "Fine."}]}).json()
+        prof = cl["psfan"].get("/api/users/psother").json()
+        check("profiles: messages sent count the history from before", prof["counts"].get("messages") == 2,
+              str(prof["counts"]))
+        _ = talker.post("/api/chat", json={"story_id": story["id"], "action": "send", "user_message": "One more."}).text
+        prof = cl["psfan"].get("/api/users/psother").json()
+        check("profiles: ...and every message after", prof["counts"].get("messages") == 3, str(prof["counts"]))
+
+        cl["psfan2"].post("/api/favorites", json={"kind": "card", "ref_id": a})
+        cl["psfan"].post(f"/api/share/{a}/clone")
+        earned = cl["psfan"].get("/api/users/pscreator").json().get("earned", {})
+        check("profiles: what their cards earned (stars, downloads)",
+              earned.get("stars") == 1 and earned.get("clones") == 1, json.dumps(earned))
+
+        cards = [c["id"] for c in storage.shared_list("cards") if c.get("author_uid") == ids["pscreator"]]
+        social.purge_user(ids["pscreator"], "pscreator")
+        check("profiles: deleting an account clears its stats and its cards' stats",
+              storage.account_get("user_stats", ids["pscreator"]) is None
+              and not any(storage.shared_get("card_stats", c) for c in cards))
+        for c in storage.shared_list("cards"):
+            if c.get("author_uid") == ids["psother"]:
+                storage.shared_delete("cards", c["id"])
+    finally:
+        if saved is None:
+            os.environ.pop("LANTERN_ACCOUNTS", None)
+        else:
+            os.environ["LANTERN_ACCOUNTS"] = saved
+
 def main():
     print("Running AI Roleplayer backend self-test...\n")
     for fn in [test_samplers, test_strip_think, test_substitute, test_examples,
@@ -5630,7 +5734,7 @@ def main():
                test_integration, test_step5, test_accounts, test_social, test_images, test_safety_floor,
                test_step5_accounts, test_step6_art, test_minor_signal, test_creator, test_house_style,
                test_importers, test_better_covers, test_checkins, test_push, test_offline_wording,
-               test_health_check, test_pod_watchdog_boot, test_voice_calls, test_support_page, test_open_signups, test_card_stats]:
+               test_health_check, test_pod_watchdog_boot, test_voice_calls, test_support_page, test_open_signups, test_card_stats, test_profiles_subscribe]:
         try:
             fn()
         except Exception as e:

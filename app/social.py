@@ -170,6 +170,46 @@ def interactions_received(uid: str) -> int:
     return total
 
 
+def card_totals(uid: str) -> dict:
+    """What this creator's published cards have earned: stars, downloads, plays, messages."""
+    out = {f: 0 for f in cardstats.FIELDS}
+    for c in published_cards(uid):
+        st = cardstats.get(c.get("id") or "", c)
+        for f in cardstats.FIELDS:
+            out[f] += int(st.get(f) or 0)
+    return out
+
+
+def _count_history(uid: str) -> dict:
+    with storage.using_scope(uid):
+        n = storage.count_user_messages()
+    doc = {"id": uid, "messages": n, "since": time.time()}
+    storage.account_save("user_stats", uid, doc)
+    return doc
+
+
+def messages_sent(uid: str) -> int:
+    """Messages this player has written in their stories. The first look counts their
+    whole history once; after that a running count is kept."""
+    if not storage.is_safe_id(uid):
+        return 0
+    doc = storage.account_get("user_stats", uid) or _count_history(uid)
+    return int(doc.get("messages") or 0)
+
+
+def note_message_sent(uid: str) -> None:
+    """One more message written. Called once the reply is saved, so the message is already
+    in its story: with no running count yet, counting the history includes it."""
+    if not uid or not storage.is_safe_id(uid):
+        return
+    doc = storage.account_get("user_stats", uid)
+    if doc is None:
+        _count_history(uid)
+        return
+    doc["messages"] = int(doc.get("messages") or 0) + 1
+    storage.account_save("user_stats", uid, doc)
+
+
 # --- notifications ------------------------------------------------------------
 # One doc per notification in the global account store: {uid (recipient), kind
 # (follow|favorite|clone), actor (username, for click-through), text, ref, read}.
@@ -232,4 +272,6 @@ def purge_user(uid: str, username: str = "") -> dict:
     for cid in card_ids:
         if cid and storage.shared_delete("cards", cid):
             gone["cards"] += 1
+        cardstats.delete(cid or "")
+    storage.account_delete("user_stats", uid)
     return gone
