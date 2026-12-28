@@ -102,7 +102,7 @@
         <li><span class="lp-ico">🎲</span><div><b>Tabletop dice</b><p>D20 and percentile skill checks for real suspense and surprise.</p></div></li>
         <li><span class="lp-ico">🌐</span><div><b>Community</b><p>Share and clone characters and worlds with other players.</p></div></li>
       </ul>
-      <p class="lp-note">Invite-only · 18+ · runs on a privately hosted, fully fine-tuned model.</p>
+      <p class="lp-note"><span id="lp-access">Invite-only</span> · 18+ · runs on a privately hosted, fully fine-tuned model.</p>
       <p class="lp-note">Every character is an AI, not a person. Companion AI may not be suitable for minors. <a href="/safety" target="_blank" rel="noopener">Safety &amp; support</a></p>
     </section>
     <form id="auth-form" class="auth-card">
@@ -1275,7 +1275,14 @@
         <div id="admin-users" class="admin-list"></div>
       </div>
       <div class="admin-section">
-        <h4>Invite codes</h4>
+        <h4>Signups &amp; invite codes</h4>
+        <div class="admin-signup">
+          <label class="admin-signup-row"><input type="checkbox" id="admin-signup-open" /> <b>Open signups</b>
+            <span class="admin-row-sub">anyone can create an account, no invite needed</span></label>
+          <label class="admin-signup-row admin-row-sub">Close by itself after
+            <input type="number" id="admin-signup-cap" min="0" max="100000" step="1" value="50" inputmode="numeric" /> new accounts (0 = no limit)</label>
+          <div id="admin-signup-status" class="admin-row-sub" role="status"></div>
+        </div>
         <div id="admin-invites" class="admin-list"></div>
       </div>
       <div class="admin-section">

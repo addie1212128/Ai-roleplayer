@@ -4,6 +4,29 @@ LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod, reac
 Tailscale (pod node `lantern-pod` = 100.109.84.121; /etc/lantern.env OLLAMA_URL / RP_TTS_URL / RP_IMG_URL
 point at :11434 / :5005 / :5006 there), built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## NEXT (planned for 2026-12-28): finish Discord + open LANTERN to the public for a stress test
+Owner's plan. Order: (1) deploy (VPS pull + restart; brings open signups, the PayPal removal and voice calls;
+then `pod_watchdog.sh restart tts` on the pod if voice calls weren't deployed yet), (2) Discord: create one role
+per tier in the server and keep the Patreon bot's role ABOVE them (Discord only lets a bot hand out roles below
+its own), then Patreon › Settings › Apps › Discord: toggle each tier, pick its role, Update, (3) publish the
+Patreon page and set LANTERN_SUPPORT_URL (command in the support section below), (4) Admin › Signups & invite
+codes: tick Open signups with a cap (25–50 to start), (5) watch: reply times on the one A6000, the signup count,
+`journalctl -t lantern-health`, `pod_watchdog.sh status`. Overloaded → untick Open signups (existing accounts
+keep working). New public accounts start with explicit OFF until approved in Admin › Testers.
+Not yet done and worth weighing before going wide: age checks are self-confirmed only; NCMEC registration.
+
+## Shipped 2026-12-28 — OPEN SIGNUPS (deploy: VPS pull + restart; nothing changes until the admin flips it)
+Admin › "Signups & invite codes": an Open signups switch + "close by itself after N new accounts" (0 = no
+limit). auth.signup_status()/set_signup_open() keep settings/"signup" in the account store {open, cap, joined,
+closed_reason: admin|cap}; reopening counts from zero; a cap at/under the count closes at once. signup(): a
+usable invite always works (auth.invite_usable); otherwise open → account with joined_via "open" (counted, closes
+at the cap); else the old invite errors. /api/signup: open signups without a usable invite are limited to
+LANTERN_SIGNUPS_PER_IP (default 5) per address per hour (successful ones counted; a made-up invite can't dodge
+it). GET/POST /api/admin/signup (admin only). /api/me `signup_open` → the sign-up form hides the invite box,
+the toggle says "New here? Create an account", the landing line says "Open for testing" (#lp-access).
+Tests: selftest test_open_signups (21); browser: the form in both states. Hand-checked in accounts mode: admin
+opens with cap 10 → visitor signs up with no code → count shows 1 of 10 → admin closes; no page errors.
+
 ## Shipped 2026-12-27 — SUPPORT PAGE: NO MORE PERSONAL PAYPAL (deploy: VPS pull + restart)
 The owner's PayPal.me link showed their real name. Removed it everywhere: /donate no longer has PayPal amount
 buttons, the custom box or the QR image (static/paypal-qr.png deleted). The page now links wherever

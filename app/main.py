@@ -272,6 +272,11 @@ class SignupReq(BaseModel):
     agree_terms: bool = False
 
 
+class SignupGateReq(BaseModel):
+    open: bool = False
+    cap: int = 0                      # close by itself after this many new accounts (0 = no limit)
+
+
 class ContactReq(BaseModel):
     name: str = ""          # optional — who's writing
     email: str = ""         # optional — so the operator can reply
@@ -1007,19 +1012,49 @@ async def api_me(request: Request):
     return {"accounts": auth.accounts_enabled(),
             "needs_admin": bool(os.environ.get("LANTERN_ADMIN", "").strip()),
             "support": bool(support_link()[0]),       # a "Support LANTERN" page is set up
+            "signup_open": auth.accounts_enabled() and auth.signup_status()["open"],   # no invite needed
             # A locked session learns only that it's locked — not whose it is.
             "user": None if locked else auth.public_user(user),
             "lock": dict(lock, locked=locked)}
 
 
+# Open signups (no invite): at most this many new accounts per address per hour, so one
+# person or script can't fill the place up. Invite signups aren't counted.
+SIGNUPS_PER_IP = 5
+SIGNUP_IP_WINDOW = 3600.0
+_SIGNUP_IPS: dict = {}
+
+
+def _signups_per_ip() -> int:
+    try:
+        return max(1, int(os.environ.get("LANTERN_SIGNUPS_PER_IP", "") or SIGNUPS_PER_IP))
+    except ValueError:
+        return SIGNUPS_PER_IP
+
+
+def _open_signups_from(ip: str) -> int:
+    now = time.time()
+    if len(_SIGNUP_IPS) > 8192:
+        for k in [k for k, v in _SIGNUP_IPS.items() if not any(t > now - SIGNUP_IP_WINDOW for t in v)]:
+            _SIGNUP_IPS.pop(k, None)
+    hits = [t for t in _SIGNUP_IPS.get(ip, []) if t > now - SIGNUP_IP_WINDOW]
+    _SIGNUP_IPS[ip] = hits
+    return len(hits)
+
+
 @app.post("/api/signup")
-async def api_signup(req: SignupReq, response: Response):
+async def api_signup(req: SignupReq, request: Request, response: Response):
     if not auth.accounts_enabled():
         raise HTTPException(404, "Accounts are not enabled.")
+    ip = _client_ip(request)
+    if auth.signup_status()["open"] and not auth.invite_usable(req.invite) and _open_signups_from(ip) >= _signups_per_ip():
+        raise HTTPException(429, "Too many new accounts from here — try again in an hour.")
     user, err = auth.signup(req.username, req.password, req.invite,
                             req.age_confirm, req.agree_terms)
     if err:
         raise HTTPException(400, err)
+    if user.get("joined_via") == "open":
+        _SIGNUP_IPS.setdefault(ip, []).append(time.time())
     _set_session_cookie(response, auth.create_session(user["id"]))
     return {"ok": True, "user": auth.public_user(user)}
 
@@ -1147,6 +1182,19 @@ async def api_create_invite(request: Request):
 async def api_list_invites(request: Request):
     _require_admin(request)
     return {"invites": auth.list_invites()}
+
+
+@app.get("/api/admin/signup")
+async def api_admin_signup_status(request: Request):
+    """Whether signups are open to anyone (no invite), and how many have joined since."""
+    _require_admin(request)
+    return auth.signup_status()
+
+
+@app.post("/api/admin/signup")
+async def api_admin_signup_set(req: SignupGateReq, request: Request):
+    user = _require_admin(request)
+    return auth.set_signup_open(req.open, req.cap, user["id"])
 
 
 @app.post("/api/invites/{code}/revoke")

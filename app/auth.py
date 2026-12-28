@@ -127,7 +127,7 @@ def signup(username, password, invite, age_confirmed, agreed_terms=False) -> tup
         return None, "That username is already taken."
 
     is_first = len(storage.account_list("users")) == 0
-    role, inv = "user", None
+    role, inv, via = "user", None, "invite"
     if is_first:
         admin_name = os.environ.get("LANTERN_ADMIN", "").strip()
         if admin_name and username.lower() != admin_name.lower():
@@ -136,11 +136,15 @@ def signup(username, password, invite, age_confirmed, agreed_terms=False) -> tup
             return None, "The first account must be the designated administrator."
         role = "admin"
     else:
+        # A good invite always works. Without one, signups must be open (a public test).
         invite = (invite or "").strip()
-        if not _INVITE_RE.match(invite):
+        if invite_usable(invite):
+            inv = storage.account_get("invites", invite)
+        elif signup_status()["open"]:
+            inv, via = None, "open"
+        elif not _INVITE_RE.match(invite):
             return None, "A valid invite code is required."
-        inv = storage.account_get("invites", invite)
-        if not inv or inv.get("used_by") or inv.get("revoked"):
+        else:
             return None, "That invite code is invalid or already used."
 
     salt, phash = hash_password(password)
@@ -150,11 +154,15 @@ def signup(username, password, invite, age_confirmed, agreed_terms=False) -> tup
             "role": role, "age_confirmed": True,
             "agreed_terms": True, "terms_version": TERMS_VERSION, "terms_agreed_at": now,
             "content_allowed": False, "suspended": False, "created": now}
+    if not is_first:
+        user["joined_via"] = via
     storage.account_save("users", uid, user)
     if inv is not None:
         inv["used_by"] = uid
         inv["used_at"] = time.time()
         storage.account_save("invites", inv["code"], inv)
+    if via == "open" and not is_first:
+        _note_open_signup()
     return user, None
 
 
@@ -298,6 +306,50 @@ def set_avatar(uid: str, path: Optional[str]) -> Optional[dict]:
     return user
 
 
+# ---- open signups ------------------------------------------------------------
+# The admin can open signups so anyone can make an account without an invite (a public
+# test), optionally closing again by themselves after `cap` new accounts. Invite codes keep
+# working either way. Kept with the account data, as settings/"signup".
+
+SIGNUP_CAP_MAX = 100000
+
+
+def _signup_doc() -> dict:
+    return storage.account_get("settings", "signup") or {}
+
+
+def signup_status() -> dict:
+    """Whether anyone can sign up right now, and how many have since signups opened."""
+    d = _signup_doc()
+    return {"open": bool(d.get("open")), "cap": int(d.get("cap") or 0),
+            "joined": int(d.get("joined") or 0), "closed_reason": d.get("closed_reason") or ""}
+
+
+def set_signup_open(open_: bool, cap: int = 0, by: str = "") -> dict:
+    """Open or close signups. Opening from closed counts new accounts from zero; changing
+    the cap while open keeps the count (and closes at once if it's already reached)."""
+    d = _signup_doc()
+    try:
+        cap = max(0, min(SIGNUP_CAP_MAX, int(cap or 0)))
+    except (TypeError, ValueError):
+        cap = 0
+    if open_ and not d.get("open"):
+        d.update(joined=0, opened_at=time.time(), opened_by=by)
+    d.update(open=bool(open_), cap=cap, closed_reason="" if open_ else "admin")
+    if open_ and cap and int(d.get("joined") or 0) >= cap:
+        d.update(open=False, closed_reason="cap")
+    storage.account_save("settings", "signup", d)
+    return signup_status()
+
+
+def _note_open_signup() -> None:
+    d = _signup_doc()
+    d["joined"] = int(d.get("joined") or 0) + 1
+    if d.get("cap") and d["joined"] >= int(d["cap"]):
+        d.update(open=False, closed_reason="cap", closed_at=time.time())
+    storage.account_save("settings", "signup", d)
+
+
 # ---- invites -----------------------------------------------------------------
 
 def create_invite(created_by: str) -> dict:
@@ -306,6 +358,13 @@ def create_invite(created_by: str) -> dict:
            "used_by": None, "used_at": None, "revoked": False}
     storage.account_save("invites", code, inv)
     return inv
+
+
+def invite_usable(code: str) -> bool:
+    """A real invite code that hasn't been used or revoked."""
+    code = (code or "").strip()
+    inv = storage.account_get("invites", code) if _INVITE_RE.match(code) else None
+    return bool(inv) and not inv.get("used_by") and not inv.get("revoked")
 
 
 def list_invites() -> list[dict]:

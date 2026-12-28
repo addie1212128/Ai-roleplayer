@@ -5390,6 +5390,98 @@ def test_support_page():
                 os.environ[k] = v
 
 
+def test_open_signups():
+    """Open signups: the admin can let anyone make an account without an invite (a public
+    test), with a cap that closes them by itself and a per-address limit; invites keep working."""
+    import time as _t
+    import app.main as main
+    from fastapi.testclient import TestClient
+    from app import auth, storage
+    saved = {k: os.environ.get(k) for k in ("LANTERN_ACCOUNTS", "LANTERN_SIGNUPS_PER_IP")}
+    try:
+        os.environ["LANTERN_ACCOUNTS"] = "1"
+        os.environ.pop("LANTERN_SIGNUPS_PER_IP", None)
+        main._SIGNUP_IPS.clear()
+        auth.set_signup_open(False)
+        uid = storage.new_id()
+        salt, ph = auth.hash_password("pw-opsadmin")
+        storage.account_save("users", uid, {"id": uid, "username": "opsadmin", "salt": salt, "password_hash": ph,
+                                            "role": "admin", "content_allowed": True, "suspended": False,
+                                            "created": _t.time()})
+        admin = TestClient(main.app)
+        admin.post("/api/login", json={"username": "opsadmin", "password": "pw-opsadmin"})
+
+        def join(name, invite="", ip="203.0.113.7"):
+            c = TestClient(main.app)
+            r = c.post("/api/signup", headers={"X-Forwarded-For": ip},
+                       json={"username": name, "password": "longenough1", "invite": invite,
+                             "age_confirm": True, "agree_terms": True})
+            return c, r
+
+        _, r = join("opsnoinv1")
+        check("open signups: closed by default, so no invite means no account",
+              r.status_code == 400 and "invite code is required" in r.json().get("detail", ""), r.text[:120])
+        check("open signups: /api/me says they're closed",
+              TestClient(main.app).get("/api/me").json().get("signup_open") is False)
+        member, r = join("opsmember", invite=admin.post("/api/invites").json()["invite"]["code"])
+        check("open signups: an invite works while they're closed", r.status_code == 200, r.text[:120])
+        check("open signups: only the admin can open them",
+              member.post("/api/admin/signup", json={"open": True}).status_code == 403
+              and TestClient(main.app).post("/api/admin/signup", json={"open": True}).status_code in (401, 403))
+        st = admin.post("/api/admin/signup", json={"open": True, "cap": 3}).json()
+        check("open signups: the admin opens them with a cap",
+              st.get("open") is True and st.get("cap") == 3 and st.get("joined") == 0, str(st))
+        check("open signups: /api/me tells the sign-up screen",
+              TestClient(main.app).get("/api/me").json().get("signup_open") is True)
+        _, r = join("opsopen1")
+        u = auth.find_user_by_username("opsopen1") or {}
+        check("open signups: no invite needed now", r.status_code == 200, r.text[:120])
+        check("open signups: the account is marked as an open signup, explicit stays off",
+              u.get("joined_via") == "open" and u.get("content_allowed") is False)
+        _, r = join("opsbadinv", invite="not-a-real-code1")
+        check("open signups: a made-up invite doesn't matter while they're open", r.status_code == 200, r.text[:120])
+        _, r = join("opsopen3", ip="203.0.113.8")
+        st = admin.get("/api/admin/signup").json()
+        check("open signups: they close by themselves at the cap",
+              r.status_code == 200 and st.get("open") is False and st.get("closed_reason") == "cap"
+              and st.get("joined") == 3, str(st))
+        _, r = join("opsopen4", ip="203.0.113.9")
+        check("open signups: after the cap, no invite means no account again", r.status_code == 400)
+        _, r = join("opsinv2", invite=admin.post("/api/invites").json()["invite"]["code"], ip="203.0.113.9")
+        check("open signups: invites keep working after the cap", r.status_code == 200, r.text[:120])
+
+        main._SIGNUP_IPS.clear()
+        os.environ["LANTERN_SIGNUPS_PER_IP"] = "2"
+        st = admin.post("/api/admin/signup", json={"open": True, "cap": 0}).json()
+        check("open signups: reopening counts from zero", st.get("open") is True and st.get("joined") == 0, str(st))
+        codes = [join(f"opsip{i}", ip="198.51.100.4")[1].status_code for i in range(3)]
+        check("open signups: one address can't make endless accounts", codes == [200, 200, 429], str(codes))
+        _, r = join("opsip9", invite="bogus-invite-code", ip="198.51.100.4")
+        check("open signups: ...not even with a made-up invite", r.status_code == 429, r.text[:120])
+        _, r = join("opsip8", invite=admin.post("/api/invites").json()["invite"]["code"], ip="198.51.100.4")
+        check("open signups: ...but a real invite still gets in", r.status_code == 200, r.text[:120])
+        _, r = join("opsip7", ip="198.51.100.5")
+        check("open signups: another address is fine", r.status_code == 200, r.text[:120])
+        os.environ["LANTERN_SIGNUPS_PER_IP"] = "lots"
+        _, r = join("opsip6", ip="198.51.100.11")
+        check("open signups: a nonsense per-address setting falls back to the default", r.status_code == 200, r.text[:120])
+        st = admin.post("/api/admin/signup", json={"open": True, "cap": 2}).json()
+        check("open signups: a cap the count has already passed closes them at once",
+              st.get("open") is False and st.get("closed_reason") == "cap" and st.get("joined") == 4, str(st))
+        st = admin.post("/api/admin/signup", json={"open": False, "cap": 0}).json()
+        check("open signups: the admin can close them", st.get("open") is False and st.get("closed_reason") == "admin")
+        _, r = join("opsafter", ip="198.51.100.6")
+        check("open signups: closed again, an invite is needed", r.status_code == 400)
+    finally:
+        auth.set_signup_open(False)
+        main._SIGNUP_IPS.clear()
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
 def main():
     print("Running AI Roleplayer backend self-test...\n")
     for fn in [test_samplers, test_strip_think, test_substitute, test_examples,
@@ -5406,7 +5498,7 @@ def main():
                test_integration, test_step5, test_accounts, test_social, test_images, test_safety_floor,
                test_step5_accounts, test_step6_art, test_minor_signal, test_creator, test_house_style,
                test_importers, test_better_covers, test_checkins, test_push, test_offline_wording,
-               test_health_check, test_pod_watchdog_boot, test_voice_calls, test_support_page]:
+               test_health_check, test_pod_watchdog_boot, test_voice_calls, test_support_page, test_open_signups]:
         try:
             fn()
         except Exception as e:

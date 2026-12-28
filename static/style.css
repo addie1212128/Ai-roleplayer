@@ -2453,3 +2453,7 @@ body.in-call { overflow: hidden; }
 }
 /* during a call, messages appear at the top, clear of Mute and End */
 body.in-call .toast, body.in-call[data-page="story"] .toast { top: max(16px, env(safe-area-inset-top)); bottom: auto; }
+/* Admin › Signups & invite codes: the open-signups switch */
+.admin-signup { display: grid; gap: 7px; margin: 2px 0 12px; }
+.admin-signup-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.admin-signup-row input[type="number"] { width: 84px; padding: 4px 8px; }

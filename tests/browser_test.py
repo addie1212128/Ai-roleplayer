@@ -1020,6 +1020,25 @@ def main():
         check("UI: offline banner: the admin gets the pod check", "pod_watchdog.sh status" in words["admin"]
               and "check again" in words["admin"] and words["hidden"], words["admin"])
 
+        # ---- open signups: the sign-up form drops the invite box, the landing line follows ----
+        form = page.evaluate("""() => {
+          const keep = [state.signupOpen, state.authMode], out = {};
+          for (const open of [false, true]) {
+            state.signupOpen = open;
+            setAuthMode('login'); const toggle = document.querySelector('#auth-toggle').textContent;
+            setAuthMode('signup');
+            out[open ? 'open' : 'closed'] = { toggle, note: document.querySelector('#lp-access').textContent,
+              invite: document.querySelector('#auth-invite').style.display !== 'none' };
+          }
+          [state.signupOpen, state.authMode] = keep; setAuthMode(keep[1] || 'login');
+          return out; }""")
+        check("UI: invite-only: the sign-up form asks for an invite code",
+              form["closed"] == {"toggle": "Have an invite? Create an account", "invite": True, "note": "Invite-only"},
+              json.dumps(form))
+        check("UI: open signups: no invite box, and the page says it's open",
+              form["open"] == {"toggle": "New here? Create an account", "invite": False, "note": "Open for testing"},
+              json.dumps(form))
+
         page.screenshot(path=str(TMP / "ui.png"), full_page=True)
         browser.close()
 

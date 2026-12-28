@@ -86,6 +86,8 @@ const api = {
   createInvite: () => jsend("/api/invites", "POST"),
   listInvites: () => jget("/api/invites"),
   revokeInvite: (code) => jsend(`/api/invites/${encodeURIComponent(code)}/revoke`, "POST"),
+  signupStatus: () => jget("/api/admin/signup"),
+  setSignup: (body) => jsend("/api/admin/signup", "POST", body),
   adminUsers: () => jget("/api/admin/users"),
   suspendUser: (id, suspended) => jsend(`/api/admin/users/${id}/suspend`, "POST", { suspended }),
   setContent: (id, allowed) => jsend(`/api/admin/users/${id}/content`, "POST", { allowed }),
@@ -7979,6 +7981,8 @@ function init() {
   const ab = $("#admin-btn"); if (ab) ab.onclick = openAdmin;
   const ac = $("#admin-close"); if (ac) ac.onclick = () => $("#admin-modal").classList.add("hidden");
   const ani = $("#admin-new-invite"); if (ani) ani.onclick = async () => { await createInviteFlow(); await renderAdminInvites(); };
+  const aso = $("#admin-signup-open"); if (aso) aso.onchange = saveSignupGate;
+  const asc = $("#admin-signup-cap"); if (asc) asc.onchange = () => { if ($("#admin-signup-open").checked) saveSignupGate(); };
 
   // initial load — gated by auth when accounts mode is on
   (async () => {
@@ -8005,6 +8009,7 @@ async function ensureAuth() {
   try { me = await api.me(); } catch { me = { accounts: false, user: null }; }
   state.accounts = !!me.accounts;
   state.supportOn = !!me.support;          // a "Support LANTERN" page is set up on the server
+  state.signupOpen = !!me.signup_open;      // signups are open: no invite code needed
   const supRow = $("#set-support"); if (supRow) supRow.classList.toggle("hidden", !state.supportOn);
   state.lock = me.lock || null;
   if (me.lock && me.lock.locked) {            // locked: only the PIN screen until it's entered
@@ -8026,7 +8031,10 @@ function setAuthMode(mode) {
   $("#auth-title").textContent = signup ? "Create your account" : "Welcome back";
   $("#auth-submit").textContent = signup ? "Sign up" : "Log in";
   $("#auth-signup-only").style.display = signup ? "" : "none";
-  $("#auth-toggle").textContent = signup ? "Have an account? Log in" : "Have an invite? Create an account";
+  $("#auth-invite").style.display = state.signupOpen ? "none" : "";      // open signups: no code
+  const lpa = $("#lp-access"); if (lpa) lpa.textContent = state.signupOpen ? "Open for testing" : "Invite-only";
+  $("#auth-toggle").textContent = signup ? "Have an account? Log in"
+    : (state.signupOpen ? "New here? Create an account" : "Have an invite? Create an account");
   $("#auth-error").textContent = "";
   syncSignupGate();
 }
@@ -8042,7 +8050,7 @@ function syncSignupGate() {
 }
 
 function showAuthOverlay() {
-  if (!state.authMode) setAuthMode("login");
+  setAuthMode(state.authMode || "login");      // refresh the wording (signups may have opened)
   $("#auth-overlay").classList.remove("hidden");
   const u = $("#auth-user"); if (u) u.focus();
 }
@@ -8105,7 +8113,7 @@ async function createInviteFlow() {
 async function openAdmin() {
   $("#admin-peek").classList.add("hidden");
   $("#admin-modal").classList.remove("hidden");
-  await Promise.all([renderAdminSafety(), renderAdminUsers(), renderAdminInvites(), renderAdminContacts(), renderAdminShare(), renderAdminUserReports()]);
+  await Promise.all([renderAdminSafety(), renderAdminUsers(), renderAdminSignup(), renderAdminInvites(), renderAdminContacts(), renderAdminShare(), renderAdminUserReports()]);
 }
 
 // Safety floor: TAKE IT DOWN requests (48-hour clock), refused image requests,
@@ -8366,6 +8374,32 @@ async function renderAdminUsers() {
       box.appendChild(row);
     });
   } catch (e) { box.textContent = "⚠️ " + e.message; }
+}
+
+// Open signups: anyone can make an account without an invite, until the cap (if any) is hit.
+function applySignupStatus(s) {
+  const on = $("#admin-signup-open"), cap = $("#admin-signup-cap"), box = $("#admin-signup-status");
+  if (!on || !box) return;
+  on.checked = !!s.open;
+  if (s.open || s.closed_reason === "cap") cap.value = s.cap;
+  const n = s.joined || 0, plural = n === 1 ? "" : "s";
+  box.textContent = s.open
+    ? (s.cap ? `Open: ${n} of ${s.cap} new accounts so far.` : `Open: ${n} new account${plural} so far, no limit.`)
+    : (s.closed_reason === "cap" ? `Closed by itself after ${n} new account${plural}. Invite codes still work.`
+                                 : "Closed: new accounts need an invite code.");
+  state.signupOpen = !!s.open;
+}
+async function renderAdminSignup() {
+  const box = $("#admin-signup-status"); if (!box) return;
+  try { applySignupStatus(await api.signupStatus()); } catch (e) { box.textContent = "⚠️ " + e.message; }
+}
+async function saveSignupGate() {
+  const open = $("#admin-signup-open").checked;
+  const cap = Math.max(0, parseInt($("#admin-signup-cap").value, 10) || 0);
+  try {
+    applySignupStatus(await api.setSignup({ open, cap }));
+    showToast(open ? (state.signupOpen ? "Signups are open" : "That limit is already reached") : "Signups are closed");
+  } catch (e) { showToast("⚠️ " + e.message); renderAdminSignup(); }
 }
 
 async function renderAdminInvites() {
