@@ -4,7 +4,13 @@ LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod, reac
 Tailscale (pod node `lantern-pod` = 100.109.84.121; /etc/lantern.env OLLAMA_URL / RP_TTS_URL / RP_IMG_URL
 point at :11434 / :5005 / :5006 there), built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
-## NEXT (planned for 2026-12-28): finish Discord + open LANTERN to the public for a stress test
+## CHANGED 2026-12-28: public test ON HOLD — build community features first (docs/ROADMAP.md, top section)
+The owner wants ranking, profile stats + "new from people you follow" notifications, public stars, world tags,
+runs / messages / stories counts, better search, world cards and languages before opening. Open signups stays
+built and OFF. Waiting on the owner: what "languages" and "world cards" should mean, and the go-ahead to start
+with community stats & ranking. The deploy / Discord / Patreon steps below still apply whenever they're ready.
+
+## (was) NEXT for 2026-12-28: finish Discord + open LANTERN to the public for a stress test
 Owner's plan. Order: (1) deploy (VPS pull + restart; brings open signups, the PayPal removal and voice calls;
 then `pod_watchdog.sh restart tts` on the pod if voice calls weren't deployed yet), (2) Discord: create one role
 per tier in the server and keep the Patreon bot's role ABOVE them (Discord only lets a bot hand out roles below
