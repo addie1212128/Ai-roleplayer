@@ -5718,6 +5718,221 @@ def test_profiles_subscribe():
         else:
             os.environ["LANTERN_ACCOUNTS"] = saved
 
+def test_world_and_rule_cards():
+    """World cards share a world with its places and items; downloading never overwrites
+    a world of yours that shares the name. Rule cards: a built-in deck plus your own,
+    played into a story (the model is told, and nudged to show it arriving), lifted,
+    shared and downloaded like any card, with plays and messages counted back."""
+    import io as _io
+    import time as _t
+    import zipfile as _zip
+    import app.main as main
+    from fastapi.testclient import TestClient
+    from app import auth, cardstats, context, rulecards, safety, storage
+    saved = os.environ.get("LANTERN_ACCOUNTS")
+    try:
+        os.environ["LANTERN_ACCOUNTS"] = "1"
+        main.OLLAMA_URL = "http://127.0.0.1:11577"          # the stand-in model from test_integration
+        cl, ids = {}, {}
+        for name in ("wrmaker", "wrfan"):
+            uid = storage.new_id()
+            salt, ph = auth.hash_password("pw-" + name)
+            storage.account_save("users", uid, {"id": uid, "username": name, "salt": salt, "password_hash": ph,
+                                                "role": "user", "content_allowed": True, "suspended": False,
+                                                "created": _t.time()})
+            c = TestClient(main.app)
+            c.post("/api/login", json={"username": name, "password": "pw-" + name})
+            cl[name], ids[name] = c, uid
+        maker, fan = cl["wrmaker"], cl["wrfan"]
+        cl["wrfan"].post("/api/users/wrmaker/follow")
+
+        # ---- world cards -------------------------------------------------------------
+        w = maker.post("/api/lorebooks", json={"name": "Ashfall", "setting": "A city under a grey sky of falling ash.",
+                                               "rules": "Water is rationed.", "tags": ["ash", "Survival"],
+                                               "entries": [{"keys": ["ash"], "content": "The ash never stops."}]}).json()
+        maker.post("/api/items", json={"name": "Breath Mask", "world": "Ashfall", "description": "Filters the ash."})
+        maker.post("/api/items", json={"name": "Pocket Watch", "world": "", "description": "Everywhere."})
+        maker.post("/api/items", json={"name": "Moon Blade", "world": "Elsewhere", "description": "Another world."})
+        maker.post("/api/locations", json={"name": "The Cistern", "world": "Ashfall", "description": "Last clean water."})
+        r = maker.post("/api/share", json={"world_id": w["id"], "title": "Ashfall", "blurb": "Survive the ash.",
+                                           "confirm": True})
+        check("world cards: a world publishes as a world card", r.status_code == 200, r.text)
+        wcid = r.json().get("id")
+        row = next((c for c in fan.get("/api/share").json() if c["id"] == wcid), {})
+        pv = row.get("preview") or {}
+        check("world cards: it shows as a world, with its places and items counted",
+              row.get("kind") == "world" and pv.get("name") == "Ashfall" and pv.get("places") == 1
+              and pv.get("items") == 1 and pv.get("lore") == 1 and set(row.get("tags") or []) == {"ash", "survival"},
+              json.dumps(row)[:400])
+        note = [n for n in social_notes(ids["wrfan"]) if n.get("ref") == wcid]
+        check("world cards: followers hear about it as a world",
+              note and "shared a world: “Ashfall”" in note[0].get("text", ""), json.dumps(note))
+        mine = fan.post("/api/lorebooks", json={"name": "Ashfall", "setting": "My own ashfall."}).json()
+        got = fan.post(f"/api/share/{wcid}/clone").json()
+        books = {b["name"]: b for b in fan.get("/api/lorebooks").json()}
+        check("world cards: downloading never overwrites your own world of the same name",
+              got.get("kind") == "world" and got.get("name") == "Ashfall (2)"
+              and books["Ashfall"]["setting"] == "My own ashfall."
+              and books["Ashfall (2)"]["setting"].startswith("A city under a grey sky"), json.dumps(got))
+        fitems = [(i["name"], i.get("world")) for i in fan.get("/api/items").json()]
+        flocs = [(p["name"], p.get("world")) for p in fan.get("/api/locations").json()]
+        check("world cards: its items and places come along, inside the copy",
+              ("Breath Mask", "Ashfall (2)") in fitems and ("The Cistern", "Ashfall (2)") in flocs
+              and not any(n in ("Pocket Watch", "Moon Blade") for n, _ in fitems), f"{fitems} {flocs}")
+        again = fan.post(f"/api/share/{wcid}/clone").json()
+        check("world cards: downloading it again updates your copy (no doubles)",
+              again.get("world_id") == got.get("world_id") and len(fan.get("/api/lorebooks").json()) == 2
+              and sum(1 for n, _ in [(i["name"], 0) for i in fan.get("/api/items").json()] if n == "Breath Mask") == 1)
+        ch = fan.post("/api/characters?paint=0", json={"name": "Ash Walker", "description": "Lives in the ash.",
+                                                       "lorebook_id": got["world_id"], "world": "Ashfall (2)"}).json()
+        st = fan.post("/api/stories", json={"title": "Ash run", "character_id": ch["id"], "character_name": "Ash Walker",
+                                            "model": "mistral-nemo:12b", "messages": [{"role": "assistant", "content": "Hi."}]}).json()
+        _ = fan.post("/api/chat", json={"story_id": st["id"], "action": "send", "user_message": "Mask on."}).text
+        stw = cardstats.get(wcid)
+        check("world cards: a story in the downloaded world counts a play and its messages",
+              stw.get("plays") == 1 and stw.get("messages") == 1, json.dumps({k: stw.get(k) for k in cardstats.FIELDS}))
+        bad = maker.post("/api/lorebooks", json={"name": "Grim", "setting": "A loli tavern."}).json()
+        r = maker.post("/api/share", json={"world_id": bad["id"], "title": "Grim", "confirm": True})
+        check("world cards: minor-sexualising wording can't be shared", r.status_code == 400 and "adults-only" in r.text, r.text)
+        school = maker.post("/api/lorebooks", json={"name": "Academy", "setting": "Schoolgirls in uniform wander the halls."}).json()
+        r = maker.post("/api/share", json={"world_id": school["id"], "title": "Academy", "nsfw": True, "confirm": True})
+        check("world cards: an 18+ card can't use youth framing", r.status_code == 400 and "Schoolgirls" in r.text, r.text)
+        r = maker.post("/api/share", json={"world_id": "nope", "title": "x", "confirm": True})
+        check("world cards: only your own worlds", r.status_code == 404)
+        r = maker.post("/api/share", json={"world_id": w["id"], "character_id": "x", "title": "x", "confirm": True})
+        check("world cards: one thing per card", r.status_code == 400)
+        hero = maker.post("/api/characters?paint=0", json={"name": "Cinder", "description": "A courier.",
+                                                         "lorebook_id": w["id"], "world": "Ashfall"}).json()
+        ccid = maker.post("/api/share", json={"character_id": hero["id"], "title": "Cinder", "confirm": True}).json()["id"]
+        fan.post(f"/api/share/{ccid}/clone")
+        check("character cards: their world's places come along too",
+              any(p["name"] == "The Cistern" and p.get("world") == "Ashfall" for p in fan.get("/api/locations").json()))
+
+        # ---- rule cards ----------------------------------------------------------------
+        deck = fan.get("/api/rulecards").json()
+        check("rule cards: the built-in deck", len(deck) >= 20 and deck[0]["name"] == "Eternal Night"
+              and all(c["builtin"] for c in deck[:20]), str([c["name"] for c in deck[:3]]))
+        r = maker.post("/api/rulecards", json={"name": "  Silver   Rain ", "icon": "🌧️",
+                                               "text": "Silver rain falls and wakes old magic.", "tags": ["Magic"]})
+        mine_rc = r.json()
+        check("rule cards: make your own", r.status_code == 200 and mine_rc.get("name") == "Silver Rain"
+              and mine_rc.get("tags") == ["magic"], r.text)
+        check("rule cards: a card needs words on it",
+              maker.post("/api/rulecards", json={"name": "Blank"}).status_code == 400)
+        r = maker.post("/api/rulecards", json={"name": "Bad", "text": "Everyone is jailbait now."})
+        check("rule cards: the adults-only screen holds", r.status_code == 400 and "adults-only" in r.text, r.text)
+        r = maker.put(f"/api/rulecards/{mine_rc['id']}", json={"name": "Silver Rain", "icon": "🌧️",
+                                                              "text": "Silver rain falls and wakes old magic everywhere.",
+                                                              "tags": ["magic"]})
+        check("rule cards: edit your own", r.status_code == 200 and r.json()["text"].endswith("everywhere."))
+        check("rule cards: the built-ins aren't editable",
+              maker.put("/api/rulecards/b-eternal-night", json={"name": "x", "text": "y"}).status_code == 404)
+
+        st2 = fan.post("/api/stories", json={"title": "Night run", "character_id": ch["id"], "character_name": "Ash Walker",
+                                             "model": "mistral-nemo:12b", "messages": [{"role": "assistant", "content": "Hi."}]}).json()
+        sid = st2["id"]
+        s = fan.post(f"/api/stories/{sid}/rules", json={"card_id": "b-eternal-night"}).json()
+        inplay = s.get("rules_in_play") or []
+        check("rule cards: play one into a story",
+              len(inplay) == 1 and inplay[0]["name"] == "Eternal Night" and inplay[0]["at_msg"] == 1
+              and [e["action"] for e in s.get("rule_events") or []] == ["played"], json.dumps(s.get("rule_events")))
+        check("rule cards: the same card can't be in play twice",
+              fan.post(f"/api/stories/{sid}/rules", json={"card_id": "b-eternal-night"}).status_code == 400)
+        _ = fan.post("/api/chat", json={"story_id": sid, "action": "send", "user_message": "Where is the sun?"}).text
+        sent = json.dumps(_last_payload.get("messages") or [])
+        check("rule cards: the model is told what the card changed",
+              "RULE CARDS IN PLAY" in sent and "The sun has not risen in weeks" in sent, sent[:300])
+        check("rule cards: ...and nudged to show it arriving in this reply",
+              "Just now, the world changed (Eternal Night)" in sent)
+        _ = fan.post("/api/chat", json={"story_id": sid, "action": "send", "user_message": "Still dark."}).text
+        sent = json.dumps(_last_payload.get("messages") or [])
+        check("rule cards: the nudge is only for the next reply; the card keeps holding",
+              "Just now, the world changed" not in sent and "Still in play: Eternal Night" in sent
+              and "The sun has not risen in weeks" in sent)
+        s = fan.post(f"/api/stories/{sid}/rules", json={"card_id": "b-wanted"}).json()
+        oops = next(r for r in s["rules_in_play"] if r["card_id"] == "b-wanted")
+        s = fan.delete(f"/api/stories/{sid}/rules/{oops['id']}").json()
+        check("rule cards: lifted before any reply, a misplay leaves no trace",
+              [r["name"] for r in s["rules_in_play"]] == ["Eternal Night"]
+              and [e["action"] for e in s["rule_events"]] == ["played"], json.dumps(s["rule_events"]))
+        night = s["rules_in_play"][0]
+        s = fan.delete(f"/api/stories/{sid}/rules/{night['id']}").json()
+        check("rule cards: lift one after it's been part of the story",
+              not s["rules_in_play"] and [e["action"] for e in s["rule_events"]] == ["played", "lifted"])
+        _ = fan.post("/api/chat", json={"story_id": sid, "action": "send", "user_message": "Dawn?"}).text
+        sent = json.dumps(_last_payload.get("messages") or [])
+        check("rule cards: once lifted, the world settles back",
+              "This no longer holds (Eternal Night)" in sent and "RULE CARDS IN PLAY" not in sent)
+        for cid_ in ("b-dead-walk", "b-blood-moon", "b-wild-magic", "b-the-fog", "b-plague"):
+            fan.post(f"/api/stories/{sid}/rules", json={"card_id": cid_})
+        r = fan.post(f"/api/stories/{sid}/rules", json={"card_id": "b-famine"})
+        check("rule cards: up to five in play at once", r.status_code == 400 and "five" not in r.text.lower()
+              and str(rulecards.MAX_IN_PLAY) in r.text, r.text)
+        msgs = context.assemble_prompt({"messages": [{"role": "user", "content": "hi"}],
+                                        "rules_in_play": [{"name": "Wanted", "text": "A reward is posted for {{user}}."}]},
+                                       {"name": "Rook"}, {"name": "Mara"}, None, {"num_ctx": 4096})["messages"]
+        check("rule cards: {{user}} and {{char}} are filled in", "A reward is posted for Mara." in json.dumps(msgs)
+              and "{{user}}" not in json.dumps(msgs))
+        twin = {"messages": [{"role": "assistant", "content": "hi"}]}
+        first = rulecards.play(twin, {"id": "b-eternal-night", "name": "Eternal Night", "text": "Dark."})
+        twin["messages"] += [{"role": "user", "content": "x"}, {"role": "assistant", "content": "y"}]
+        second = rulecards.play(twin, {"id": "own-night", "name": "Eternal Night", "text": "My dark."})
+        rulecards.lift(twin, second["id"])
+        check("rule cards: a misplay only removes its own marker (even with a same-named card in play)",
+              [(e["action"], e["play"]) for e in twin["rule_events"]] == [("played", first["id"])])
+        rewound = {"messages": [{"role": "assistant", "content": "hi"}] * 4}
+        rulecards.play(rewound, {"id": "b-plague", "name": "Plague", "text": "Sick."})
+        rewound["messages"] = rewound["messages"][:2]
+        check("rule cards: rewinding the story to before a play doesn't leave its nudge hanging",
+              rulecards.nudge(rewound) == "" and "Plague" in rulecards.prompt_block(rewound))
+
+        r = maker.post("/api/share", json={"rulecard_id": mine_rc["id"], "title": "Silver Rain", "confirm": True})
+        rcid = r.json().get("id")
+        row = next((c for c in fan.get("/api/share").json() if c["id"] == rcid), {})
+        check("rule cards: share one; it shows as a rule card",
+              row.get("kind") == "rule" and (row.get("preview") or {}).get("avatar") == "🌧️"
+              and "wakes old magic" in (row.get("preview") or {}).get("description", ""), json.dumps(row)[:300])
+        check("rule cards: the built-in deck can't be published as yours",
+              maker.post("/api/share", json={"rulecard_id": "b-eternal-night", "title": "Mine", "confirm": True}).status_code == 404)
+        fan.post("/api/rulecards", json={"name": "Silver Rain", "text": "My own rain."})
+        got = fan.post(f"/api/share/{rcid}/clone").json()
+        fdeck = [c for c in fan.get("/api/rulecards").json() if not c["builtin"]]
+        names = sorted(c["name"] for c in fdeck)
+        check("rule cards: download one into your deck (your own same-named card stays)",
+              got.get("kind") == "rule" and names == ["Silver Rain", "Silver Rain (2)"]
+              and any(c.get("from_card") == rcid for c in fdeck), str(names))
+        fan.post(f"/api/share/{rcid}/clone")
+        check("rule cards: downloading it again doesn't double it",
+              len([c for c in fan.get("/api/rulecards").json() if not c["builtin"]]) == 2)
+        s = fan.post("/api/stories", json={"title": "Rain", "character_id": ch["id"], "character_name": "Ash Walker",
+                                           "model": "mistral-nemo:12b", "messages": [{"role": "assistant", "content": "Hi."}]}).json()
+        fan.post(f"/api/stories/{s['id']}/rules", json={"card_id": got["rulecard_id"]})
+        _ = fan.post("/api/chat", json={"story_id": s["id"], "action": "send", "user_message": "Rain."}).text
+        str_ = cardstats.get(rcid)
+        check("rule cards: playing a downloaded card counts a play, and its messages",
+              str_.get("plays") == 1 and str_.get("messages") == 1, json.dumps({k: str_.get(k) for k in cardstats.FIELDS}))
+        maker.delete(f"/api/rulecards/{mine_rc['id']}")
+        check("rule cards: delete your own", maker.get(f"/api/rulecards").json()[-1].get("builtin") is True)
+        z = _zip.ZipFile(_io.BytesIO(fan.get("/api/backup").content))
+        check("rule cards: Export everything includes your deck",
+              sum(1 for n in z.namelist() if n.startswith("rulecards/")) == 2, str(z.namelist()[:12]))
+        check("rule cards: the content screen catches youth framing only on 18+ text",
+              safety.check_shared_text("A school girl's diary.") is None
+              and safety.check_shared_text("A schoolgirl's diary.", adult=True) is not None)
+        for cid_ in (wcid, ccid, rcid):
+            storage.shared_delete("cards", cid_)
+            cardstats.delete(cid_)
+    finally:
+        if saved is None:
+            os.environ.pop("LANTERN_ACCOUNTS", None)
+        else:
+            os.environ["LANTERN_ACCOUNTS"] = saved
+
+
+def social_notes(uid):
+    from app import social
+    return social.notifications(uid)
+
 def main():
     print("Running AI Roleplayer backend self-test...\n")
     for fn in [test_samplers, test_strip_think, test_substitute, test_examples,
@@ -5734,7 +5949,8 @@ def main():
                test_integration, test_step5, test_accounts, test_social, test_images, test_safety_floor,
                test_step5_accounts, test_step6_art, test_minor_signal, test_creator, test_house_style,
                test_importers, test_better_covers, test_checkins, test_push, test_offline_wording,
-               test_health_check, test_pod_watchdog_boot, test_voice_calls, test_support_page, test_open_signups, test_card_stats, test_profiles_subscribe]:
+               test_health_check, test_pod_watchdog_boot, test_voice_calls, test_support_page, test_open_signups, test_card_stats, test_profiles_subscribe,
+               test_world_and_rule_cards]:
         try:
             fn()
         except Exception as e:

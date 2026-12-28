@@ -16,7 +16,7 @@ The owner decided to hold the public test until these are in. (Open signups is b
 | Tags on worlds | **DONE:** tags on worlds (world editor) and cards (from the character + world, editable at publish), clickable to filter, popular-tags row | — |
 | Downloads and runs | **DONE:** ⇩ downloads and ▶ plays (stories started from a download, once per player per day) | — |
 | Messages sent, stories made | **DONE:** on cards (💬) and on profiles (stories, messages) | — |
-| World cards that change how the world works | Worlds only travel bundled with a character card | Open question: shareable world cards, "rule cards" that twist a world, or both |
+| World cards that change how the world works | **DONE 2026-12-28 (owner chose both):** world cards share a world with its places, items and lore; rule cards (20 built in + your own) are played into a story to change how its world works, and shared like any card | — |
 | Languages | — | **Owner chose BOTH:** translated menus and characters replying in the player's language |
 
 Suggested order: (1) community stats & ranking (stars, tags, runs / messages / stories counts, top this

@@ -19,7 +19,7 @@ from __future__ import annotations
 import re
 from typing import Optional
 
-from . import safety
+from . import rulecards, safety
 
 # ---------------------------------------------------------------------------
 # token estimation (pre-call). Ground-truth counts come back from Ollama as
@@ -1038,7 +1038,8 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
 
     # --- fixed (stable-ish) head ---
     system_block = substitute(build_system_block(character, persona, settings.get("content_allowed", True))
-                              + world_sections(lorebook),
+                              + world_sections(lorebook)
+                              + rulecards.prompt_block(story),       # rule cards the player put in play
                               char_name, user_name)
     if settings.get("inner_monologue"):
         system_block += (
@@ -1103,6 +1104,15 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
     obj_line = objectives_line(story.get("objectives"), char_name)
     if obj_line:
         depth_injections.append((3, {"role": "system", "content": obj_line}))
+
+    # Rule cards: a short reminder near the end (long stories drift), and for the next
+    # reply only, a nudge to show a card just played (or lifted) arriving in the scene.
+    rc_line = rulecards.reminder(story)
+    if rc_line:
+        depth_injections.append((3, {"role": "system", "content": substitute(rc_line, char_name, user_name)}))
+    rc_nudge = rulecards.nudge(story)
+    if rc_nudge:
+        depth_injections.append((1, {"role": "system", "content": substitute(rc_nudge, char_name, user_name)}))
 
     wd = writing_directives(settings, history_all)
     if wd:

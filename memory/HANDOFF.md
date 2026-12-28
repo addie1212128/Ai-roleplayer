@@ -4,6 +4,37 @@ LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod, reac
 Tailscale (pod node `lantern-pod` = 100.109.84.121; /etc/lantern.env OLLAMA_URL / RP_TTS_URL / RP_IMG_URL
 point at :11434 / :5005 / :5006 there), built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## Shipped 2026-12-28 — WORLD CARDS + RULE CARDS (deploy: VPS pull + restart)
+Batch 3 of the pre-launch list ("world cards that change how the world works"; owner chose BOTH kinds).
+Next: languages (both: translated menus + replies in the player's language), then the public test.
+- Cards have a `kind` now: character (default, every older card), world, rule (main._card_kind). /api/share takes
+  ONE of character_id / world_id / rulecard_id; the clone endpoint dispatches by kind (sharing.clone_payload /
+  clone_world / clone_rule). Community: card-type filter (#community-kind), "World" / "Rule card" labels, world
+  cards show places/items/lore counts, buttons "Get world" / "Add to deck". Follower notification says
+  "shared a world: …" / "shared a rule card: …". Admin card list carries kind.
+- World cards (sharing.build_world_payload): the world + the items and places scoped to it (no ids, stamps,
+  from_card or media paths: sharing._portable). Downloading NEVER overwrites a world of yours that shares the
+  name: the copy becomes "Name (2)" with its items/places re-scoped; downloading the same card again updates
+  that copy (matched by from_card). A story in a downloaded world counts a play; its messages count too.
+  Character cards now also carry their world's places.
+- Rule cards (app/rulecards.py): 20 built-in (ids "b-…", not editable/publishable) + your own (new per-user
+  collection storage.RULECARD_DIR "rulecards"; cap 200; included in Export everything; purged with the
+  account). POST /api/stories/{sid}/rules {card_id} plays one (a COPY goes into story.rules_in_play, max 5,
+  no duplicates); DELETE …/rules/{play_id} lifts it. story.rule_events logs played/lifted with at_msg (the
+  chat draws a marker before that message); a lift before any reply erases the play (a misplay). Prompt
+  (context.assemble_prompt): full text after the world sections in the system block, a one-line "Still in
+  play" reminder at depth 3, and for the next reply only a depth-1 nudge to show the change arriving (or the
+  world settling back). {{user}}/{{char}} are filled in (shown as "the player"/"the character" in the UI).
+  UI: Worlds › Rule cards tab (your cards + the built-in deck, editor modal, ⋯ Share/Delete/Copy and edit),
+  the deck picker (+ menu › Play a rule card, ⌘K, Story panel "Play a card"), Story panel list with Lift.
+  Playing/lifting is blocked while a reply streams.
+- Safety: safety.check_shared_text screens every word of every card at publish AND download (and rule cards on
+  save): unambiguous minor-sexualising terms everywhere; on 18+ cards also youth framing (_MINOR_CODED, the same
+  line intimate characters hold). Bare ages ("a 6-year-old daughter") stay allowed, matching existing policy.
+- Tests: selftest test_world_and_rule_cards (38); browser: card-type filter, Add to deck, Get world (+places),
+  Rule cards tab, write a card ({{user}} shown as the player), play → marker → Story panel → lift. Hand-checked
+  with two accounts (publish both kinds from the UI, download, play, send, lift). Guide + PDF (7 pages) updated.
+
 ## Shipped 2026-12-28 — PROFILES & SUBSCRIBE (deploy: VPS pull + restart)
 Batch 2 of the pre-launch list. Next: world cards, then languages (both), then the public test.
 - Following = subscribing: publishing a card notifies each follower (kind "new_card", ✨, ref = card id;

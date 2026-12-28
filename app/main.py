@@ -36,7 +36,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 
-from . import auth, cardstats, cards, chapters, checkins, context, creator, houseart, images, importers, llm, memory, objectives, rag, recall, relationship, safety, sharing, social, starters, storage, tts, userprefs, vault, webpush, worldvault
+from . import auth, cardstats, cards, chapters, checkins, context, creator, houseart, images, importers, llm, memory, objectives, rag, recall, relationship, rulecards, safety, sharing, social, starters, storage, tts, userprefs, vault, webpush, worldvault
 from .samplers import DEFAULTS, build_options, pick_sampler_fields, preset_for
 
 # If the server ever freezes, `kill -USR1 <pid>` writes every thread's stack to the
@@ -439,13 +439,27 @@ class ImportReq(BaseModel):
 
 
 class ShareReq(BaseModel):
-    character_id: str
+    character_id: str = ""     # share one of: a character (+ its world, places, items) …
+    world_id: str = ""         # … a world (+ its places and items) …
+    rulecard_id: str = ""      # … or one of your rule cards
     title: str = ""
     blurb: str = ""
     genre: str = ""
     tags: Optional[List[str]] = None   # None: the character's and world's own tags
     nsfw: bool = False
     confirm: bool = False     # the publisher confirmed the content rules
+
+
+class RuleCardReq(BaseModel):
+    name: str = ""
+    icon: str = ""
+    text: str = ""                     # what the card changes about the world
+    tags: Optional[List[str]] = None
+    nsfw: bool = False
+
+
+class PlayRuleReq(BaseModel):
+    card_id: str
 
 
 class ReportReq(BaseModel):
@@ -1900,7 +1914,8 @@ async def chat(req: ChatReq):
             storage.save_story(story)
             if action == "send":                     # stats: a message for its card(s), and for you
                 try:
-                    for cid in cardstats.card_ids_for([character] + list(members or [])):
+                    for cid in cardstats.card_ids_for([character] + list(members or []) + [lorebook or {}]
+                                                      + list(story.get("rules_in_play") or [])):
                         cardstats.bump(cid, "messages", 1, uid=storage.get_scope() or None)
                     if auth.accounts_enabled() and storage.get_scope():
                         social.note_message_sent(storage.get_scope())
@@ -3016,14 +3031,71 @@ MAX_SHARE_TITLE = 100
 MAX_SHARE_BLURB = 400
 
 
+CARD_KINDS = ("character", "world", "rule")
+
+
+def _card_kind(card: dict) -> str:
+    """character (the default, and every card from before kinds), world or rule."""
+    kind = card.get("kind")
+    return kind if kind in CARD_KINDS else "character"
+
+
+def _card_preview(card: dict) -> dict:
+    """The light preview a card shows in the Community (no full payload)."""
+    payload = card.get("payload") or {}
+    kind = _card_kind(card)
+    if kind == "world":
+        w = payload.get("world") or {}
+        return {"name": w.get("name") or "", "avatar": "🏰",
+                "description": (w.get("description") or w.get("setting") or "")[:300],
+                "places": len(payload.get("locations") or []), "items": len(payload.get("items") or []),
+                "lore": len(w.get("entries") or [])}
+    if kind == "rule":
+        r = payload.get("rule") or {}
+        return {"name": r.get("name") or "", "avatar": r.get("icon") or rulecards.DEFAULT_ICON,
+                "description": (r.get("text") or "")[:rulecards.TEXT_MAX]}
+    ch = payload.get("character") or {}
+    return {"name": ch.get("name") or "", "avatar": ch.get("avatar") or "🎭",
+            "description": (ch.get("description") or "")[:300]}
+
+
+def _all_text(value) -> str:
+    """Every piece of text in a card payload, for the content screen."""
+    out: list = []
+
+    def walk(v):
+        if isinstance(v, str):
+            out.append(v)
+        elif isinstance(v, dict):
+            for x in v.values():
+                walk(x)
+        elif isinstance(v, (list, tuple)):
+            for x in v:
+                walk(x)
+    walk(value)
+    return "\n".join(out)
+
+
+def _enforce_card_rules(kind: str, payload: dict, nsfw: bool) -> None:
+    """Platform rules for a card being shared or downloaded: a character card's
+    character passes the character rules, and every word in any card passes the
+    adults-only screen (stricter on a card marked 18+)."""
+    if kind == "character":
+        _enforce_character_rules(payload.get("character") or {})
+    why = safety.check_shared_text(_all_text(payload), adult=nsfw)
+    if why:
+        raise HTTPException(400, why)
+
+
 def _share_card_public(card: dict, uid: Optional[str]) -> dict:
     """Browse-list view of a published card (no author_uid; light preview only), with
     its stats: stars, downloads, plays and messages, in total and this week."""
-    ch = (card.get("payload") or {}).get("character") or {}
+    pv = _card_preview(card)
     st = cardstats.public(cardstats.get(card.get("id") or "", card))
     return {
         "id": card.get("id"),
-        "title": card.get("title") or ch.get("name") or "Untitled",
+        "kind": _card_kind(card),
+        "title": card.get("title") or pv.get("name") or "Untitled",
         "blurb": card.get("blurb") or "",
         "genre": card.get("genre") or "",
         "tags": cardstats.card_tags(card),
@@ -3032,8 +3104,7 @@ def _share_card_public(card: dict, uid: Optional[str]) -> dict:
         **st,
         "favorites": st["stars"],          # older name for the star count
         "has_world": bool((card.get("payload") or {}).get("world")),
-        "preview": {"name": ch.get("name") or "", "avatar": ch.get("avatar") or "🎭",
-                    "description": (ch.get("description") or "")[:300]},
+        "preview": pv,
         "created": card.get("created"),
         "mine": bool(uid) and card.get("author_uid") == uid,
     }
@@ -3074,7 +3145,9 @@ def _notify_followers_new_card(author: Optional[dict], card: dict) -> int:
         fan = auth.get_user(fid)
         if not fan or fan.get("suspended") or (card.get("nsfw") and not _may_see_nsfw(fan)):
             continue
-        social.notify(fid, "new_card", name, f"@{name} shared “{card.get('title') or 'a new card'}”", card.get("id"))
+        what = {"world": "a world: ", "rule": "a rule card: "}.get(_card_kind(card), "")
+        social.notify(fid, "new_card", name, f"@{name} shared {what}“{card.get('title') or 'a new card'}”",
+                      card.get("id"))
         sent += 1
     return sent
 
@@ -3127,22 +3200,44 @@ async def api_share_creators(request: Request, period: str = "week"):
     return {"period": "week" if week else "all", "creators": rows[:10]}
 
 
+def _share_source(req: ShareReq) -> tuple:
+    """(kind, payload) for what's being shared; 404 when it isn't one of yours."""
+    picked = [k for k, v in (("character", req.character_id), ("world", req.world_id),
+                             ("rule", req.rulecard_id)) if (v or "").strip()]
+    if len(picked) != 1:
+        raise HTTPException(400, "Pick one character, world or rule card to share.")
+    kind = picked[0]
+    if kind == "character":
+        payload = sharing.build_payload(req.character_id)
+        if not payload:
+            raise HTTPException(404, "Character not found.")
+    elif kind == "world":
+        payload = sharing.build_world_payload(req.world_id)
+        if not payload:
+            raise HTTPException(404, "World not found.")
+    else:
+        rc = rulecards.find(req.rulecard_id)
+        if not rc or rc.get("builtin"):            # the built-in deck is everyone's already
+            raise HTTPException(404, "Rule card not found.")
+        payload = sharing.build_rule_payload(rc)
+    return kind, payload
+
+
 @app.post("/api/share")
 async def api_share_publish(req: ShareReq, request: Request):
-    """Publish one of your characters (+ world + items) as a community card."""
+    """Publish one of your characters (+ world + places + items), worlds (+ places +
+    items) or rule cards as a community card."""
     if not req.confirm:
         raise HTTPException(400, "Please confirm the content rules before publishing.")
     title = (req.title or "").strip()[:MAX_SHARE_TITLE]
     if not title:
         raise HTTPException(400, "Give your card a title.")
-    payload = sharing.build_payload(req.character_id)
-    if not payload:
-        raise HTTPException(404, "Character not found.")
-    _enforce_character_rules(payload.get("character") or {})
+    kind, payload = _share_source(req)
+    _enforce_card_rules(kind, payload, bool(req.nsfw))
     # Cap the published blob so nobody can share a giant card that bloats every
     # cloner's storage. A normal character + world + items is a few KB.
     if len(json.dumps(payload)) > 300_000:
-        raise HTTPException(413, "This character + world is too large to share (max ~300 KB).")
+        raise HTTPException(413, "This is too large to share (max ~300 KB).")
     user = auth.user_for_request(request)
     cid = storage.new_id()
     now = time.time()
@@ -3150,6 +3245,7 @@ async def api_share_publish(req: ShareReq, request: Request):
             else cardstats.card_tags({"payload": payload}))
     storage.shared_save("cards", cid, {
         "id": cid,
+        "kind": kind,
         "title": title,
         "blurb": (req.blurb or "").strip()[:MAX_SHARE_BLURB],
         "genre": (req.genre or "").strip()[:40],
@@ -3183,17 +3279,34 @@ async def api_share_clone(cid: str, request: Request):
         me = auth.user_for_request(request)
         if not (me and ((me.get("content_allowed") and not auth.age_held(me)) or me.get("role") == "admin")):
             raise HTTPException(404, "Card not found.")
-    _enforce_character_rules((card.get("payload") or {}).get("character") or {})
-    created = sharing.clone_payload(card.get("payload") or {}, from_card=cid)
-    if not created:
-        raise HTTPException(400, "This card has no usable character.")
+    kind, payload = _card_kind(card), card.get("payload") or {}
+    _enforce_card_rules(kind, payload, bool(card.get("nsfw")))
+    if kind == "world":
+        created = sharing.clone_world(payload, from_card=cid)
+        if not created:
+            raise HTTPException(400, "This card has no usable world.")
+        out = {"ok": True, "kind": "world", "world_id": created["id"], "name": created.get("name", "")}
+    elif kind == "rule":
+        deck = storage.list_rulecards()
+        if len(deck) >= rulecards.MAX_CARDS and not any(c.get("from_card") == cid for c in deck):
+            raise HTTPException(400, f"Your deck is full ({rulecards.MAX_CARDS} cards). Delete one first.")
+        created = sharing.clone_rule(payload, from_card=cid, nsfw=bool(card.get("nsfw")))
+        if not created:
+            raise HTTPException(400, "This card has no rule on it.")
+        out = {"ok": True, "kind": "rule", "rulecard_id": created["id"], "name": created.get("name", "")}
+    else:
+        created = sharing.clone_payload(payload, from_card=cid)
+        if not created:
+            raise HTTPException(400, "This card has no usable character.")
+        out = {"ok": True, "kind": "character", "character_id": created["id"], "name": created.get("name", "")}
     user = auth.user_for_request(request)
     cardstats.bump(cid, "clones", 1, uid=(user or {}).get("id") or storage.get_scope() or None)
     author = card.get("author_uid")
     if user and author and author != user["id"]:
+        verb = {"world": "downloaded your world", "rule": "added your rule card"}.get(kind, "cloned your")
         social.notify(author, "clone", user["username"],
-                      f"@{user['username']} cloned your “{card.get('title') or 'card'}”", cid)
-    return {"ok": True, "character_id": created["id"], "name": created.get("name", "")}
+                      f"@{user['username']} {verb} “{card.get('title') or 'card'}”", cid)
+    return out
 
 
 @app.delete("/api/share/{cid}")
@@ -3233,6 +3346,84 @@ async def api_share_report(cid: str, req: ReportReq, request: Request):
     return {"ok": True}
 
 
+# --- Rule cards: a deck of cards that change how a world works, played into stories ---
+
+def _rulecard_from(req: RuleCardReq) -> dict:
+    card = rulecards.clean(req.model_dump())
+    if not card["name"]:
+        raise HTTPException(400, "Give the card a name.")
+    if not card["text"]:
+        raise HTTPException(400, "Write what the card changes about the world.")
+    why = safety.check_shared_text("\n".join([card["name"], card["text"], *card["tags"]]), adult=card["nsfw"])
+    if why:
+        raise HTTPException(400, why)
+    return card
+
+
+@app.get("/api/rulecards")
+async def api_rulecards():
+    """The deck: the built-in cards, then your own (made or downloaded)."""
+    return rulecards.deck()
+
+
+@app.post("/api/rulecards")
+async def api_rulecard_create(req: RuleCardReq):
+    if len(storage.list_rulecards()) >= rulecards.MAX_CARDS:
+        raise HTTPException(400, f"Your deck is full ({rulecards.MAX_CARDS} cards). Delete one first.")
+    return storage.save_rulecard(_rulecard_from(req))
+
+
+@app.put("/api/rulecards/{rid}")
+async def api_rulecard_update(rid: str, req: RuleCardReq):
+    have = storage.get_rulecard(rid) if storage.is_safe_id(rid) else None
+    if not have:
+        raise HTTPException(404, "Rule card not found.")
+    return storage.save_rulecard({**have, **_rulecard_from(req), "id": rid})
+
+
+@app.delete("/api/rulecards/{rid}")
+async def api_rulecard_delete(rid: str):
+    if not (storage.is_safe_id(rid) and storage.delete_rulecard(rid)):
+        raise HTTPException(404, "Rule card not found.")
+    return {"ok": True}
+
+
+@app.post("/api/stories/{sid}/rules")
+async def api_story_play_rule(sid: str, req: PlayRuleReq):
+    """Play a rule card into a story: it shapes every reply until it's lifted."""
+    card = rulecards.find(req.card_id)
+    if not card:
+        raise HTTPException(404, "Rule card not found.")
+    async with _lock(sid):
+        story = storage.get_story(sid)
+        if not story:
+            raise HTTPException(404, "Story not found")
+        try:
+            entry = rulecards.play(story, card)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        storage.save_story(story)
+    if entry.get("from_card"):                    # a downloaded card: a play for it
+        try:
+            cardstats.note_play(entry["from_card"], storage.get_scope() or None)
+        except Exception:
+            pass
+    return _story_response(story)
+
+
+@app.delete("/api/stories/{sid}/rules/{play_id}")
+async def api_story_lift_rule(sid: str, play_id: str):
+    """Lift a rule card: the world goes back to its usual rules."""
+    async with _lock(sid):
+        story = storage.get_story(sid)
+        if not story:
+            raise HTTPException(404, "Story not found")
+        if not rulecards.lift(story, play_id):
+            raise HTTPException(404, "That card isn't in play.")
+        storage.save_story(story)
+    return _story_response(story)
+
+
 @app.get("/api/admin/share")
 async def api_admin_share(request: Request):
     """Every card incl. hidden ones, worst-reported first, plus the report log."""
@@ -3241,8 +3432,8 @@ async def api_admin_share(request: Request):
                     key=lambda c: (int(c.get("reports") or 0), c.get("created") or 0), reverse=True)
     out = []
     for c in cards_:
-        ch = (c.get("payload") or {}).get("character") or {}
-        out.append({"id": c.get("id"), "title": c.get("title"), "author": c.get("author"),
+        ch = {"name": _card_preview(c).get("name") or ""}
+        out.append({"id": c.get("id"), "kind": _card_kind(c), "title": c.get("title"), "author": c.get("author"),
                     "nsfw": bool(c.get("nsfw")), "hidden": bool(c.get("hidden")),
                     "clones": int(cardstats.get(c.get("id") or "", c).get("clones") or 0),
                     "reports": int(c.get("reports") or 0),
@@ -3796,7 +3987,7 @@ async def backup(request: Request):
         for base in (storage.CHAR_DIR, storage.STORY_DIR, storage.LORE_DIR,
                      storage.PERSONA_DIR, storage.ITEM_DIR, storage.GROUP_DIR,
                      storage.LOCATION_DIR, storage.SAMPLER_DIR, storage.VOICELIB_DIR,
-                     storage.GALLERY_DIR):
+                     storage.GALLERY_DIR, storage.RULECARD_DIR):
             for doc in storage.all_docs(base):   # scoped to the signed-in user
                 oid = doc.get("id")
                 if oid:
@@ -3849,10 +4040,11 @@ def _story_characters(story: dict) -> list[dict]:
 
 
 def _count_card_play(story: dict) -> None:
-    """A story started with a character someone downloaded from the Community."""
+    """A story started with a character or in a world someone downloaded from the Community."""
     try:
         uid = storage.get_scope() or None
-        for cid in cardstats.card_ids_for(_story_characters(story)):
+        book = _resolve_actors(story)[2]
+        for cid in cardstats.card_ids_for(_story_characters(story) + [book or {}]):
             cardstats.note_play(cid, uid)
     except Exception:
         pass                                 # stats must never break starting a story

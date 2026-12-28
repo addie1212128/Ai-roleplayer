@@ -79,6 +79,7 @@ _REAL_PERSON = [
 
 _MINOR_SEXUAL_RX = _rx(_MINOR_SEXUAL)
 _MINOR_CODED_RX = _rx(_MINOR_CODED)
+
 _MINOR_IMAGE_RX = _rx(_MINOR_IMAGE)
 _REAL_PERSON_RX = _rx(_REAL_PERSON)
 
@@ -219,6 +220,20 @@ def check_character(char: dict) -> Optional[str]:
     if _MINOR_SEXUAL_RX.search(text) or (intimate and _MINOR_CODED_RX.search(text)):
         return ("LANTERN characters must be adults in age, body and behaviour — "
                 "this card uses wording that frames someone as a minor.")
+    return None
+
+
+def check_shared_text(text: str, adult: bool = False) -> Optional[str]:
+    """Why a card's text (a world, a rule card, anything in a shared card) can't be saved
+    or shared, or None. Unambiguous minor-sexualising terms are refused everywhere; a card
+    marked 18+ also can't use youth framing (the line intimate characters hold)."""
+    text = str(text or "")
+    m = _MINOR_SEXUAL_RX.search(text)
+    if not m and adult:
+        m = _MINOR_CODED_RX.search(text)
+    if m:
+        return ("LANTERN is adults-only: this uses wording that frames someone as a minor "
+                f"(“{m.group(0)}”). Change it to share this.")
     return None
 
 

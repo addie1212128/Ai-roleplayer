@@ -151,6 +151,11 @@ const api = {
   shareCreators: (period) => jget("/api/share/creators?period=" + encodeURIComponent(period || "week")),
   publishShare: (body) => jsend("/api/share", "POST", body),
   cloneShare: (id) => jsend(`/api/share/${id}/clone`, "POST"),
+  rulecards: () => jget("/api/rulecards"),
+  saveRulecard: (c) => jsend(c.id ? `/api/rulecards/${c.id}` : "/api/rulecards", c.id ? "PUT" : "POST", c),
+  deleteRulecard: (id) => jsend(`/api/rulecards/${id}`, "DELETE"),
+  playRule: (sid, cardId) => jsend(`/api/stories/${sid}/rules`, "POST", { card_id: cardId }),
+  liftRule: (sid, playId) => jsend(`/api/stories/${sid}/rules/${playId}`, "DELETE"),
   unpublishShare: (id) => fetch(`/api/share/${id}`, { method: "DELETE", headers: authH() }),
   reportShare: (id, reason) => jsend(`/api/share/${id}/report`, "POST", { reason }),
   deleteStory: (id) => fetch(`/api/stories/${id}`, { method: "DELETE", headers: authH() }),
@@ -523,7 +528,15 @@ function renderMessages() {
   }
   const char = currentCharacter();
   box.insertAdjacentHTML("afterbegin", aiNoticeHtml());
-  msgs.forEach((m, i) => box.appendChild(buildBubble(m, i, char, i === msgs.length - 1, !_sameSpeaker(msgs[i - 1], m) || !!m.checkin)));
+  // Rule cards played or lifted show where it happened (before the message at that index).
+  const events = (state.story && state.story.rule_events) || [];
+  const marks = (i) => events.filter((e) => Math.min(Math.max(0, e.at_msg | 0), msgs.length) === i);
+  msgs.forEach((m, i) => {
+    const here = marks(i);
+    here.forEach((e) => box.appendChild(ruleMarker(e)));
+    box.appendChild(buildBubble(m, i, char, i === msgs.length - 1, !_sameSpeaker(msgs[i - 1], m) || !!m.checkin || here.length > 0));
+  });
+  marks(msgs.length).forEach((e) => box.appendChild(ruleMarker(e)));
   box.scrollTop = follow ? box.scrollHeight : prevTop;
   updateJumpLatest();
   if (sceneOn()) renderScene();   // keep the visual-novel caption in sync
@@ -1327,6 +1340,9 @@ function renderPlusMenu() {
   add("Roll a d6", "dice", () => rollDice(1, 6));
   add("Roll 2d6", "dice", () => rollDice(2, 6));
   add("Roll a d100", "dice", () => rollDice(1, 100));
+  sep(); label("Rule cards");
+  const nIn = ((state.story && state.story.rules_in_play) || []).length;
+  add(nIn ? `Play a rule card (${nIn} in play)` : "Play a rule card", "spark", () => openDeck());
   sep(); label("Use an item");
   const ids = new Set((state.story && state.story.item_ids) || []);
   const items = (state.items || []).filter((it) => ids.has(it.id)).slice(0, 8);
@@ -4515,7 +4531,7 @@ function worldQuery() { return (state.worldQuery || "").trim().toLowerCase(); }
 function clearWorldFilters() {
   state.worldQuery = ""; state.activeWorld = "";
   const q = $("#world-search"); if (q) q.value = "";
-  renderLorebooks(); renderLocations(); renderItems(); renderStories(); renderCharacters(); renderPersonas(); renderGroups();
+  renderLorebooks(); renderLocations(); renderItems(); renderRuleCards(); renderStories(); renderCharacters(); renderPersonas(); renderGroups();
 }
 // A world as a cover card: its illustrated scene, entries, who and what's in it.
 function worldCard(b) {
@@ -4555,6 +4571,7 @@ function renderLorebooks() {
   if (!list.length) { box.appendChild(libEmpty("No worlds match", "Nothing matches your search.", [["Clear search", () => clearWorldFilters(), true]])); return; }
   for (const b of list) box.appendChild(withCardMenu(worldCard(b), () => [
     { label: "Open", icon: "edit", fn: () => openLoreModal(b) },
+    { label: "Share to Community…", icon: "globe", fn: () => openPublishModal("world", b) },
     { sep: true },
     { label: "Delete…", icon: "trash", cls: "danger-item", fn: async () => {
       if (!confirm(`Delete the world “${b.name}” and its entries? Stories and characters in it stay.`)) return;
@@ -5055,6 +5072,7 @@ function openLoreModal(book) {
   $("#l-npcs").value = state.loreDraft.npcs || "";
   $("#l-tags").value = (state.loreDraft.tags || []).join(", ");
   $("#lore-delete").classList.toggle("hidden", !book);
+  $("#lore-share").classList.toggle("hidden", !book);
   renderLoreEntries();
   $("#lore-modal").classList.remove("hidden");
   $("#l-name").focus();
@@ -5095,7 +5113,7 @@ function renderLoreEntries() {
 }
 async function saveLoreFromModal() {
   const name = $("#l-name").value.trim();
-  if (!name) { alert("Name your world."); return; }
+  if (!name) { alert("Name your world."); return false; }
   state.loreDraft.name = name;
   state.loreDraft.setting = $("#l-setting").value.trim();
   state.loreDraft.rules = $("#l-rules").value.trim();
@@ -5103,9 +5121,17 @@ async function saveLoreFromModal() {
   state.loreDraft.tags = $("#l-tags").value.split(",").map((t) => t.trim()).filter(Boolean);
   try {
     await api.saveLorebook({ id: state.editingLoreId, ...state.loreDraft });
-  } catch (e) { showToast("⚠️ Couldn't save world — " + (e.message || "try again")); return; }
+  } catch (e) { showToast("⚠️ Couldn't save world — " + (e.message || "try again")); return false; }
   $("#lore-modal").classList.add("hidden");
   await refreshLorebooks();
+  return true;
+}
+// Share the world open in the editor: save it first, so what's shared is what you see.
+async function shareLoreFromModal() {
+  const id = state.editingLoreId;
+  if (!id || !(await saveLoreFromModal())) return;
+  const b = (state.lorebooks || []).find((x) => x.id === id);
+  if (b) openPublishModal("world", b);
 }
 
 // ---------- item modal ----------
@@ -5374,6 +5400,7 @@ function renderContextHud() {
     if (t) rows.push(`<div class="cp-row"><span>🎯 Goal</span><b>${escapeHtml(t)}</b></div>`);
   }
   hud.innerHTML = rows.join("");
+  renderRulesPanel();
 }
 function wireContext() {
   const btn = $("#context-btn"); if (btn) btn.onclick = toggleContext;
@@ -5392,7 +5419,7 @@ function wireContext() {
 const PAGES = ["home", "stories", "characters", "worlds", "images", "community", "preferences", "story", "character", "memory", "create", "import"];
 const PAGE_TITLES = { home: "Home", stories: "Stories", characters: "Characters", worlds: "Worlds",
   images: "Images", community: "Community", preferences: "Preferences", create: "New character", import: "Import" };
-const PAGE_TABS = { characters: ["characters", "personas", "groups"], worlds: ["worlds", "places", "items"] };
+const PAGE_TABS = { characters: ["characters", "personas", "groups"], worlds: ["worlds", "places", "items", "rules"] };
 
 function parseRoute(hash) {
   const parts = String(hash || "").replace(/^#\/?/, "").split("/").filter(Boolean)
@@ -6060,6 +6087,7 @@ function _cmdkActions() {
     { icon: "🏰", title: "Worlds", sub: "Go to", run: go("#/worlds") },
     { icon: "📦", title: "Items", sub: "Go to", run: go("#/worlds/items") },
     { icon: "📍", title: "Places", sub: "Go to", run: go("#/worlds/places") },
+    { icon: "🃏", title: "Rule cards", sub: "Go to", run: go("#/worlds/rules") },
     { icon: "🌐", title: "Community", sub: "Go to", run: go("#/community") },
     { icon: "⚙️", title: "Preferences", sub: "Go to", run: go("#/preferences") },
     { icon: "🎨", title: "Appearance — theme & palette", sub: "Preferences", run: go("#/preferences/appearance") },
@@ -6101,6 +6129,7 @@ function _cmdkActions() {
   if (state.story) {
     A.unshift(
       { icon: "📑", title: "Story context", sub: "This story", run: () => toggleContext() },
+      { icon: "🃏", title: "Play a rule card", sub: "This story", run: () => openDeck() },
       { icon: "🎬", title: "Toggle scene mode", sub: "This story", run: () => toggleSceneMode() },
       { icon: "⚙", title: "Story settings", sub: "This story", run: () => openSettings() },
       { icon: "🧠", title: "Memories", sub: "This story", run: () => openMemoryModal() },
@@ -6124,6 +6153,7 @@ function _cmdkIndex() {
   (state.lorebooks || []).forEach((b) => items.push({ icon: "🏰", title: b.name, sub: "World · open", run: () => openLoreModal(b) }));
   (state.locations || []).forEach((l) => items.push({ icon: "📍", title: l.name, sub: "Place · edit", run: () => openLocationModal(l) }));
   (state.items || []).forEach((it) => items.push({ icon: itemEmoji(it.type), title: it.name, sub: "Item · edit", run: () => openItemModal(it) }));
+  (state.rulecards || []).filter((c) => !c.builtin).forEach((c) => items.push({ icon: c.icon || "🃏", title: c.name, sub: "Rule card · edit", run: () => openRuleModal(c) }));
   return items;
 }
 function renderCmdk(q) {
@@ -6616,6 +6646,14 @@ async function openCommunity() { navigate("#/community"); }
 
 let _communityTag = "";          // the tag the grid is filtered to ("" = none)
 let _communityFocus = "";        // a card to scroll to and light up once it's drawn
+const CARD_KIND_LABEL = { character: "Character", world: "World", rule: "Rule card" };
+function worldCardMeta(pv) {
+  const bits = [];
+  if (pv.places) bits.push(`📍 ${pv.places} ${_plural(pv.places, "place", "places")}`);
+  if (pv.items) bits.push(`📦 ${pv.items} ${_plural(pv.items, "item", "items")}`);
+  if (pv.lore) bits.push(`📜 ${pv.lore} lore`);
+  return bits.join(" · ");
+}
 
 // From a "new card" notification: show that card, clearing filters that could hide it.
 function focusCommunityCard(cid) {
@@ -6623,6 +6661,7 @@ function focusCommunityCard(cid) {
   const s = $("#community-search"); if (s) s.value = "";
   const f = $("#community-following"); if (f) f.checked = false;
   const g = $("#community-genre"); if (g) g.value = "";
+  const k = $("#community-kind"); if (k) k.value = "";
   if (location.hash === "#/community") loadCommunity(); else navigate("#/community");
 }
 
@@ -6716,6 +6755,8 @@ function renderCommunityCards() {
   if (q.startsWith("#")) { tag = q.slice(1).trim(); q = ""; }       // "#vampire" searches a tag
   let list = _communityCards.filter((c) => showNsfw || !c.nsfw);
   if (genre) list = list.filter((c) => (c.genre || "") === genre);
+  const kindSel = ($("#community-kind") && $("#community-kind").value) || "";
+  if (kindSel) list = list.filter((c) => (c.kind || "character") === kindSel);
   renderCommunityTags(list);
   if (tag) list = list.filter((c) => (c.tags || []).includes(tag));
   const onlyFollowing = !!($("#community-following") && $("#community-following").checked);
@@ -6723,6 +6764,7 @@ function renderCommunityCards() {
   if (q) list = list.filter((c) =>
     (c.title || "").toLowerCase().includes(q) || (c.author || "").toLowerCase().includes(q) ||
     (c.blurb || "").toLowerCase().includes(q) || ((c.preview || {}).name || "").toLowerCase().includes(q) ||
+    ((c.preview || {}).description || "").toLowerCase().includes(q) ||
     (c.tags || []).some((t) => t.includes(q)));
   // Ranking: trending = this week's stars, downloads, plays and messages; top = all time.
   const KEYS = { trending: (c) => (c.score_week || 0) * 1e6 + (c.score_all || 0), top: (c) => c.score_all || 0,
@@ -6735,13 +6777,14 @@ function renderCommunityCards() {
   const empty = $("#community-empty");
   empty.classList.toggle("hidden", list.length > 0);
   empty.textContent = !_communityCards.length
-    ? "No cards shared yet — be the first! Open a character and hit “Share to community”."
+    ? "No cards shared yet. Be the first! Share a character, a world or a rule card from its ⋯ menu."
     : onlyFollowing ? "No cards from people you follow yet. Follow creators from their profile to see their cards here."
     : "Nothing matches these filters.";
   list.forEach((c, i) => {
     const pv = c.preview || {};
+    const kind = c.kind || "character";
     const card = document.createElement("div");
-    card.className = "hub-card community-card" + (c.nsfw ? " nsfw-art" : "");
+    card.className = "hub-card community-card kind-" + kind + (c.nsfw ? " nsfw-art" : "");
     card.dataset.card = c.id;
     const earned = sort === "trending" ? c.score_week : c.score_all;
     const rank = ranked && i < 3 && earned > 0 ? `<span class="cc-rank r${i + 1}" title="#${i + 1} ${sort === "trending" ? "this week" : "of all time"}">#${i + 1}</span>` : "";
@@ -6749,10 +6792,14 @@ function renderCommunityCards() {
       `<button type="button" class="chip cc-tag${t === tag ? " on" : ""}" data-tag="${escapeHtml(t)}">#${escapeHtml(t)}</button>`).join("");
     card.innerHTML =
       `<div class="st-top"><span class="st-emoji">${escapeHtml(pv.avatar || "🎭")}</span>${rank}` +
-      `<span class="st-genre">${escapeHtml(c.genre || (c.has_world ? "World" : "Character"))}</span></div>` +
+      `<span class="st-genre">${escapeHtml((CARD_KIND_LABEL[kind] || "Character") + (c.genre ? " · " + c.genre : ""))}</span></div>` +
       `<div class="hc-title">${escapeHtml(c.title || "Untitled")}${c.nsfw ? ` <span class="tag warn">18+</span>` : ""}</div>` +
       `<div class="cc-author">by <span class="cc-author-link link" data-author="${escapeHtml(c.author || "")}">${escapeHtml(c.author || "anonymous")}</span></div>` +
-      `<div class="hc-sub">${escapeHtml(c.blurb || pv.description || "")}</div>` +
+      (kind === "rule"
+        ? `<div class="hc-sub cc-rule-text">${escapeHtml(ruleText(pv.description || ""))}</div>` +
+          (c.blurb ? `<div class="hc-sub">${escapeHtml(c.blurb)}</div>` : "")
+        : `<div class="hc-sub">${escapeHtml(c.blurb || pv.description || "")}</div>`) +
+      (kind === "world" && worldCardMeta(pv) ? `<div class="cc-world-meta">${escapeHtml(worldCardMeta(pv))}</div>` : "") +
       (tags ? `<div class="cc-tags">${tags}</div>` : "") +
       `<div class="cc-stats"><span title="Stars">⭐ ${fmtCount(c.stars)}</span><span title="Downloads">⇩ ${fmtCount(c.clones)}</span>` +
       `<span title="Plays: stories started">▶ ${fmtCount(c.plays)}</span><span title="Messages sent">💬 ${fmtCount(c.messages)}</span></div>`;
@@ -6760,7 +6807,7 @@ function renderCommunityCards() {
     const acts = document.createElement("div");
     acts.className = "cc-acts";
     const clone = document.createElement("button");
-    clone.className = "primary"; clone.textContent = "⇩ Clone";
+    clone.className = "primary"; clone.textContent = { world: "⇩ Get world", rule: "⇩ Add to deck" }[kind] || "⇩ Clone";
     clone.onclick = () => cloneSharedCard(c.id, clone);
     acts.appendChild(clone);
     const fav = document.createElement("button");
@@ -6810,8 +6857,16 @@ async function cloneSharedCard(id, btn) {
   if (btn) btn.disabled = true;
   try {
     const r = await api.cloneShare(id);
-    await Promise.all([refreshCharacters(), refreshLorebooks(), refreshItems()]);
-    showToast(`✓ Cloned “${r.name}” — it's in your characters now`);
+    if (r.kind === "rule") {
+      await refreshRulecards();
+      showToast(`✓ Added “${r.name}” to your rule cards`);
+    } else if (r.kind === "world") {
+      await Promise.all([refreshLorebooks(), refreshItems(), refreshLocations()]);
+      showToast(`✓ Got the world “${r.name}”: it's in your worlds now`);
+    } else {
+      await Promise.all([refreshCharacters(), refreshLorebooks(), refreshItems(), refreshLocations()]);
+      showToast(`✓ Cloned “${r.name}”: it's in your characters now`);
+    }
     const c = _communityCards.find((x) => x.id === id);
     if (c) { c.clones = (c.clones || 0) + 1; renderCommunityCards(); }
   } catch (e) { showToast("⚠️ Clone failed — " + (e.message || "")); }
@@ -7508,31 +7563,269 @@ async function saveProfile() {
   finally { btn.disabled = false; }
 }
 
-// Publish the character currently open in the editor.
-function openPublishModal() {
-  const char = state.characters.find((c) => c.id === state.editingCharId);
-  if (!char) { showToast("Save the character first, then share it."); return; }
-  $("#publish-char-name").textContent = char.name || "this character";
-  $("#publish-title").value = char.name || "";
-  $("#publish-blurb").value = (char.description || "").slice(0, 400);
+// ---------- rule cards: cards that change how a world works, played into stories ----------
+// {{user}} / {{char}} on a card, the way a reader sees them.
+function ruleText(t) {
+  return String(t || "").replace(/\{\{\s*user\s*\}\}/gi, "the player").replace(/\{\{\s*char\s*\}\}/gi, "the character");
+}
+function ruleGist(t, cap = 72) {
+  const first = ruleText(t).trim().split(/\.\s/)[0].replace(/\.$/, "");
+  return first.length <= cap ? first : first.slice(0, cap).replace(/\s+\S*$/, "") + "…";
+}
+function ruleCardEl(c, opts = {}) {
+  const el = document.createElement("article");
+  el.className = "rule-card" + (c.builtin ? " builtin" : "") + (opts.inPlay ? " in-play" : "");
+  el.dataset.rule = c.id || "";
+  el.setAttribute("aria-label", `${c.name} rule card`);
+  const tags = (c.tags || []).slice(0, 3).map((t) => `<span class="rc-tag">#${escapeHtml(t)}</span>`).join("");
+  el.innerHTML =
+    `<div class="rc-face"><span class="rc-icon" aria-hidden="true">${escapeHtml(c.icon || "🃏")}</span>` +
+    `<h3 class="rc-name">${escapeHtml(c.name || "Untitled")}${c.nsfw ? ` <span class="tag warn">18+</span>` : ""}</h3>` +
+    `<p class="rc-text">${escapeHtml(ruleText(c.text))}</p>` +
+    (tags ? `<div class="rc-tags">${tags}</div>` : "") +
+    (opts.inPlay ? `<div class="rc-badge">In play</div>` : c.from_card ? `<div class="rc-from" title="Downloaded from the Community">⇩ From the Community</div>` : "") +
+    `</div>`;
+  return el;
+}
+// Worlds › Rule cards: your own cards, then the built-in deck.
+function renderRuleCards() {
+  const box = $("#rule-list"); if (!box) return;
+  box.innerHTML = "";
+  const all = state.rulecards || [];
+  setTabCount("rules", all.length);
+  const q = worldQuery();
+  const match = (c) => !q || _matchQ(q, c.name, c.text, (c.tags || []).join(" "));
+  const mine = all.filter((c) => !c.builtin && match(c)), built = all.filter((c) => c.builtin && match(c));
+  const head = (title, n) => {
+    const h = document.createElement("div"); h.className = "rc-sec-head";
+    h.innerHTML = `<span>${escapeHtml(title)}</span>${n ? `<span class="tab-n">${n}</span>` : ""}`;
+    return h;
+  };
+  const grid = () => { const g = document.createElement("div"); g.className = "rule-grid"; return g; };
+  if (q && !mine.length && !built.length) {
+    box.appendChild(libEmpty("No rule cards match", "Nothing matches your search.", [["Clear search", () => clearWorldFilters(), true]]));
+    return;
+  }
+  box.appendChild(head("Your cards", mine.length));
+  const g1 = grid();
+  for (const c of mine) {
+    const el = ruleCardEl(c);
+    _cardAction(el, () => openRuleModal(c));
+    g1.appendChild(withCardMenu(el, () => [
+      { label: "Edit", icon: "edit", fn: () => openRuleModal(c) },
+      { label: "Share to Community…", icon: "globe", fn: () => openPublishModal("rule", c) },
+      ...(state.story ? [{ label: "Play in this story", icon: "spark", fn: () => playRule(c) }] : []),
+      { sep: true },
+      { label: "Delete…", icon: "trash", cls: "danger-item", fn: () => deleteRuleCard(c) },
+    ], `More for ${c.name}`));
+  }
+  if (!q) {
+    const add = document.createElement("button");
+    add.type = "button"; add.className = "rule-card rc-new";
+    add.innerHTML = `<span class="rc-icon" aria-hidden="true">＋</span><span>New rule card</span>`;
+    add.onclick = () => openRuleModal(null);
+    g1.appendChild(add);
+  }
+  box.appendChild(g1);
+  if (built.length) {
+    box.appendChild(head("The built-in deck", built.length));
+    const g2 = grid();
+    for (const c of built) {
+      const el = ruleCardEl(c);
+      _cardAction(el, () => openRuleModal(c, true));
+      el.title = "Copy it to make your own version";
+      g2.appendChild(withCardMenu(el, () => [
+        { label: "Copy and edit", icon: "copy", fn: () => openRuleModal(c, true) },
+        ...(state.story ? [{ label: "Play in this story", icon: "spark", fn: () => playRule(c) }] : []),
+      ], `More for ${c.name}`));
+    }
+    box.appendChild(g2);
+  }
+}
+// The editor: a new card, one of yours, or a copy of a built-in to make your own.
+function openRuleModal(card, copy = false) {
+  const c = card || {};
+  state.editingRuleId = (!copy && c.id && !c.builtin) ? c.id : null;
+  $("#rule-modal-title").textContent = state.editingRuleId ? `Edit ${c.name}` : copy ? `Your version of ${c.name}` : "New rule card";
+  $("#rc-icon").value = c.icon || "";
+  $("#rc-name").value = c.name || "";
+  $("#rc-text").value = c.text || "";
+  $("#rc-tags").value = (c.tags || []).join(", ");
+  $("#rc-nsfw").checked = !!c.nsfw;
+  $("#rc-delete").classList.toggle("hidden", !state.editingRuleId);
+  $("#rule-modal").classList.remove("hidden");
+  $("#rc-name").focus();
+}
+async function saveRuleFromModal() {
+  const body = { id: state.editingRuleId || undefined, name: $("#rc-name").value.trim(), icon: $("#rc-icon").value.trim(),
+    text: $("#rc-text").value.trim(), tags: $("#rc-tags").value.split(",").map((t) => t.trim()).filter(Boolean),
+    nsfw: $("#rc-nsfw").checked };
+  if (!body.name) { showToast("Give the card a name."); $("#rc-name").focus(); return; }
+  if (!body.text) { showToast("Write what the card changes about the world."); $("#rc-text").focus(); return; }
+  const btn = $("#rc-save"); btn.disabled = true;
+  try {
+    const saved = await api.saveRulecard(body);
+    $("#rule-modal").classList.add("hidden");
+    await refreshRulecards();
+    if (!$("#deck-modal").classList.contains("hidden")) renderDeck();
+    showToast(`✓ Saved “${saved.name}”`);
+  } catch (e) { showToast("⚠️ " + (e.message || "Couldn't save the card")); }
+  finally { btn.disabled = false; }
+}
+async function deleteRuleCard(c) {
+  if (!c || !c.id || !confirm(`Delete the rule card “${c.name}”? Stories it's already in play in keep it until you lift it.`)) return false;
+  try { await api.deleteRulecard(c.id); await refreshRulecards(); showToast("🗑 Rule card deleted"); return true; }
+  catch (e) { showToast("⚠️ " + (e.message || "Couldn't delete it")); return false; }
+}
+async function deleteRuleFromModal() {
+  const c = (state.rulecards || []).find((x) => x.id === state.editingRuleId);
+  if (await deleteRuleCard(c)) $("#rule-modal").classList.add("hidden");
+}
+// The deck: play a card into the open story (or lift one that's in play).
+function openDeck() {
+  if (!state.story) { showToast("Open a story first, then play a card into it."); return; }
+  $("#deck-search").value = "";
+  renderDeck();
+  $("#deck-modal").classList.remove("hidden");
+  $("#deck-search").focus();
+  if (!(state.rulecards || []).length) refreshRulecards().then(renderDeck);
+}
+function renderDeck() {
+  const grid = $("#deck-grid"); if (!grid) return;
+  const q = (($("#deck-search") || {}).value || "").trim().toLowerCase();
+  const inPlay = new Map(((state.story && state.story.rules_in_play) || []).map((r) => [r.card_id, r]));
+  const full = inPlay.size >= 5;
+  let list = (state.rulecards || []).slice().sort((a, b) => (inPlay.has(b.id) - inPlay.has(a.id)) || (a.builtin - b.builtin));
+  if (q) list = list.filter((c) => _matchQ(q, c.name, c.text, (c.tags || []).join(" ")));
+  grid.innerHTML = "";
+  if (!list.length) { grid.innerHTML = `<p class="hint">No cards match.</p>`; return; }
+  for (const c of list) {
+    const playing = inPlay.get(c.id);
+    const el = ruleCardEl(c, { inPlay: !!playing });
+    const b = document.createElement("button");
+    b.type = "button";
+    if (playing) {
+      b.className = "ghost rc-play"; b.textContent = "Lift";
+      b.title = "Lift it: the world goes back to its usual rules";
+      b.onclick = () => liftRule(playing.id, b);
+    } else {
+      b.className = "primary rc-play"; b.textContent = "Play";
+      b.disabled = full; b.title = full ? "Five cards are in play. Lift one first." : `Play ${c.name} into this story`;
+      b.onclick = () => playRule(c, b);
+    }
+    el.appendChild(b);
+    grid.appendChild(el);
+  }
+}
+async function playRule(c, btn) {
+  if (!state.story) { showToast("Open a story first, then play a card into it."); return; }
+  if (state.streaming) { showToast("Let the reply finish, then play the card."); return; }
+  if (btn) btn.disabled = true;
+  try {
+    applyStoryRules(await api.playRule(state.story.id, c.id));
+    $("#deck-modal").classList.add("hidden");
+    showToast(`${c.icon || "🃏"} ${c.name} is in play`);
+    announce(`${c.name} is in play. The next reply shows it arriving.`);
+  } catch (e) { showToast("⚠️ " + (e.message || "Couldn't play that card")); if (btn) btn.disabled = false; }
+}
+async function liftRule(playId, btn) {
+  if (!state.story) return;
+  if (state.streaming) { showToast("Let the reply finish, then lift the card."); return; }
+  if (btn) btn.disabled = true;
+  const before = ((state.story && state.story.rules_in_play) || []).find((r) => r.id === playId);
+  try {
+    applyStoryRules(await api.liftRule(state.story.id, playId));
+    showToast(`${before ? before.name : "The card"} was lifted`);
+  } catch (e) { showToast("⚠️ " + (e.message || "Couldn't lift it")); if (btn) btn.disabled = false; }
+}
+// Take the server's word for what's in play; leave the rest of the story as it is.
+function applyStoryRules(s) {
+  if (!state.story || !s || s.id !== state.story.id) return;
+  state.story.rules_in_play = s.rules_in_play || [];
+  state.story.rule_events = s.rule_events || [];
+  renderMessages();
+  renderContextHud();
+  if (!$("#deck-modal").classList.contains("hidden")) renderDeck();
+}
+// The Story panel: the cards in play, each with Lift, and Play a card.
+function renderRulesPanel() {
+  const box = $("#cp-rules"); if (!box) return;
+  const rules = (state.story && state.story.rules_in_play) || [];
+  box.innerHTML = "";
+  if (!rules.length) {
+    const p = document.createElement("p"); p.className = "cp-empty";
+    p.textContent = "None in play. A rule card changes how this world works until you lift it.";
+    box.appendChild(p);
+  }
+  for (const r of rules) {
+    const row = document.createElement("div");
+    row.className = "cp-rule"; row.title = ruleText(r.text);
+    row.innerHTML = `<span class="cp-rule-icon" aria-hidden="true">${escapeHtml(r.icon || "🃏")}</span>` +
+      `<span class="cp-rule-name">${escapeHtml(r.name)}<span class="cp-rule-gist">${escapeHtml(ruleGist(r.text))}</span></span>`;
+    const lift = document.createElement("button");
+    lift.type = "button"; lift.className = "mini"; lift.textContent = "Lift";
+    lift.setAttribute("aria-label", `Lift ${r.name}`);
+    lift.onclick = () => liftRule(r.id, lift);
+    row.appendChild(lift);
+    box.appendChild(row);
+  }
+  const play = document.createElement("button");
+  play.type = "button"; play.className = "ghost cp-play"; play.id = "cp-play";
+  play.innerHTML = `<span aria-hidden="true">🃏</span> <span>Play a card</span>`;
+  play.disabled = rules.length >= 5;
+  play.onclick = () => { closeContext(); openDeck(); };
+  box.appendChild(play);
+}
+// In the chat, where a card was played or lifted.
+function ruleMarker(e) {
+  const d = document.createElement("div");
+  d.className = "rule-marker " + (e.action === "lifted" ? "lifted" : "played");
+  d.setAttribute("role", "note");
+  d.innerHTML = `<span class="rm-line" aria-hidden="true"></span><span class="rm-chip"><span aria-hidden="true">${escapeHtml(e.icon || "🃏")}</span> ` +
+    `<b>${escapeHtml(e.name || "A rule card")}</b> ${e.action === "lifted" ? "was lifted" : "is in play"}</span><span class="rm-line" aria-hidden="true"></span>`;
+  return d;
+}
+
+// Share a character (the one open in the editor), a world or a rule card.
+function openPublishModal(kind, obj) {
+  kind = typeof kind === "string" ? kind : "character";     // a click event when wired straight to a button
+  let target = obj;
+  if (kind === "character") {
+    target = state.characters.find((c) => c.id === state.editingCharId);
+    if (!target) { showToast("Save the character first, then share it."); return; }
+  }
+  if (!target || !target.id) { showToast("Save it first, then share it."); return; }
+  state.publishTarget = { kind, id: target.id };
+  const nm = escapeHtml(target.name || "this");
+  $("#publish-what").innerHTML = kind === "world"
+    ? `Publish the world <b>${nm}</b>, with its places, items and lore, as a card anyone can download.`
+    : kind === "rule" ? `Publish the rule card <b>${nm}</b> so anyone can add it to their deck.`
+    : `Publish <b id="publish-char-name">${nm}</b> (plus its world, places &amp; items, if any) as a card anyone can browse and clone.`;
+  $("#publish-title").value = target.name || "";
+  $("#publish-blurb").value = (kind === "rule" ? "" : (target.description || (kind === "world" ? target.setting : "") || "")).slice(0, 400);
   $("#publish-genre").value = "";
-  const world = (state.lorebooks || []).find((b) => b.id === char.lorebook_id);
-  const tags = [...new Set([...(char.tags || []), ...((world && world.tags) || [])].map((t) => String(t).trim().toLowerCase()).filter(Boolean))];
+  let tags = [...(target.tags || [])];
+  if (kind === "character") {
+    const world = (state.lorebooks || []).find((b) => b.id === target.lorebook_id);
+    tags = tags.concat((world && world.tags) || []);
+  }
+  tags = [...new Set(tags.map((t) => String(t).trim().toLowerCase()).filter(Boolean))];
   $("#publish-tags").value = tags.slice(0, 10).join(", ");
-  $("#publish-nsfw").checked = false;
+  $("#publish-nsfw").checked = kind === "rule" ? !!target.nsfw : false;
   $("#publish-confirm").checked = false;
   $("#publish-modal").classList.remove("hidden");
 }
 
 async function doPublish() {
-  const char = state.characters.find((c) => c.id === state.editingCharId);
-  if (!char) { showToast("No character selected."); return; }
+  const t = state.publishTarget || { kind: "character", id: state.editingCharId };
+  if (!t.id) { showToast("Nothing selected to share."); return; }
   if (!$("#publish-confirm").checked) { showToast("Please tick the confirmation box to publish."); return; }
   const title = $("#publish-title").value.trim();
   if (!title) { showToast("Give your card a title."); return; }
+  const key = { character: "character_id", world: "world_id", rule: "rulecard_id" }[t.kind] || "character_id";
   const btn = $("#publish-go"); const orig = btn.textContent; btn.disabled = true; btn.textContent = "Publishing…";
   try {
-    await api.publishShare({ character_id: char.id, title,
+    await api.publishShare({ [key]: t.id, title,
       blurb: $("#publish-blurb").value.trim(), genre: $("#publish-genre").value.trim(),
       tags: $("#publish-tags").value.split(",").map((t) => t.trim()).filter(Boolean),
       nsfw: $("#publish-nsfw").checked, confirm: true });
@@ -7551,6 +7844,7 @@ async function refreshLorebooks() { state.lorebooks = await api.lorebooks(); ren
 async function refreshItems() { state.items = await api.items(); renderItems(); }
 async function refreshGroups() { state.groups = await api.groups(); renderGroups(); }
 async function refreshLocations() { state.locations = await api.locations(); renderLocations(); }
+async function refreshRulecards() { state.rulecards = await api.rulecards().catch(() => state.rulecards || []); renderRuleCards(); }
 async function refreshStarters() { state.starters = await api.listStarters().catch(() => []); renderStoryStarters(); renderLiveViews(); }
 
 // ---------- wiring ----------
@@ -7621,7 +7915,7 @@ function init() {
     state.castQuery = csearch.value; renderCharacters(); renderPersonas(); renderGroups();
   });
   const wsearch = $("#world-search"); if (wsearch) wsearch.addEventListener("input", () => {
-    state.worldQuery = wsearch.value; renderLorebooks(); renderLocations(); renderItems();
+    state.worldQuery = wsearch.value; renderLorebooks(); renderLocations(); renderItems(); renderRuleCards();
   });
   const nsb = $("#new-story-btn"); if (nsb) nsb.onclick = () => openNewStory();
   const nss = $("#ns-search"); if (nss) nss.addEventListener("input", () => renderNewStoryGrid(nss.value));
@@ -7750,12 +8044,21 @@ function init() {
   }
   $("#community-refresh").onclick = loadCommunity;
   { const cs = $("#community-search"); if (cs) cs.addEventListener("input", renderCommunityCards); }
-  ["#community-sort", "#community-genre", "#community-nsfw", "#community-following"].forEach((s) => {
+  ["#community-sort", "#community-kind", "#community-genre", "#community-nsfw", "#community-following"].forEach((s) => {
     const el = $(s); if (el) el.addEventListener("change", renderCommunityCards);
   });
   $("#community-nsfw").addEventListener("change", renderCommunityCards);
   $("#publish-cancel").onclick = () => $("#publish-modal").classList.add("hidden");
   $("#publish-go").onclick = doPublish;
+  // Rule cards: the editor, the deck, and sharing a world from its editor.
+  $("#new-rule-btn").onclick = () => openRuleModal(null);
+  $("#rc-save").onclick = saveRuleFromModal;
+  $("#rc-delete").onclick = deleteRuleFromModal;
+  bindModal("#rule-modal", ["#rc-cancel"]);
+  bindModal("#deck-modal", ["#deck-close"]);
+  $("#deck-search").addEventListener("input", renderDeck);
+  $("#deck-new").onclick = () => openRuleModal(null);
+  $("#lore-share").onclick = shareLoreFromModal;
   const DICE_NAMES = [
     "Elara", "Sebastian", "Nova", "Dmitri", "Isolde", "Rhys", "Mara", "Theo", "Lyra", "Cassius",
     "Seraphina", "Kai", "Rowan", "Anya", "Soren", "Vivienne", "Jasper", "Nadia", "Orion", "Freya",
@@ -8127,7 +8430,7 @@ async function loadInitialData() {
   await loadFavorites();   // so story / community stars render correct on first paint
   refreshNotifBadge();     // background: light up the 🔔 badge if anything's waiting
   api.imagesStatus().then((s) => { state.imagesEnabled = !!s.enabled; applyImagesEnabled(); }).catch(() => {});
-  await Promise.all([refreshCharacters(), refreshStories(), refreshPersonas(), refreshLorebooks(), refreshItems(), refreshGroups(), refreshLocations(), refreshStarters()]);
+  await Promise.all([refreshCharacters(), refreshStories(), refreshPersonas(), refreshLorebooks(), refreshItems(), refreshGroups(), refreshLocations(), refreshStarters(), refreshRulecards()]);
   await renderRoute();   // land on whatever page the URL names (default: Home)
   startCheckinPolling();  // characters who checked in while you were away
 }

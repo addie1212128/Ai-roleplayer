@@ -56,12 +56,13 @@ VOICES_DIR = DATA / "voices"        # reference clips for cloned TTS (per-charac
 VOICELIB_DIR = DATA / "voicelib"    # named, reusable voice records (the voice library)
 IMAGES_DIR = DATA / "images"        # generated images (the image studio gallery)
 GALLERY_DIR = DATA / "gallery"      # gallery metadata docs (prompt, size, seed, …)
+RULECARD_DIR = DATA / "rulecards"   # the player's own rule cards (played into stories)
 PRESET_DIR = ROOT / "presets" / "characters"
 
 # Document collections (stored in SQLite). Their *_DIR constants double as the
 # collection name (via .name) and, historically, the on-disk dir we migrate from.
 _DOC_BASES = (CHAR_DIR, STORY_DIR, LORE_DIR, PERSONA_DIR, ITEM_DIR, GROUP_DIR,
-              LOCATION_DIR, SAMPLER_DIR, VOICELIB_DIR, GALLERY_DIR)
+              LOCATION_DIR, SAMPLER_DIR, VOICELIB_DIR, GALLERY_DIR, RULECARD_DIR)
 # Filesystem stores (media + regenerable vector caches) — these stay as files.
 _FILE_DIRS = (AVATAR_DIR, VEC_DIR, BG_DIR, VOICES_DIR, IMAGES_DIR)
 _DIRS = _DOC_BASES + _FILE_DIRS
@@ -70,7 +71,7 @@ _DIRS = _DOC_BASES + _FILE_DIRS
 def _rebind_dirs() -> None:
     global CHAR_DIR, STORY_DIR, LORE_DIR, PERSONA_DIR, ITEM_DIR, GROUP_DIR
     global LOCATION_DIR, AVATAR_DIR, VEC_DIR, SAMPLER_DIR, BG_DIR, VOICES_DIR
-    global VOICELIB_DIR, IMAGES_DIR, GALLERY_DIR, _DOC_BASES, _FILE_DIRS, _DIRS
+    global VOICELIB_DIR, IMAGES_DIR, GALLERY_DIR, RULECARD_DIR, _DOC_BASES, _FILE_DIRS, _DIRS
     CHAR_DIR = DATA / "characters"
     STORY_DIR = DATA / "stories"
     LORE_DIR = DATA / "lorebooks"
@@ -86,8 +87,9 @@ def _rebind_dirs() -> None:
     VOICELIB_DIR = DATA / "voicelib"
     IMAGES_DIR = DATA / "images"
     GALLERY_DIR = DATA / "gallery"
+    RULECARD_DIR = DATA / "rulecards"
     _DOC_BASES = (CHAR_DIR, STORY_DIR, LORE_DIR, PERSONA_DIR, ITEM_DIR, GROUP_DIR,
-                  LOCATION_DIR, SAMPLER_DIR, VOICELIB_DIR, GALLERY_DIR)
+                  LOCATION_DIR, SAMPLER_DIR, VOICELIB_DIR, GALLERY_DIR, RULECARD_DIR)
     _FILE_DIRS = (AVATAR_DIR, VEC_DIR, BG_DIR, VOICES_DIR, IMAGES_DIR)
     _DIRS = _DOC_BASES + _FILE_DIRS
 
@@ -582,6 +584,25 @@ def save_location(loc: dict) -> dict:
 
 def delete_location(lid: str) -> bool:
     return _doc_delete(LOCATION_DIR, lid)
+
+
+# --- rule cards: the player's own cards that change how a world works ---
+def list_rulecards() -> list[dict]:
+    cards = _list(RULECARD_DIR)
+    cards.sort(key=lambda r: (r.get("name") or "").lower())
+    return cards
+
+
+def get_rulecard(rid: str) -> Optional[dict]:
+    return _doc_get(RULECARD_DIR, rid)
+
+
+def save_rulecard(card: dict) -> dict:
+    return _doc_save(RULECARD_DIR, card)
+
+
+def delete_rulecard(rid: str) -> bool:
+    return _doc_delete(RULECARD_DIR, rid)
 
 
 # ----- voice library (named, reusable cloned-TTS voices) ----------------------

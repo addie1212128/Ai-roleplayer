@@ -123,6 +123,9 @@ Screen like an app.
 - **Worlds** hold the setting: rules, places, history, people, plus keyword
   **entries** the AI brings in only when they come up. Worlds also keep **places** and
   **items**, so the AI treats them as real and keeps them consistent.
+- **Rule cards** change how a world works: *Eternal Night*, *The Dead Walk*, *Curfew*
+  and 17 more built in, plus your own (Worlds › Rule cards). Play one from a story's
+  **+** menu; the next reply shows it arriving, and it holds until you **Lift** it.
 - **Personas** describe who *you* are in a story, so you don't have to explain yourself
   every time.
 - **Group scenes** put several characters in one story, taking turns.
@@ -132,7 +135,8 @@ Screen like an app.
   Character.AI, Pygmalion and RisuAI (card pictures, JSON, CharX); worlds and lorebooks
   from SillyTavern, NovelAI, Agnai and RisuAI; and whole chat histories. You see a
   preview before anything is added.
-- **Community:** publish a character, with its world, for others to download. Every card
+- **Community:** share a character (with its world), a world (with its places and items)
+  or a rule card for others to download; filter by type. Every card
   shows its ⭐ stars, ⇩ downloads, ▶ plays and 💬 messages sent; sort by what's trending
   this week or the top of all time, tap a #tag (or search one) to filter, and see the top
   creators. Star the cards you love, and follow creators to get a notification whenever
@@ -258,4 +262,4 @@ All of this runs on LANTERN's own hardware: none of it goes to an outside servic
 | **The private link** | Tailscale joins the two over a private network. Nothing on the GPU server is open to the internet. |
 | **Notes and memory** | The Obsidian vault is mirrored between the web server and a NAS with Syncthing. |
 | **Staying up** | A watchdog on the GPU server restarts anything that stops, and brings everything back by itself after the machine restarts. On the web server, a health check restarts the app if it ever stops answering, and the system restarts it after any crash. |
-| **Testing** | About 1,100 automated server checks and 176 browser checks run on every change, including a full voice call with a stand-in microphone. |
+| **Testing** | About 1,200 server checks and 200 browser checks run on every change, voice calls included. |

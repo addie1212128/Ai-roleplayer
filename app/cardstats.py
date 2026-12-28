@@ -49,8 +49,9 @@ def card_tags(card: dict) -> list:
     if card.get("tags"):
         return clean_tags(card["tags"])
     payload = card.get("payload") or {}
-    char, world = payload.get("character") or {}, payload.get("world") or {}
-    return clean_tags(list(clean_tags(char.get("tags"))) + list(clean_tags(world.get("tags"))))
+    char, world, rule = payload.get("character") or {}, payload.get("world") or {}, payload.get("rule") or {}
+    return clean_tags(list(clean_tags(char.get("tags"))) + list(clean_tags(world.get("tags")))
+                      + list(clean_tags(rule.get("tags"))))
 
 
 def get(cid: str, card: Optional[dict] = None) -> dict:

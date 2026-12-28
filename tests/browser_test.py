@@ -289,7 +289,7 @@ def main():
         # ---- Worlds › Places: the location editor ------------------------------------
         nav(page, "worlds")
         tabs = page.evaluate("[...document.querySelectorAll('#page-worlds .tabs [data-tab]')].map(t => t.dataset.tab)")
-        check("UI: Worlds has Worlds / Places / Items tabs", tabs == ["worlds", "places", "items"], str(tabs))
+        check("UI: Worlds has Worlds / Places / Items / Rule cards tabs", tabs == ["worlds", "places", "items", "rules"], str(tabs))
         page.click('#page-worlds .tabs [data-tab="places"]')
         page.click("#new-location-btn")
         page.wait_for_selector("#location-modal:not(.hidden)", timeout=3000)
@@ -761,7 +761,35 @@ def main():
         page.wait_for_selector("#community-creators:not(.hidden)", timeout=4000)
         check("UI: top creators list who earned the most", "btmaker" in page.inner_text("#community-creators"),
               page.inner_text("#community-creators"))
-        for cid in ("bt-top", "bt-hot"):
+        # World cards and rule cards: the card-type filter, and what each one's button does.
+        _st.shared_save("cards", "bt-world", {"id": "bt-world", "kind": "world", "title": "Glasslands", "author": "btmaker",
+                                              "author_uid": "bt-maker", "hidden": False, "created": _now,
+                                              "payload": {"world": {"name": "Glasslands", "setting": "Plains of glass.",
+                                                                    "entries": [], "tags": ["glass"]}, "items": [],
+                                                          "locations": [{"name": "Shard Gate", "world": "Glasslands"}]}})
+        _st.shared_save("cards", "bt-rule", {"id": "bt-rule", "kind": "rule", "title": "Bell Toll", "author": "btmaker",
+                                             "author_uid": "bt-maker", "hidden": False, "created": _now,
+                                             "payload": {"rule": {"name": "Bell Toll", "icon": "🔔", "tags": ["omen"],
+                                                                  "text": "A bell tolls every hour and {{char}} must answer it."}}})
+        page.evaluate("loadCommunity()")
+        page.wait_for_function("_communityCards.some(c => c.id === 'bt-rule')", timeout=4000)
+        page.select_option("#community-kind", "rule")
+        rc = page.locator("#community-grid .community-card").first
+        check("UI: the card-type filter shows just rule cards, with their rule",
+              titles() == ["Bell Toll"] and "the character must answer it" in rc.inner_text() and "Rule card" in rc.inner_text(),
+              str(titles()))
+        rc.locator("button.primary").click()
+        page.wait_for_function("(state.rulecards || []).some(c => c.name === 'Bell Toll' && c.from_card === 'bt-rule')", timeout=4000)
+        check("UI: Add to deck puts a rule card in your deck", True)
+        page.select_option("#community-kind", "world")
+        wc = page.locator("#community-grid .community-card").first
+        check("UI: a world card shows what's in it", titles() == ["Glasslands"] and "1 place" in wc.inner_text()
+              and "Get world" in wc.inner_text(), wc.inner_text())
+        wc.locator("button.primary").click()
+        page.wait_for_function("(state.locations || []).some(l => l.name === 'Shard Gate' && l.world === 'Glasslands')", timeout=4000)
+        check("UI: Get world adds the world and its places", page.evaluate("(state.lorebooks || []).some(b => b.name === 'Glasslands')"))
+        page.select_option("#community-kind", "")
+        for cid in ("bt-top", "bt-hot", "bt-world", "bt-rule"):
             _st.shared_delete("cards", cid)
             _st.shared_delete("card_stats", cid)
 
@@ -802,6 +830,35 @@ def main():
         check("UI: world tags save cleaned up",
               page.evaluate("(state.lorebooks.find(b => b.name === 'Tagged Reach') || {}).tags")
               == ["gothic", "mystery"])
+
+        # ---- rule cards: the deck on the Worlds page, played into a story ----------------------
+        page.evaluate("navigate('#/worlds/rules')")
+        page.wait_for_selector("#rule-list .rule-card.builtin", timeout=4000)
+        check("UI: Worlds › Rule cards shows the built-in deck", page.locator("#rule-list .rule-card.builtin").count() >= 20)
+        page.click("#new-rule-btn")
+        page.wait_for_selector("#rule-modal:not(.hidden)", timeout=3000)
+        page.fill("#rc-icon", "🌊")
+        page.fill("#rc-name", "Glass Tide")
+        page.fill("#rc-text", "The sea has turned to glass. Ships are stranded and {{user}} can walk on the waves.")
+        page.click("#rc-save")
+        page.wait_for_function("(state.rulecards || []).some(c => c.name === 'Glass Tide' && !c.builtin)", timeout=4000)
+        check("UI: write your own rule card ({{user}} reads as the player)",
+              "the player can walk on the waves" in page.locator("#rule-list .rule-card:not(.builtin)", has_text="Glass Tide").inner_text())
+        rc_sid = page.evaluate("(state.stories[0] || {}).id")
+        page.evaluate(f"openStory('{rc_sid}')")
+        page.wait_for_selector("#messages .msg", timeout=4000)
+        page.evaluate("openDeck()")
+        page.wait_for_selector("#deck-modal:not(.hidden) #deck-grid .rule-card", timeout=3000)
+        page.locator("#deck-grid .rule-card", has_text="Glass Tide").locator(".rc-play").click()
+        page.wait_for_selector("#messages .rule-marker", timeout=4000)
+        check("UI: playing a card marks the chat", "Glass Tide is in play" in page.inner_text("#messages .rule-marker"))
+        page.evaluate("openContext()")
+        page.wait_for_selector("#context-panel.open #cp-rules .cp-rule", timeout=3000)
+        check("UI: the Story panel lists the card in play", "Glass Tide" in page.inner_text("#cp-rules"))
+        page.locator("#cp-rules .cp-rule button").first.click()
+        page.wait_for_function("!(state.story.rules_in_play || []).length", timeout=4000)
+        check("UI: lifted before any reply, a misplay leaves no marker", page.locator("#messages .rule-marker").count() == 0)
+        page.evaluate("closeContext()")
 
         # ---- Preferences: theme, palettes, data, shortcuts ---------------------------------
         nav(page, "preferences")

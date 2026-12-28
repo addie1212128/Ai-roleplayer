@@ -362,15 +362,20 @@
             <span class="page-actions" data-tab-actions="worlds"><button id="new-lore-btn" class="primary" title="Create a world">New world</button></span>
             <span class="page-actions hidden" data-tab-actions="items"><button id="new-item-btn" class="primary" title="Create an item">New item</button></span>
             <span class="page-actions hidden" data-tab-actions="places"><button id="new-location-btn" class="primary" title="Create a location/place">New place</button></span>
+            <span class="page-actions hidden" data-tab-actions="rules"><button id="new-rule-btn" class="primary" title="Write a rule card">New rule card</button></span>
           </header>
-          <div class="tabs" role="tablist"><a role="tab" href="#/worlds" data-tab="worlds">Worlds <span class="tab-n" id="n-worlds"></span></a><a role="tab" href="#/worlds/places" data-tab="places">Places <span class="tab-n" id="n-places"></span></a><a role="tab" href="#/worlds/items" data-tab="items">Items <span class="tab-n" id="n-items"></span></a></div>
+          <div class="tabs" role="tablist"><a role="tab" href="#/worlds" data-tab="worlds">Worlds <span class="tab-n" id="n-worlds"></span></a><a role="tab" href="#/worlds/places" data-tab="places">Places <span class="tab-n" id="n-places"></span></a><a role="tab" href="#/worlds/items" data-tab="items">Items <span class="tab-n" id="n-items"></span></a><a role="tab" href="#/worlds/rules" data-tab="rules">Rule cards <span class="tab-n" id="n-rules"></span></a></div>
           <div class="lib-tools" role="search" aria-label="Find in your worlds">
-            <label class="lib-search"><svg class="ic" aria-hidden="true"><use href="#ic-search"/></svg><input id="world-search" type="search" placeholder="Search worlds, places and items…" aria-label="Search worlds, places and items" /></label>
+            <label class="lib-search"><svg class="ic" aria-hidden="true"><use href="#ic-search"/></svg><input id="world-search" type="search" placeholder="Search worlds, places, items and cards…" aria-label="Search worlds, places, items and rule cards" /></label>
             <label class="lib-select world-switch hidden"><span>World</span><select class="world-select" aria-label="World"></select></label>
           </div>
           <div class="tab-panel" data-panel="worlds"><div id="lore-list" class="cover-grid lib-grid"></div></div>
           <div class="tab-panel hidden" data-panel="places"><div id="location-list" class="lib-sections"></div></div>
           <div class="tab-panel hidden" data-panel="items"><div id="item-list" class="list page-list"></div></div>
+          <div class="tab-panel hidden" data-panel="rules">
+            <p class="page-lede rc-lede">Play a rule card into a story to change how its world works: eternal night, a plague, a curfew. It holds until you lift it. Play one from a story's <b>+</b> menu or its Story panel.</p>
+            <div id="rule-list" class="lib-sections"></div>
+          </div>
         </div>
       </section>
 
@@ -414,7 +419,7 @@
       <section class="page hidden" data-page="community" id="page-community" aria-labelledby="h-community">
         <div class="page-wrap">
           <header class="page-head"><h1 id="h-community">Community</h1></header>
-          <p class="page-lede">Browse characters &amp; worlds other players have shared. <b>Clone</b> one to copy it into your account, then start a story. Everything here is player-made — please <b>report</b> anything that breaks the rules.</p>
+          <p class="page-lede">Browse the characters, worlds and rule cards other players have shared. Download one to copy it into your account, then start a story. Everything here is player-made — please <b>report</b> anything that breaks the rules.</p>
           <div class="community-bar">
             <input id="community-search" type="text" placeholder="Search cards, #tags, creators…" aria-label="Search the Community" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" />
             <select id="community-sort" title="Sort" aria-label="Sort cards">
@@ -425,6 +430,7 @@
               <option value="cloned">⇩ Most downloaded</option>
               <option value="new">🆕 Newest</option>
             </select>
+            <select id="community-kind" title="Card type" aria-label="Card type"><option value="">All cards</option><option value="character">Characters</option><option value="world">Worlds</option><option value="rule">Rule cards</option></select>
             <select id="community-genre" title="Genre"><option value="">All genres</option></select>
             <label class="inline" style="gap:6px"><input type="checkbox" id="community-nsfw" style="width:auto" /> 18+</label>
             <label class="inline hidden" id="community-following-wrap" style="gap:6px" title="Only cards from creators you follow"><input type="checkbox" id="community-following" style="width:auto" /> Following</label>
@@ -1157,6 +1163,7 @@
       <button id="lore-add-entry" class="ghost">+ Add entry</button>
       <div class="modal-actions">
         <button id="lore-delete" class="danger hidden">Delete world</button>
+        <button id="lore-share" class="ghost hidden" title="Save, then share this world (with its places and items) to the Community">Share to community</button>
         <span class="spacer"></span>
         <button id="lore-cancel" class="ghost">Cancel</button>
         <button id="lore-save" class="primary">Save</button>
@@ -1322,6 +1329,8 @@
     <div class="cp-card"><div class="cp-h">Scene</div><div id="cp-hud" class="cp-hud"></div>
       <button id="rel-badge" type="button" class="rel-badge hidden" title="Relationship — click to adjust"></button>
       <span id="ctx-meter" class="ctx-meter hidden" title="Prompt tokens used of the context window">ctx —</span></div>
+    <div class="cp-h">Rule cards</div>
+    <div id="cp-rules" class="cp-rules"></div>
     <div class="cp-h">Tools</div>
     <div class="cp-tools">
       <button id="memory-btn" type="button" class="hidden">🧠 <span>Memory</span></button>
@@ -1543,7 +1552,7 @@
   <div id="publish-modal" class="modal hidden">
     <div class="modal-card">
       <div class="modal-head"><h3>Share to community</h3></div>
-      <p class="hint">Publish <b id="publish-char-name">this character</b> (plus its world &amp; items, if any) as a card anyone can browse and clone. Your username is shown as the author — your email is never shared.</p>
+      <p class="hint"><span id="publish-what">Publish <b id="publish-char-name">this character</b> (plus its world, places &amp; items, if any) as a card anyone can browse and clone.</span> Your username is shown as the author — your email is never shared.</p>
       <label class="field"><span>Card title</span><input id="publish-title" type="text" maxlength="100" placeholder="e.g. Rook — Neon Detective" /></label>
       <label class="field"><span>Short description</span><textarea id="publish-blurb" rows="2" maxlength="400" placeholder="One or two lines so people know what they're getting."></textarea></label>
       <div class="row">
@@ -1553,6 +1562,42 @@
       <label class="field"><span>Tags <em>(separated by commas; people can search and filter by them)</em></span><input id="publish-tags" type="text" maxlength="300" placeholder="e.g. vampire, gothic, slow burn" autocomplete="off" /></label>
       <label class="inline confirm-line"><input id="publish-confirm" type="checkbox" style="width:auto" /> <span>I made this or have the right to share it, and it follows the rules — <b>no sexual content involving minors</b>, nothing illegal. I understand it will be public and may be removed.</span></label>
       <div class="modal-actions"><span class="spacer"></span><button id="publish-cancel" class="ghost">Cancel</button><button id="publish-go" class="primary">Publish</button></div>
+    </div>
+  </div>
+
+  <!-- Rule card editor -->
+  <div id="rule-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="rule-modal-title">
+    <div class="modal-card">
+      <h3 id="rule-modal-title">New rule card</h3>
+      <p class="hint">A rule card changes how a world works while it's in play. Write it as a fact about the world, like “The sun has not risen in weeks.” Use {{user}} for the player and {{char}} for the character.</p>
+      <div class="row">
+        <label class="field rc-icon-field"><span>Icon</span><input id="rc-icon" type="text" maxlength="8" placeholder="🃏" autocomplete="off" /></label>
+        <label class="field" style="flex:1"><span>Name</span><input id="rc-name" type="text" maxlength="60" placeholder="e.g. Eternal Night" autocomplete="off" /></label>
+      </div>
+      <label class="field"><span>What changes</span><textarea id="rc-text" rows="4" maxlength="600" placeholder="e.g. The sun has not risen in weeks. It is always night, and the things that hunt in the dark grow bold."></textarea></label>
+      <label class="field"><span>Tags <em>(separated by commas)</em></span><input id="rc-tags" type="text" maxlength="200" placeholder="e.g. horror, weather" autocomplete="off" /></label>
+      <label class="inline" style="gap:6px"><input id="rc-nsfw" type="checkbox" style="width:auto" /> 18+</label>
+      <div class="modal-actions">
+        <button id="rc-delete" class="danger hidden">Delete</button>
+        <span class="spacer"></span>
+        <button id="rc-cancel" class="ghost">Cancel</button>
+        <button id="rc-save" class="primary">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- The deck: play a rule card into the open story -->
+  <div id="deck-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="deck-title">
+    <div class="modal-card wide">
+      <h3 id="deck-title">Play a rule card</h3>
+      <p class="hint">A card changes how this story's world works until you lift it. Up to five can be in play at once.</p>
+      <input id="deck-search" type="search" placeholder="Search the deck…" aria-label="Search the deck" autocomplete="off" />
+      <div id="deck-grid" class="rule-grid deck-grid"></div>
+      <div class="modal-actions">
+        <button id="deck-new" class="ghost">New rule card</button>
+        <span class="spacer"></span>
+        <button id="deck-close" class="ghost">Close</button>
+      </div>
     </div>
   </div>
 

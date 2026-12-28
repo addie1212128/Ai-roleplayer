@@ -709,7 +709,7 @@ body {
 .community-card .cc-author { font-size: 11px; color: var(--muted); }
 .community-card .hc-sub { -webkit-line-clamp: 3; }
 .cc-acts { display: flex; gap: 6px; margin-top: auto; padding-top: 4px; align-items: center; }
-.cc-acts .primary { padding: 4px 12px; font-size: 13px; }
+.cc-acts .primary { padding: 4px 12px; font-size: 13px; white-space: nowrap; }
 .cc-acts .cc-report { padding: 4px 8px; }
 .confirm-line { align-items: flex-start; gap: 8px; margin: 10px 0 2px; font-size: 12px; color: var(--muted); line-height: 1.4; }
 .confirm-line input { margin-top: 2px; }
@@ -836,7 +836,7 @@ body.dragging-item .item-folder-new { display: block; }
 #community-search { flex: 1 1 160px; min-width: 120px; padding: 7px 11px; border-radius: 9px;
   border: 1px solid var(--border); background: var(--panel-2); color: var(--text); font-size: 14px; }
 #community-search:focus { outline: none; border-color: var(--accent); }
-#community-sort, #community-genre { padding: 6px 9px; border-radius: 9px; border: 1px solid var(--border);
+#community-sort, #community-kind, #community-genre { padding: 6px 9px; border-radius: 9px; border: 1px solid var(--border);
   background: var(--panel-2); color: var(--text); font-size: 13px; width: auto; flex: 0 1 auto; max-width: 100%; }
 
 /* ===== Safety floor: AI label, session notice, 3-hour reminder, crisis card ===== */
@@ -2487,3 +2487,66 @@ body.in-call .toast, body.in-call[data-page="story"] .toast { top: max(16px, env
 /* Profile: what someone's cards have earned */
 .profile-earned { font-size: 12.5px; color: var(--muted); margin: -4px 0 12px; text-align: center; line-height: 1.6; }
 .profile-earned b { color: var(--ink, #fff); font-weight: 600; }
+
+/* ---------- Rule cards: cards that change how a world works ---------- */
+.rc-lede { margin: 0 0 14px; }
+.rc-sec-head { display: flex; align-items: center; gap: 8px; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--gold); margin: 8px 0 10px; }
+.rule-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); gap: 14px; margin: 0 0 24px; }
+.rule-grid > .card-wrap { display: flex; }
+.rule-grid > .card-wrap > .rule-card { flex: 1; }
+.rule-card {
+  position: relative; display: flex; flex-direction: column; align-items: stretch; gap: 8px;
+  min-height: 220px; padding: 18px 14px 14px; border-radius: 16px; text-align: center; cursor: pointer;
+  border: 1px solid color-mix(in srgb, var(--gold) 35%, var(--border));
+  background: radial-gradient(130% 75% at 50% 0%, color-mix(in srgb, var(--gold) 13%, var(--panel)) 0%, var(--panel) 62%);
+  box-shadow: inset 0 0 0 5px var(--panel), inset 0 0 0 6px color-mix(in srgb, var(--gold) 40%, transparent), 0 6px 18px rgba(0, 0, 0, .16);
+  transition: transform .15s ease, box-shadow .15s ease, border-color .15s ease;
+}
+.rule-card:hover, .rule-card:focus-visible { transform: translateY(-2px); border-color: var(--gold); }
+.rule-card .rc-face { display: flex; flex-direction: column; align-items: center; gap: 7px; flex: 1; }
+.rule-card .rc-icon { font-size: 34px; line-height: 1; margin-top: 2px; }
+.rule-card .rc-name { font-family: var(--brand-font); font-size: 15px; font-weight: 600; letter-spacing: .04em; margin: 2px 0 0; color: var(--text); }
+.rule-card .rc-text { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--muted);
+  display: -webkit-box; -webkit-line-clamp: 7; -webkit-box-orient: vertical; overflow: hidden; }
+.rule-card .rc-tags { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: auto; }
+.rule-card .rc-tag { font-size: 11px; color: var(--muted); }
+.rule-card .rc-from { font-size: 11px; color: var(--gold); }
+.rule-card .rc-badge { font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--gold); font-weight: 700; }
+.rule-card.in-play { border-color: var(--gold);
+  box-shadow: inset 0 0 0 5px var(--panel), inset 0 0 0 6px var(--gold), 0 0 0 3px color-mix(in srgb, var(--gold) 22%, transparent); }
+.rule-card .rc-play { align-self: center; min-width: 96px; margin-top: 2px; }
+.rule-card.rc-new { align-items: center; justify-content: center; gap: 10px; color: var(--muted); font: inherit; font-size: 14px;
+  border: 1.5px dashed color-mix(in srgb, var(--gold) 45%, var(--border)); background: transparent; box-shadow: none; }
+.rule-card.rc-new .rc-icon { font-size: 28px; color: var(--gold); }
+.deck-grid { max-height: min(58vh, 560px); overflow: auto; padding: 4px 2px 8px; margin: 12px 0 0; }
+.deck-grid .rule-card { cursor: default; min-height: 236px; }
+.deck-grid .rule-card:hover { transform: none; }
+#deck-search { width: 100%; padding: 8px 12px; border-radius: 9px; border: 1px solid var(--border);
+  background: var(--panel-2); color: var(--text); font: inherit; font-size: 14px; }
+#deck-search:focus { outline: none; border-color: var(--accent); }
+.rc-icon-field { flex: 0 0 84px; }
+.rc-icon-field input { text-align: center; font-size: 18px; }
+
+/* In the chat: where a rule card was played or lifted */
+.rule-marker { display: flex; align-items: center; gap: 10px; margin: 16px 0; color: var(--muted); font-size: 12.5px; }
+.rule-marker .rm-line { flex: 1; height: 1px; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--gold) 55%, transparent), transparent); }
+.rule-marker .rm-chip { max-width: 80%; padding: 4px 12px; border-radius: 999px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  border: 1px solid color-mix(in srgb, var(--gold) 45%, var(--border)); background: color-mix(in srgb, var(--gold) 8%, var(--panel)); }
+.rule-marker .rm-chip b { color: var(--text); font-weight: 600; }
+.rule-marker.lifted { opacity: .72; }
+
+/* The Story panel: cards in play */
+.cp-rules { display: flex; flex-direction: column; gap: 6px; margin: 0 0 14px; }
+.cp-rule { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--gold) 40%, var(--border)); background: var(--panel-2); }
+.cp-rule-icon { font-size: 20px; line-height: 1; }
+.cp-rule-name { font-size: 13px; font-weight: 600; color: var(--text); min-width: 0; }
+.cp-rule-gist { display: block; font-size: 11.5px; font-weight: 400; color: var(--muted); line-height: 1.35; margin-top: 2px; }
+.cp-empty { margin: 0 0 2px; font-size: 12.5px; color: var(--muted); }
+.cp-play { align-self: flex-start; }
+
+/* Community: world and rule cards */
+.community-card.kind-rule { border-color: color-mix(in srgb, var(--gold) 45%, var(--border)); }
+.community-card.kind-rule .st-emoji { font-size: 30px; }
+.community-card .cc-rule-text { font-style: italic; }
+.cc-world-meta { font-size: 12px; color: var(--muted); margin-top: -2px; }
