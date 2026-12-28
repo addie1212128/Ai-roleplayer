@@ -20,7 +20,7 @@ from . import storage
 # Character fields that must NOT travel in a shared card: identifiers, per-user
 # media, play history, and references that only make sense in the author's scope.
 _CHAR_DROP = {"id", "created", "updated", "lorebook_id", "avatar_image",
-              "pinned", "memories", "links", "world"}
+              "pinned", "memories", "links", "world", "from_card"}
 
 
 def _find_by_name(items: list[dict], name: str) -> Optional[dict]:
@@ -47,6 +47,7 @@ def build_payload(character_id: str) -> Optional[dict]:
             "rules": lb.get("rules", "") or "",
             "npcs": lb.get("npcs", "") or "",
             "entries": lb.get("entries", []) or [],
+            "tags": list(lb.get("tags") or []),
         }
 
     world_label = (ch.get("world") or (world or {}).get("name") or "").strip()
@@ -60,10 +61,11 @@ def build_payload(character_id: str) -> Optional[dict]:
     return {"character": char, "world": world, "items": items}
 
 
-def clone_payload(payload: dict) -> Optional[dict]:
+def clone_payload(payload: dict, from_card: Optional[str] = None) -> Optional[dict]:
     """Create a character (+ world + items) from a card payload into the CURRENT
     storage scope, reusing same-named docs. Returns the created character, or None
-    if the payload has no usable character."""
+    if the payload has no usable character. `from_card` marks the copy with the card
+    it came from, so plays and messages can be counted back to that card."""
     if not isinstance(payload, dict):
         return None
     src = payload.get("character")
@@ -83,11 +85,15 @@ def clone_payload(payload: dict) -> Optional[dict]:
             "npcs": world.get("npcs", "") or "",
             "entries": world.get("entries", []) or [],
         }
+        if isinstance(world.get("tags"), list) and world["tags"]:
+            book["tags"] = [str(t)[:24] for t in world["tags"][:10]]
         if existing:
             book["id"] = existing["id"]
         lorebook_id = storage.save_lorebook(book)["id"]
 
     char = {k: v for k, v in src.items() if k not in _CHAR_DROP}
+    if from_card:
+        char["from_card"] = from_card
     if world_label:
         char["world"] = world_label
     if lorebook_id:

@@ -148,6 +148,7 @@ const api = {
   listStarters: () => jget("/api/starters"),
   startStarter: (id) => jsend(`/api/starters/${id}/start`, "POST"),
   listShared: () => jget("/api/share"),
+  shareCreators: (period) => jget("/api/share/creators?period=" + encodeURIComponent(period || "week")),
   publishShare: (body) => jsend("/api/share", "POST", body),
   cloneShare: (id) => jsend(`/api/share/${id}/clone`, "POST"),
   unpublishShare: (id) => fetch(`/api/share/${id}`, { method: "DELETE", headers: authH() }),
@@ -5052,6 +5053,7 @@ function openLoreModal(book) {
   $("#l-setting").value = state.loreDraft.setting || "";
   $("#l-rules").value = state.loreDraft.rules || "";
   $("#l-npcs").value = state.loreDraft.npcs || "";
+  $("#l-tags").value = (state.loreDraft.tags || []).join(", ");
   $("#lore-delete").classList.toggle("hidden", !book);
   renderLoreEntries();
   $("#lore-modal").classList.remove("hidden");
@@ -5098,6 +5100,7 @@ async function saveLoreFromModal() {
   state.loreDraft.setting = $("#l-setting").value.trim();
   state.loreDraft.rules = $("#l-rules").value.trim();
   state.loreDraft.npcs = $("#l-npcs").value.trim();
+  state.loreDraft.tags = $("#l-tags").value.split(",").map((t) => t.trim()).filter(Boolean);
   try {
     await api.saveLorebook({ id: state.editingLoreId, ...state.loreDraft });
   } catch (e) { showToast("⚠️ Couldn't save world — " + (e.message || "try again")); return; }
@@ -6611,6 +6614,8 @@ let _communityCards = [];
 
 async function openCommunity() { navigate("#/community"); }
 
+let _communityTag = "";          // the tag the grid is filtered to ("" = none)
+
 async function loadCommunity() {
   const grid = $("#community-grid");
   grid.innerHTML = `<div class="hint" style="padding:20px">Loading…</div>`;
@@ -6618,6 +6623,66 @@ async function loadCommunity() {
   catch (e) { grid.innerHTML = ""; showToast("⚠️ Couldn't load community — " + (e.message || "")); return; }
   populateCommunityGenres();
   renderCommunityCards();
+  renderCommunityCreators();
+}
+
+// 1234 → "1.2k", 25300 → "25k"
+function fmtCount(n) {
+  n = Number(n) || 0;
+  if (n < 1000) return String(n);
+  if (n < 10000) return (Math.floor(n / 100) / 10).toString().replace(/\.0$/, "") + "k";
+  return Math.floor(n / 1000) + "k";
+}
+
+function setCommunityTag(tag) {
+  _communityTag = (tag || "").toLowerCase();
+  const s = $("#community-search");
+  if (s && s.value.trim().startsWith("#")) s.value = "";
+  renderCommunityCards();
+}
+
+// Top creators: this week if anyone earned anything this week, else all time.
+async function renderCommunityCreators() {
+  const box = $("#community-creators"); if (!box) return;
+  let data = null;
+  try {
+    data = await api.shareCreators("week");
+    if (!(data.creators || []).length) data = await api.shareCreators("all");
+  } catch { data = null; }
+  const rows = (data && data.creators) || [];
+  box.classList.toggle("hidden", !rows.length);
+  if (!rows.length) { box.innerHTML = ""; return; }
+  box.innerHTML = `<span class="cc-creators-head">🏆 Top creators ${data.period === "week" ? "this week" : "of all time"}</span>`;
+  for (const r of rows.slice(0, 5)) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "cc-creator";
+    b.title = `${r.username}: ⭐ ${r.stars} · ⇩ ${r.clones} · ▶ ${r.plays} · 💬 ${r.messages}`;
+    const av = r.photo ? `<img src="${escapeHtml(r.photo)}" alt="" />` : escapeHtml((r.username || "?").slice(0, 1).toUpperCase());
+    b.innerHTML = `<span class="cc-rank-n">${r.rank}</span><span class="cc-av">${av}</span>` +
+      `<span class="cc-cname">${escapeHtml(r.username)}</span><span class="cc-cstars">⭐ ${fmtCount(r.stars)}</span>`;
+    b.onclick = () => openProfile(r.username);
+    box.appendChild(b);
+  }
+}
+
+// Popular tags across the cards being shown, most used first.
+function renderCommunityTags(cards) {
+  const box = $("#community-tags"); if (!box) return;
+  const counts = new Map();
+  cards.forEach((c) => (c.tags || []).forEach((t) => counts.set(t, (counts.get(t) || 0) + 1)));
+  const top = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 12).map((e) => e[0]);
+  if (_communityTag && !top.includes(_communityTag)) top.unshift(_communityTag);
+  box.classList.toggle("hidden", !top.length);
+  box.innerHTML = "";
+  for (const t of top) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "chip cc-tag" + (t === _communityTag ? " on" : "");
+    b.textContent = "#" + t + (t === _communityTag ? "  ×" : "");
+    b.setAttribute("aria-pressed", t === _communityTag ? "true" : "false");
+    b.title = t === _communityTag ? "Show every tag" : "Only cards tagged " + t;
+    b.onclick = () => setCommunityTag(t === _communityTag ? "" : t);
+    box.appendChild(b);
+  }
 }
 
 function populateCommunityGenres() {
@@ -6632,31 +6697,46 @@ function populateCommunityGenres() {
 function renderCommunityCards() {
   const grid = $("#community-grid");
   const showNsfw = $("#community-nsfw").checked;
-  const q = ($("#community-search") && $("#community-search").value || "").trim().toLowerCase();
+  let q = ($("#community-search") && $("#community-search").value || "").trim().toLowerCase();
   const sort = ($("#community-sort") && $("#community-sort").value) || "trending";
   const genre = ($("#community-genre") && $("#community-genre").value) || "";
+  let tag = _communityTag;
+  if (q.startsWith("#")) { tag = q.slice(1).trim(); q = ""; }       // "#vampire" searches a tag
   let list = _communityCards.filter((c) => showNsfw || !c.nsfw);
   if (genre) list = list.filter((c) => (c.genre || "") === genre);
+  renderCommunityTags(list);
+  if (tag) list = list.filter((c) => (c.tags || []).includes(tag));
   if (q) list = list.filter((c) =>
     (c.title || "").toLowerCase().includes(q) || (c.author || "").toLowerCase().includes(q) ||
-    (c.blurb || "").toLowerCase().includes(q) || ((c.preview || {}).name || "").toLowerCase().includes(q));
-  const score = (c) => (c.clones || 0) + (c.favorites || 0);
-  list = list.slice().sort((a, b) =>
-    sort === "new" ? (b.created || 0) - (a.created || 0) :
-    sort === "cloned" ? (b.clones || 0) - (a.clones || 0) :
-    (score(b) - score(a)) || ((b.created || 0) - (a.created || 0)));
+    (c.blurb || "").toLowerCase().includes(q) || ((c.preview || {}).name || "").toLowerCase().includes(q) ||
+    (c.tags || []).some((t) => t.includes(q)));
+  // Ranking: trending = this week's stars, downloads, plays and messages; top = all time.
+  const KEYS = { trending: (c) => (c.score_week || 0) * 1e6 + (c.score_all || 0), top: (c) => c.score_all || 0,
+                 stars: (c) => c.stars || 0, played: (c) => c.plays || 0, cloned: (c) => c.clones || 0,
+                 new: (c) => c.created || 0 };
+  const key = KEYS[sort] || KEYS.trending;
+  list = list.slice().sort((a, b) => (key(b) - key(a)) || ((b.created || 0) - (a.created || 0)));
+  const ranked = sort === "trending" || sort === "top";
   grid.innerHTML = "";
   $("#community-empty").classList.toggle("hidden", list.length > 0);
-  for (const c of list) {
+  list.forEach((c, i) => {
     const pv = c.preview || {};
     const card = document.createElement("div");
     card.className = "hub-card community-card" + (c.nsfw ? " nsfw-art" : "");
+    const earned = sort === "trending" ? c.score_week : c.score_all;
+    const rank = ranked && i < 3 && earned > 0 ? `<span class="cc-rank r${i + 1}" title="#${i + 1} ${sort === "trending" ? "this week" : "of all time"}">#${i + 1}</span>` : "";
+    const tags = (c.tags || []).slice(0, 4).map((t) =>
+      `<button type="button" class="chip cc-tag${t === tag ? " on" : ""}" data-tag="${escapeHtml(t)}">#${escapeHtml(t)}</button>`).join("");
     card.innerHTML =
-      `<div class="st-top"><span class="st-emoji">${escapeHtml(pv.avatar || "🎭")}</span>` +
+      `<div class="st-top"><span class="st-emoji">${escapeHtml(pv.avatar || "🎭")}</span>${rank}` +
       `<span class="st-genre">${escapeHtml(c.genre || (c.has_world ? "World" : "Character"))}</span></div>` +
       `<div class="hc-title">${escapeHtml(c.title || "Untitled")}${c.nsfw ? ` <span class="tag warn">18+</span>` : ""}</div>` +
-      `<div class="cc-author">by <span class="cc-author-link link" data-author="${escapeHtml(c.author || "")}">${escapeHtml(c.author || "anonymous")}</span> · ⇩ ${c.clones || 0}</div>` +
-      `<div class="hc-sub">${escapeHtml(c.blurb || pv.description || "")}</div>`;
+      `<div class="cc-author">by <span class="cc-author-link link" data-author="${escapeHtml(c.author || "")}">${escapeHtml(c.author || "anonymous")}</span></div>` +
+      `<div class="hc-sub">${escapeHtml(c.blurb || pv.description || "")}</div>` +
+      (tags ? `<div class="cc-tags">${tags}</div>` : "") +
+      `<div class="cc-stats"><span title="Stars">⭐ ${fmtCount(c.stars)}</span><span title="Downloads">⇩ ${fmtCount(c.clones)}</span>` +
+      `<span title="Plays: stories started">▶ ${fmtCount(c.plays)}</span><span title="Messages sent">💬 ${fmtCount(c.messages)}</span></div>`;
+    card.querySelectorAll(".cc-tag").forEach((b) => { b.onclick = () => setCommunityTag(b.dataset.tag === tag ? "" : b.dataset.tag); });
     const acts = document.createElement("div");
     acts.className = "cc-acts";
     const clone = document.createElement("button");
@@ -6664,9 +6744,14 @@ function renderCommunityCards() {
     clone.onclick = () => cloneSharedCard(c.id, clone);
     acts.appendChild(clone);
     const fav = document.createElement("button");
-    fav.className = "ghost cc-fav"; fav.textContent = isFaved("card", c.id) ? "⭐" : "☆";
-    fav.title = isFaved("card", c.id) ? "Unfavorite" : "Favorite";
-    fav.onclick = async () => { const on = await toggleFavorite("card", c.id, fav); fav.textContent = on ? "⭐" : "☆"; fav.title = on ? "Unfavorite" : "Favorite"; };
+    const starred = isFaved("card", c.id);
+    fav.className = "ghost cc-fav"; fav.textContent = starred ? "⭐" : "☆";
+    fav.title = starred ? "Take your star back" : "Give it a star";
+    fav.setAttribute("aria-pressed", starred ? "true" : "false");
+    fav.onclick = async () => {
+      const was = isFaved("card", c.id), on = await toggleFavorite("card", c.id, fav);
+      if (on !== was) { c.stars = Math.max(0, (c.stars || 0) + (on ? 1 : -1)); renderCommunityCards(); }
+    };
     acts.appendChild(fav);
     const al = card.querySelector(".cc-author-link");
     if (al && c.author) al.onclick = () => openProfile(c.author);
@@ -6683,7 +6768,7 @@ function renderCommunityCards() {
     }
     card.appendChild(acts);
     grid.appendChild(card);
-  }
+  });
 }
 
 async function cloneSharedCard(id, btn) {
@@ -7391,6 +7476,9 @@ function openPublishModal() {
   $("#publish-title").value = char.name || "";
   $("#publish-blurb").value = (char.description || "").slice(0, 400);
   $("#publish-genre").value = "";
+  const world = (state.lorebooks || []).find((b) => b.id === char.lorebook_id);
+  const tags = [...new Set([...(char.tags || []), ...((world && world.tags) || [])].map((t) => String(t).trim().toLowerCase()).filter(Boolean))];
+  $("#publish-tags").value = tags.slice(0, 10).join(", ");
   $("#publish-nsfw").checked = false;
   $("#publish-confirm").checked = false;
   $("#publish-modal").classList.remove("hidden");
@@ -7406,6 +7494,7 @@ async function doPublish() {
   try {
     await api.publishShare({ character_id: char.id, title,
       blurb: $("#publish-blurb").value.trim(), genre: $("#publish-genre").value.trim(),
+      tags: $("#publish-tags").value.split(",").map((t) => t.trim()).filter(Boolean),
       nsfw: $("#publish-nsfw").checked, confirm: true });
     $("#publish-modal").classList.add("hidden");
     showToast("✓ Shared to the community!");

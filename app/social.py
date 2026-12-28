@@ -17,7 +17,7 @@ from __future__ import annotations
 import time
 from typing import Optional
 
-from . import storage
+from . import cardstats, storage
 
 FAV_KINDS = ("story", "card")
 
@@ -122,10 +122,7 @@ def add_favorite(uid: str, kind: str, ref: str) -> bool:
     storage.account_save("favorites", fid, {
         "id": fid, "uid": uid, "kind": kind, "ref_id": ref, "created": time.time()})
     if kind == "card":
-        card = storage.shared_get("cards", ref)
-        if card:
-            card["favorites"] = int(card.get("favorites") or 0) + 1
-            storage.shared_save("cards", ref, card)
+        cardstats.bump(ref, "stars", 1, uid=uid)          # a favorite is a public ⭐
     return True
 
 
@@ -133,12 +130,10 @@ def remove_favorite(uid: str, kind: str, ref: str) -> bool:
     fid = _fav_id(uid, kind, ref)
     if not fid:
         return False
+    fav = storage.account_get("favorites", fid) or {}
     existed = storage.account_delete("favorites", fid)
-    if existed and kind == "card":
-        card = storage.shared_get("cards", ref)
-        if card:
-            card["favorites"] = max(0, int(card.get("favorites") or 0) - 1)
-            storage.shared_save("cards", ref, card)
+    if existed and kind == "card":                      # taken back from the day it was given
+        cardstats.bump(ref, "stars", -1, uid=uid, ts=fav.get("created"))
     return existed
 
 
@@ -165,12 +160,13 @@ def published_cards(uid: str) -> list[dict]:
 
 
 def interactions_received(uid: str) -> int:
-    """Total engagement the user's published cards have earned: clones + favorites.
+    """Total engagement the user's published cards have earned: downloads + stars.
     This is the headline 'interactions' number on the profile."""
     total = 0
     for c in storage.shared_list("cards"):
         if c.get("author_uid") == uid:
-            total += int(c.get("clones") or 0) + int(c.get("favorites") or 0)
+            st = cardstats.get(c.get("id") or "", c)
+            total += int(st.get("clones") or 0) + int(st.get("stars") or 0)
     return total
 
 

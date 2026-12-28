@@ -725,6 +725,56 @@ def main():
         page.locator('#community-grid .community-card button.primary:has-text("Clone")').first.click()
         page.wait_for_function("document.querySelector('#community-grid').innerText.includes('⇩ 1')", timeout=4000)
         check("UI: cloning a community card registers a clone", "⇩ 1" in page.inner_text("#community-grid"))
+        check("UI: community cards show stars, downloads, plays and messages",
+              page.evaluate("[...document.querySelectorAll('#community-grid .community-card')[0].querySelectorAll('.cc-stats span')]"
+                            ".map(s => s.title).join('|')") == "Stars|Downloads|Plays: stories started|Messages sent")
+
+        # ---- Community ranking: this week vs all time, tags, top creators ----------------------
+        from app import storage as _st
+        _now = time.time()
+        _today = time.strftime("%Y-%m-%d", time.gmtime(_now))
+        _old = time.strftime("%Y-%m-%d", time.gmtime(_now - 20 * 86400))
+        for cid, title, tags, total, days in (
+                ("bt-top", "Old Favourite", ["classic", "mystery"], (40, 90, 60, 3000), {_old: {"stars": 40, "clones": 90}}),
+                ("bt-hot", "New Hotness", ["lighthouse", "mystery"], (6, 8, 10, 200), {_today: {"stars": 6, "clones": 8, "plays": 10}})):
+            _st.shared_save("cards", cid, {"id": cid, "title": title, "author": "btmaker", "author_uid": "bt-maker",
+                                           "tags": tags, "hidden": False, "created": _now - 60,
+                                           "payload": {"character": {"name": title, "avatar": "🌟"}}})
+            _st.shared_save("card_stats", cid, {"id": cid, "author_uid": "bt-maker", "stars": total[0], "clones": total[1],
+                                                "plays": total[2], "messages": total[3], "players": {}, "days": days})
+        page.evaluate("loadCommunity()")
+        page.wait_for_function("[...document.querySelectorAll('#community-grid .hc-title')].some(t => t.textContent.includes('New Hotness'))",
+                               timeout=4000)
+        titles = lambda: page.evaluate("[...document.querySelectorAll('#community-grid .hc-title')].map(t => t.textContent)")
+        check("UI: trending this week puts this week's activity first",
+              titles()[0] == "New Hotness" and page.locator("#community-grid .community-card").first.locator(".cc-rank").inner_text() == "#1",
+              str(titles()))
+        page.select_option("#community-sort", "top")
+        check("UI: top of all time puts the biggest totals first", titles()[0] == "Old Favourite", str(titles()))
+        page.locator('#community-tags .cc-tag:has-text("#lighthouse")').click()
+        check("UI: a tag chip filters the cards", titles() == ["New Hotness"], str(titles()))
+        page.locator('#community-tags .cc-tag:has-text("#lighthouse")').click()
+        page.fill("#community-search", "#mystery")
+        check("UI: searching #tag finds tagged cards", sorted(titles()) == ["New Hotness", "Old Favourite"], str(titles()))
+        page.fill("#community-search", "")
+        page.select_option("#community-sort", "trending")
+        page.wait_for_selector("#community-creators:not(.hidden)", timeout=4000)
+        check("UI: top creators list who earned the most", "btmaker" in page.inner_text("#community-creators"),
+              page.inner_text("#community-creators"))
+        for cid in ("bt-top", "bt-hot"):
+            _st.shared_delete("cards", cid)
+            _st.shared_delete("card_stats", cid)
+
+        # ---- world tags: typed in the world editor, saved clean -------------------------------
+        page.evaluate("openLoreModal()")
+        page.wait_for_selector("#lore-modal:not(.hidden)", timeout=3000)
+        page.fill("#l-name", "Tagged Reach")
+        page.fill("#l-tags", "Gothic, #Mystery, gothic")
+        page.click("#lore-save")
+        page.wait_for_function("(state.lorebooks || []).some(b => b.name === 'Tagged Reach')", timeout=4000)
+        check("UI: world tags save cleaned up",
+              page.evaluate("(state.lorebooks.find(b => b.name === 'Tagged Reach') || {}).tags")
+              == ["gothic", "mystery"])
 
         # ---- Preferences: theme, palettes, data, shortcuts ---------------------------------
         nav(page, "preferences")

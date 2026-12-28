@@ -416,17 +416,22 @@
           <header class="page-head"><h1 id="h-community">Community</h1></header>
           <p class="page-lede">Browse characters &amp; worlds other players have shared. <b>Clone</b> one to copy it into your account, then start a story. Everything here is player-made — please <b>report</b> anything that breaks the rules.</p>
           <div class="community-bar">
-            <input id="community-search" type="text" placeholder="Search cards…" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" />
-            <select id="community-sort" title="Sort">
-              <option value="trending">🔥 Trending</option>
+            <input id="community-search" type="text" placeholder="Search cards, #tags, creators…" aria-label="Search the Community" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" />
+            <select id="community-sort" title="Sort" aria-label="Sort cards">
+              <option value="trending">🔥 Trending this week</option>
+              <option value="top">🏆 Top of all time</option>
+              <option value="stars">⭐ Most stars</option>
+              <option value="played">▶ Most played</option>
+              <option value="cloned">⇩ Most downloaded</option>
               <option value="new">🆕 Newest</option>
-              <option value="cloned">⇩ Most cloned</option>
             </select>
             <select id="community-genre" title="Genre"><option value="">All genres</option></select>
             <label class="inline" style="gap:6px"><input type="checkbox" id="community-nsfw" style="width:auto" /> 18+</label>
             <span class="spacer"></span>
             <button id="community-refresh" class="ghost">↻</button>
           </div>
+          <div id="community-creators" class="community-creators hidden" aria-label="Top creators"></div>
+          <div id="community-tags" class="community-tags hidden" aria-label="Popular tags"></div>
           <div id="community-grid" class="hub-grid community-grid"></div>
           <div id="community-empty" class="hint hidden" style="text-align:center; padding:24px">No cards shared yet — be the first! Open a character and hit “Share to community”.</div>
         </div>
@@ -1145,6 +1150,7 @@
       <label class="field"><span>Setting <em>(time period, world type, genre, tone)</em></span><textarea id="l-setting" rows="3"></textarea></label>
       <label class="field"><span>Rules <em>(GM constraints — e.g. “no modern tech”, “magic has a cost”)</em></span><textarea id="l-rules" rows="3"></textarea></label>
       <label class="field"><span>NPCs <em>(recurring characters the bot can bring in)</em></span><textarea id="l-npcs" rows="2"></textarea></label>
+      <label class="field"><span>Tags <em>(a few words for genre and mood, separated by commas; they show on Community cards)</em></span><input id="l-tags" type="text" placeholder="e.g. gothic, mystery, slow burn" autocomplete="off" /></label>
       <div class="field"><span>Lore entries <em>(keyword-triggered facts — people, places, history)</em></span></div>
       <div id="lore-entries"></div>
       <button id="lore-add-entry" class="ghost">+ Add entry</button>
@@ -1543,6 +1549,7 @@
         <label class="field" style="flex:1"><span>Genre <em>(optional)</em></span><input id="publish-genre" type="text" maxlength="40" placeholder="e.g. Cyberpunk" /></label>
         <label class="inline" style="flex:0 0 auto; align-self:flex-end; gap:6px; padding-bottom:8px"><input id="publish-nsfw" type="checkbox" style="width:auto" /> 18+ / NSFW</label>
       </div>
+      <label class="field"><span>Tags <em>(separated by commas; people can search and filter by them)</em></span><input id="publish-tags" type="text" maxlength="300" placeholder="e.g. vampire, gothic, slow burn" autocomplete="off" /></label>
       <label class="inline confirm-line"><input id="publish-confirm" type="checkbox" style="width:auto" /> <span>I made this or have the right to share it, and it follows the rules — <b>no sexual content involving minors</b>, nothing illegal. I understand it will be public and may be removed.</span></label>
       <div class="modal-actions"><span class="spacer"></span><button id="publish-cancel" class="ghost">Cancel</button><button id="publish-go" class="primary">Publish</button></div>
     </div>

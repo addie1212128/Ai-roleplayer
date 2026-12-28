@@ -5482,6 +5482,138 @@ def test_open_signups():
                 os.environ[k] = v
 
 
+def test_card_stats():
+    """Community stats and ranking: stars (public favorites), downloads, plays and messages
+    on each card, counted day by day so this week ranks apart from all time; tags from the
+    character and world; a top-creators list. The card's own author never counts."""
+    import time as _t
+    import app.main as main
+    from fastapi.testclient import TestClient
+    from app import auth, cardstats, storage
+    saved = os.environ.get("LANTERN_ACCOUNTS")
+    try:
+        os.environ["LANTERN_ACCOUNTS"] = "1"
+        main.OLLAMA_URL = "http://127.0.0.1:11577"          # the stand-in model from test_integration
+        clients = {}
+        for name in ("csauthor", "csplayer", "csfan"):
+            uid = storage.new_id()
+            salt, ph = auth.hash_password("pw-" + name)
+            storage.account_save("users", uid, {"id": uid, "username": name, "salt": salt, "password_hash": ph,
+                                                "role": "user", "content_allowed": True, "suspended": False,
+                                                "created": _t.time()})
+            c = TestClient(main.app)
+            c.post("/api/login", json={"username": name, "password": "pw-" + name})
+            clients[name] = (c, uid)
+        author, a_uid = clients["csauthor"]
+        player, p_uid = clients["csplayer"]
+        fan, _ = clients["csfan"]
+
+        world = author.post("/api/lorebooks", json={"name": "Ashen Vale", "setting": "A drowned gothic city.",
+                                                    "tags": ["Gothic", "#Mystery", "mystery", "x" * 40]}).json()
+        check("stats: world tags are cleaned (lowercase, no #, no repeats, no long ones)",
+              world.get("tags") == ["gothic", "mystery"], str(world.get("tags")))
+        ch = author.post("/api/characters?paint=0", json={"name": "Vesper", "description": "A tired vampire.",
+                                                          "tags": ["vampire", "slow burn"],
+                                                          "lorebook_id": world["id"], "world": "Ashen Vale"}).json()
+        r = author.post("/api/share", json={"character_id": ch["id"], "title": "Vesper of the Vale", "confirm": True})
+        cid = r.json().get("id")
+        card = next((c for c in author.get("/api/share").json() if c["id"] == cid), {})
+        check("stats: a new card starts at zero everywhere",
+              all(card.get(f) == 0 for f in ("stars", "clones", "plays", "messages")) and card.get("score_all") == 0,
+              json.dumps({k: card.get(k) for k in ("stars", "clones", "plays", "messages")}))
+        check("stats: the card is tagged from its character and its world",
+              card.get("tags") == ["vampire", "slow burn", "gothic", "mystery"], str(card.get("tags")))
+        r2 = author.post("/api/share", json={"character_id": ch["id"], "title": "Vesper (tagged)", "confirm": True,
+                                             "tags": ["Romance", "vampire"]})
+        cid2 = r2.json().get("id")
+        c2 = next((c for c in author.get("/api/share").json() if c["id"] == cid2), {})
+        check("stats: tags chosen at publish win", c2.get("tags") == ["romance", "vampire"], str(c2.get("tags")))
+
+        got = player.post(f"/api/share/{cid}/clone").json()
+        mine = next((c for c in player.get("/api/characters").json() if c["id"] == got.get("character_id")), {})
+        check("stats: a download marks the copy with the card it came from", mine.get("from_card") == cid)
+        author.post(f"/api/share/{cid}/clone")
+        st = cardstats.get(cid)
+        check("stats: downloads count, but not the author's own", st.get("clones") == 1, str(st.get("clones")))
+
+        def start(client, char):
+            return client.post("/api/stories", json={"title": "Night", "character_id": char["id"],
+                                                     "character_name": char["name"], "model": "mistral-nemo:12b",
+                                                     "messages": [{"role": "assistant", "content": "Evening."}]}).json()
+        story = start(player, mine)
+        start(player, mine)
+        check("stats: a story started from a download is a play, once per player per day",
+              cardstats.get(cid).get("plays") == 1 and len(cardstats.get(cid).get("players") or {}) == 1)
+        r = player.post("/api/chat", json={"story_id": story["id"], "action": "send", "user_message": "Hello there."})
+        _ = r.text
+        check("stats: a message sent in that story counts for the card", cardstats.get(cid).get("messages") == 1,
+              str(cardstats.get(cid).get("messages")))
+        own = start(author, ch)
+        _ = author.post("/api/chat", json={"story_id": own["id"], "action": "send", "user_message": "Testing."}).text
+        check("stats: the author playing their own character doesn't count",
+              cardstats.get(cid).get("plays") == 1 and cardstats.get(cid).get("messages") == 1)
+
+        fan.post("/api/favorites", json={"kind": "card", "ref_id": cid})
+        card = next((c for c in fan.get("/api/share").json() if c["id"] == cid), {})
+        check("stats: a favorite is a public star, counted this week too",
+              card.get("stars") == 1 and card.get("favorites") == 1 and card.get("week", {}).get("stars") == 1)
+        fan.delete(f"/api/favorites/card/{cid}")
+        check("stats: taking a star back takes it off the week too",
+              cardstats.get(cid).get("stars") == 0 and cardstats.week(cardstats.get(cid))["stars"] == 0)
+        fan.post("/api/favorites", json={"kind": "card", "ref_id": cid})
+        card = next((c for c in fan.get("/api/share").json() if c["id"] == cid), {})
+        check("stats: scores weigh stars, downloads, plays and messages",
+              card.get("score_all") == 7.04 and card.get("score_week") == 7.04,
+              f"{card.get('score_all')} {card.get('score_week')}")
+
+        doc = cardstats.get(cid)
+        old = _t.strftime("%Y-%m-%d", _t.gmtime(_t.time() - 10 * 86400))
+        doc["days"][old] = {"stars": 4}
+        doc["stars"] = int(doc["stars"]) + 4
+        storage.shared_save("card_stats", cid, doc)
+        card = next((c for c in fan.get("/api/share").json() if c["id"] == cid), {})
+        check("stats: this week ranks only the last 7 days; all time counts everything",
+              card.get("week", {}).get("stars") == 1 and card.get("stars") == 5
+              and card.get("score_all") > card.get("score_week"), json.dumps(card.get("week")))
+
+        storage.shared_save("cards", "cslegacy", {"id": "cslegacy", "title": "Old card", "author": "csauthor",
+                                                  "author_uid": a_uid, "clones": 5, "favorites": 2, "hidden": False,
+                                                  "payload": {"character": {"name": "Old One", "tags": ["classic"]}},
+                                                  "created": _t.time() - 99999})
+        legacy = next((c for c in fan.get("/api/share").json() if c["id"] == "cslegacy"), {})
+        check("stats: a card from before stats keeps its old downloads and stars",
+              legacy.get("clones") == 5 and legacy.get("stars") == 2 and legacy.get("tags") == ["classic"])
+        order = [c["id"] for c in fan.get("/api/share").json()]
+        check("stats: the list comes ranked, best of all time first",
+              order.index(cid) < order.index(cid2), str(order[:4]))
+
+        tops = fan.get("/api/share/creators?period=all").json()
+        row = next((r for r in tops.get("creators", []) if r["username"] == "csauthor"), {})
+        check("stats: top creators add up their cards (all time)",
+              row.get("stars") == 7 and row.get("clones") == 6 and row.get("plays") == 1 and row.get("rank") == 1,
+              json.dumps(row))
+        wk = fan.get("/api/share/creators").json()
+        row = next((r for r in wk.get("creators", []) if r["username"] == "csauthor"), {})
+        check("stats: ...and this week by default", wk.get("period") == "week" and row.get("stars") == 1, json.dumps(row))
+        u = auth.get_user(a_uid)
+        u["profile_hidden"] = True
+        storage.account_save("users", a_uid, u)
+        check("stats: a private profile stays off the creators list",
+              not any(r["username"] == "csauthor" for r in fan.get("/api/share/creators?period=all").json()["creators"]))
+        u["profile_hidden"] = False
+        storage.account_save("users", a_uid, u)
+
+        author.delete(f"/api/share/{cid}")
+        check("stats: unpublishing a card removes its stats", storage.shared_get("card_stats", cid) is None)
+        for k in (cid2, "cslegacy"):
+            storage.shared_delete("cards", k)
+            storage.shared_delete("card_stats", k)
+    finally:
+        if saved is None:
+            os.environ.pop("LANTERN_ACCOUNTS", None)
+        else:
+            os.environ["LANTERN_ACCOUNTS"] = saved
+
 def main():
     print("Running AI Roleplayer backend self-test...\n")
     for fn in [test_samplers, test_strip_think, test_substitute, test_examples,
@@ -5498,7 +5630,7 @@ def main():
                test_integration, test_step5, test_accounts, test_social, test_images, test_safety_floor,
                test_step5_accounts, test_step6_art, test_minor_signal, test_creator, test_house_style,
                test_importers, test_better_covers, test_checkins, test_push, test_offline_wording,
-               test_health_check, test_pod_watchdog_boot, test_voice_calls, test_support_page, test_open_signups]:
+               test_health_check, test_pod_watchdog_boot, test_voice_calls, test_support_page, test_open_signups, test_card_stats]:
         try:
             fn()
         except Exception as e:

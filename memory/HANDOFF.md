@@ -4,6 +4,27 @@ LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod, reac
 Tailscale (pod node `lantern-pod` = 100.109.84.121; /etc/lantern.env OLLAMA_URL / RP_TTS_URL / RP_IMG_URL
 point at :11434 / :5005 / :5006 there), built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## Shipped 2026-12-28 — COMMUNITY STATS & RANKING (deploy: VPS pull + restart)
+Batch 1 of the pre-launch list (docs/ROADMAP.md top table; languages = BOTH, menus + replies, still to do).
+- app/cardstats.py: per-card stats in their OWN small doc (shared "card_stats"; a card holds its whole payload,
+  too big to rewrite per message): stars (= card favorites, now public), clones (downloads), plays (stories
+  started with a downloaded copy, once per player per day: players{uid: day}), messages (sent in those stories,
+  counted after the reply is saved). The card's author never counts. Per-day buckets (35 kept) → this week vs
+  all time. score = 3·stars + 2·clones + 2·plays + 0.04·messages. Cards from before stats seed the doc from
+  their old clones/favorites. clean_tags/card_tags (published tags, else the character's + world's).
+- Hooks: social.add/remove_favorite → stars (an un-star is taken off the day it was given); /api/share/{id}/clone
+  → clones + the copy gets from_card (dropped from shared payloads); POST /api/stories → plays (character +
+  member_ids); /api/chat send → messages; unpublish → stats deleted; worlds save tags cleaned (/api/lorebooks).
+- /api/share: cards come with stars/clones/plays/messages/players/week/score_week/score_all/tags, ranked by
+  score_all. New GET /api/share/creators?period=week|all: top 10 by their cards' score (private profiles and
+  blocks left out). ShareReq.tags (None → derived). sharing: world tags travel in payloads.
+- UI: sorts Trending this week / Top of all time / Most stars / Most played / Most downloaded / Newest; #1–#3
+  badges; ⭐ ⇩ ▶ 💬 row (fmtCount 1.2k); tag chips + popular-tags row + `#tag` search; top-creators strip
+  (opens their profile); star button updates the count; world editor Tags field (#l-tags); publish dialog Tags
+  (#publish-tags, prefilled). Filter bar fits one row on wide screens.
+- Tests: selftest test_card_stats (19); browser: stats row, trending vs top, tag chip, #tag search, creators,
+  world tags. Next batch: profiles & subscribe (messages sent on profiles, "new from people you follow").
+
 ## CHANGED 2026-12-28: public test ON HOLD — build community features first (docs/ROADMAP.md, top section)
 The owner wants ranking, profile stats + "new from people you follow" notifications, public stars, world tags,
 runs / messages / stories counts, better search, world cards and languages before opening. Open signups stays

@@ -36,7 +36,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 
-from . import auth, cards, chapters, checkins, context, creator, houseart, images, importers, llm, memory, objectives, rag, recall, relationship, safety, sharing, social, starters, storage, tts, userprefs, vault, webpush, worldvault
+from . import auth, cardstats, cards, chapters, checkins, context, creator, houseart, images, importers, llm, memory, objectives, rag, recall, relationship, safety, sharing, social, starters, storage, tts, userprefs, vault, webpush, worldvault
 from .samplers import DEFAULTS, build_options, pick_sampler_fields, preset_for
 
 # If the server ever freezes, `kill -USR1 <pid>` writes every thread's stack to the
@@ -443,6 +443,7 @@ class ShareReq(BaseModel):
     title: str = ""
     blurb: str = ""
     genre: str = ""
+    tags: Optional[List[str]] = None   # None: the character's and world's own tags
     nsfw: bool = False
     confirm: bool = False     # the publisher confirmed the content rules
 
@@ -1897,6 +1898,12 @@ async def chat(req: ChatReq):
                 story["last_turn_at"] = time.time()  # when you last played (check-ins wait on it)
             story.pop("checkin_unread", None)        # you're here: any check-in has been seen
             storage.save_story(story)
+            if action == "send":                     # community stats: a message for its card(s)
+                try:
+                    for cid in cardstats.card_ids_for([character] + list(members or [])):
+                        cardstats.bump(cid, "messages", 1, uid=storage.get_scope() or None)
+                except Exception:
+                    pass                             # stats must never break a turn
             summarized = False
             memorized = False
             rel = None
@@ -3008,17 +3015,20 @@ MAX_SHARE_BLURB = 400
 
 
 def _share_card_public(card: dict, uid: Optional[str]) -> dict:
-    """Browse-list view of a published card (no author_uid; light preview only)."""
+    """Browse-list view of a published card (no author_uid; light preview only), with
+    its stats: stars, downloads, plays and messages, in total and this week."""
     ch = (card.get("payload") or {}).get("character") or {}
+    st = cardstats.public(cardstats.get(card.get("id") or "", card))
     return {
         "id": card.get("id"),
         "title": card.get("title") or ch.get("name") or "Untitled",
         "blurb": card.get("blurb") or "",
         "genre": card.get("genre") or "",
+        "tags": cardstats.card_tags(card),
         "author": card.get("author") or "anonymous",
         "nsfw": bool(card.get("nsfw")),
-        "clones": int(card.get("clones") or 0),
-        "favorites": int(card.get("favorites") or 0),
+        **st,
+        "favorites": st["stars"],          # older name for the star count
         "has_world": bool((card.get("payload") or {}).get("world")),
         "preview": {"name": ch.get("name") or "", "avatar": ch.get("avatar") or "🎭",
                     "description": (ch.get("description") or "")[:300]},
@@ -3027,21 +3037,61 @@ def _share_card_public(card: dict, uid: Optional[str]) -> dict:
     }
 
 
-@app.get("/api/share")
-async def api_share_list(request: Request):
-    """Every published, non-hidden card (newest/most-cloned first)."""
-    user = auth.user_for_request(request)
-    uid = user.get("id") if user else None
-    # Maturity gate: only an admin-approved (content_allowed) account — or the
-    # admin — ever receives 18+ cards; everyone else can't surface them at all,
-    # regardless of the client's "show 18+" toggle. An account held for saying
-    # it's under 18 gets none, whatever its approval says.
+def _visible_cards(user: Optional[dict]) -> list[dict]:
+    """Published, non-hidden cards this viewer may see. Maturity gate: only an
+    admin-approved (content_allowed) account — or the admin — ever receives 18+ cards;
+    everyone else can't surface them at all, regardless of the client's "show 18+"
+    toggle. An account held for saying it's under 18 gets none, whatever its approval."""
     may_see_nsfw = bool(user and ((user.get("content_allowed") and not auth.age_held(user))
                                   or user.get("role") == "admin"))
-    cards_ = [c for c in storage.shared_list("cards")
-              if not c.get("hidden") and (may_see_nsfw or not c.get("nsfw"))]
-    cards_.sort(key=lambda c: (int(c.get("clones") or 0), c.get("created") or 0), reverse=True)
-    return [_share_card_public(c, uid) for c in cards_]
+    return [c for c in storage.shared_list("cards")
+            if not c.get("hidden") and (may_see_nsfw or not c.get("nsfw"))]
+
+
+@app.get("/api/share")
+async def api_share_list(request: Request):
+    """Every published card this viewer may see, top of all time first."""
+    user = auth.user_for_request(request)
+    uid = user.get("id") if user else None
+    out = [_share_card_public(c, uid) for c in _visible_cards(user)]
+    out.sort(key=lambda c: (c["score_all"], c.get("created") or 0), reverse=True)
+    return out
+
+
+@app.get("/api/share/creators")
+async def api_share_creators(request: Request, period: str = "week"):
+    """Top creators by what their cards earned (this week, or all time): stars,
+    downloads, plays and messages, scored like the cards. Private profiles and anyone
+    on either side of a block are left out."""
+    user = auth.user_for_request(request)
+    vid = user.get("id") if user else None
+    week = period != "all"
+    tally: dict = {}
+    for c in _visible_cards(user):
+        tid = c.get("author_uid")
+        if not tid or not c.get("author"):
+            continue
+        st = cardstats.get(c.get("id") or "", c)
+        counts = cardstats.week(st) if week else {f: int(st.get(f) or 0) for f in cardstats.FIELDS}
+        row = tally.setdefault(tid, {"username": c.get("author"), "cards": 0,
+                                     **{f: 0 for f in cardstats.FIELDS}})
+        row["cards"] += 1
+        for f in cardstats.FIELDS:
+            row[f] += int(counts.get(f) or 0)
+    rows = []
+    for tid, row in tally.items():
+        row["score"] = cardstats.score(row)
+        if row["score"] <= 0:
+            continue
+        target = auth.get_user(tid) if auth.accounts_enabled() else None
+        if target and (target.get("profile_hidden") or (vid and social.blocked_between(vid, tid))):
+            continue
+        row["photo"] = (target or {}).get("avatar_image") or None
+        rows.append(row)
+    rows.sort(key=lambda r: (r["score"], r["stars"]), reverse=True)
+    for i, row in enumerate(rows[:10], 1):
+        row["rank"] = i
+    return {"period": "week" if week else "all", "creators": rows[:10]}
 
 
 @app.post("/api/share")
@@ -3063,11 +3113,14 @@ async def api_share_publish(req: ShareReq, request: Request):
     user = auth.user_for_request(request)
     cid = storage.new_id()
     now = time.time()
+    tags = (cardstats.clean_tags(req.tags) if req.tags is not None
+            else cardstats.card_tags({"payload": payload}))
     storage.shared_save("cards", cid, {
         "id": cid,
         "title": title,
         "blurb": (req.blurb or "").strip()[:MAX_SHARE_BLURB],
         "genre": (req.genre or "").strip()[:40],
+        "tags": tags,
         "nsfw": bool(req.nsfw),
         "author": (user.get("username") if user else "") or "anonymous",
         "author_uid": user.get("id") if user else None,
@@ -3094,12 +3147,11 @@ async def api_share_clone(cid: str, request: Request):
         if not (me and ((me.get("content_allowed") and not auth.age_held(me)) or me.get("role") == "admin")):
             raise HTTPException(404, "Card not found.")
     _enforce_character_rules((card.get("payload") or {}).get("character") or {})
-    created = sharing.clone_payload(card.get("payload") or {})
+    created = sharing.clone_payload(card.get("payload") or {}, from_card=cid)
     if not created:
         raise HTTPException(400, "This card has no usable character.")
-    card["clones"] = int(card.get("clones") or 0) + 1
-    storage.shared_save("cards", cid, card)
     user = auth.user_for_request(request)
+    cardstats.bump(cid, "clones", 1, uid=(user or {}).get("id") or storage.get_scope() or None)
     author = card.get("author_uid")
     if user and author and author != user["id"]:
         social.notify(author, "clone", user["username"],
@@ -3119,6 +3171,7 @@ async def api_share_unpublish(cid: str, request: Request):
     if not (is_admin or is_author):
         raise HTTPException(403, "You can only unpublish your own cards.")
     storage.shared_delete("cards", cid)
+    cardstats.delete(cid)
     return {"ok": True}
 
 
@@ -3154,7 +3207,8 @@ async def api_admin_share(request: Request):
         ch = (c.get("payload") or {}).get("character") or {}
         out.append({"id": c.get("id"), "title": c.get("title"), "author": c.get("author"),
                     "nsfw": bool(c.get("nsfw")), "hidden": bool(c.get("hidden")),
-                    "clones": int(c.get("clones") or 0), "reports": int(c.get("reports") or 0),
+                    "clones": int(cardstats.get(c.get("id") or "", c).get("clones") or 0),
+                    "reports": int(c.get("reports") or 0),
                     "char_name": ch.get("name", ""), "created": c.get("created")})
     return {"cards": out, "reports": storage.shared_list("reports")}
 
@@ -3747,6 +3801,21 @@ async def backup(request: Request):
                     headers={"Content-Disposition": f'attachment; filename="lantern-export-{stamp}.zip"'})
 
 
+def _story_characters(story: dict) -> list[dict]:
+    ids = [story.get("character_id")] + list(story.get("member_ids") or [])
+    return [c for c in (storage.get_character(i) for i in ids if i) if c]
+
+
+def _count_card_play(story: dict) -> None:
+    """A story started with a character someone downloaded from the Community."""
+    try:
+        uid = storage.get_scope() or None
+        for cid in cardstats.card_ids_for(_story_characters(story)):
+            cardstats.note_play(cid, uid)
+    except Exception:
+        pass                                 # stats must never break starting a story
+
+
 @app.post("/api/stories")
 async def create_story(story: StoryCreate):
     data = story.model_dump()
@@ -3758,6 +3827,7 @@ async def create_story(story: StoryCreate):
     data.setdefault("summaries", [])
     data.setdefault("authors_note", {"text": "", "depth": 4, "role": "system"})
     saved = storage.save_story(data)
+    _count_card_play(saved)                  # community stats: a play for its card(s)
     await _art_for_new_story(saved)          # a cover in the house style
     return _story_response(storage.get_story(saved["id"]) or saved)
 
@@ -4644,14 +4714,20 @@ async def get_lorebook(bid: str):
     return book
 
 
+def _clean_world(data: dict) -> dict:
+    if "tags" in data:                       # tags on a world: short, lowercase, deduplicated
+        data["tags"] = cardstats.clean_tags(data.get("tags"))
+    return data
+
+
 @app.post("/api/lorebooks")
 async def create_lorebook(book: Lorebook):
-    return storage.save_lorebook(book.model_dump())
+    return storage.save_lorebook(_clean_world(book.model_dump()))
 
 
 @app.put("/api/lorebooks/{bid}")
 async def update_lorebook(bid: str, book: Lorebook):
-    data = book.model_dump()
+    data = _clean_world(book.model_dump())
     data["id"] = bid
     return storage.save_lorebook(data)
 

@@ -132,8 +132,10 @@ Screen like an app.
   Character.AI, Pygmalion and RisuAI (card pictures, JSON, CharX); worlds and lorebooks
   from SillyTavern, NovelAI, Agnai and RisuAI; and whole chat histories. You see a
   preview before anything is added.
-- **Community:** publish a character, with its world, for others to clone. Browse
-  what's trending, favorite characters and follow their creators.
+- **Community:** publish a character, with its world, for others to download. Every card
+  shows its ⭐ stars, ⇩ downloads, ▶ plays and 💬 messages sent; sort by what's trending
+  this week or the top of all time, tap a #tag (or search one) to filter, and see the top
+  creators. Star the cards you love and follow their creators.
 
 ---
 

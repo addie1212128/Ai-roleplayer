@@ -8,16 +8,16 @@ The owner decided to hold the public test until these are in. (Open signups is b
 
 | Idea | Already there | Still to build |
 |---|---|---|
-| Ranking | Community sorts by trending (clones + favorites, all time), newest, most cloned | "Top this week"; a creators leaderboard |
+| Ranking | **DONE 2026-12-28:** trending this week, top of all time, most stars / played / downloaded, newest; #1–#3 badges; top creators | — |
 | Favorite / subscribe notifications | Favorites; following creators; creators are notified of favorites, clones and follows | "New from someone you follow" notifications |
 | Profile system | Public profiles: photo, followers / following, published cards, block / report | Stats on profiles (stories made, messages sent, stars received) |
-| Search bar | Community search (title, author, blurb, character); ⌘K for your own things | Search by tag; filters |
-| Like / star | Favorites (private, but they count toward trending) | A public ⭐ count (plan: favorites become stars, one button) |
-| Tags on worlds | One genre per card | Tags on worlds and cards, clickable to filter |
-| Downloads and runs | Clone count (⇩) on cards | Runs: stories started from a card |
-| Messages sent, stories made | — | Counts on cards and profiles |
+| Search bar | Community search (title, author, blurb, character, **tags**; `#tag` filters); ⌘K for your own things | — |
+| Like / star | **DONE:** favorites are public ⭐ stars with a count on every card | — |
+| Tags on worlds | **DONE:** tags on worlds (world editor) and cards (from the character + world, editable at publish), clickable to filter, popular-tags row | — |
+| Downloads and runs | **DONE:** ⇩ downloads and ▶ plays (stories started from a download, once per player per day) | — |
+| Messages sent, stories made | **Cards DONE:** 💬 messages sent; profiles already show stories made | Messages sent on profiles (with the profile batch) |
 | World cards that change how the world works | Worlds only travel bundled with a character card | Open question: shareable world cards, "rule cards" that twist a world, or both |
-| Languages | — | Open question: translate the menus, characters reply in the player's language, or both |
+| Languages | — | **Owner chose BOTH:** translated menus and characters replying in the player's language |
 
 Suggested order: (1) community stats & ranking (stars, tags, runs / messages / stories counts, top this
 week, creators leaderboard, tag search); (2) profiles & subscribe; (3) world cards; (4) languages (translating
