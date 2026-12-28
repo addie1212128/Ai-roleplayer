@@ -2763,7 +2763,7 @@ function coverCard(s, glow) {
   const body = document.createElement("div");
   body.className = "cover-body";
   body.innerHTML =
-    `<h3 class="cover-title">${s.pinned ? _icon("pin") : ""}${escapeHtml(title)}</h3>` +
+    `<h3 class="cover-title" translate="no">${s.pinned ? _icon("pin") : ""}${escapeHtml(title)}</h3>` +
     `<div class="cover-meta"><span>${_icon("user")}${escapeHtml(s.character_name || "—")}</span>` +
     `<span>${_icon("chat")}${_fmtCount(n)} ${_plural(n, "message", "messages")}</span></div>`;
   const go = document.createElement("span");
@@ -2802,7 +2802,7 @@ function starterCard(st) {
   body.className = "cover-body";
   body.innerHTML =
     (st.genre ? `<span class="cover-chip">${escapeHtml(st.genre)}</span>` : "") +
-    `<h3 class="cover-title">${escapeHtml(st.title || "")}</h3>` +
+    `<h3 class="cover-title" translate="no">${escapeHtml(st.title || "")}</h3>` +
     `<p class="cover-blurb">${escapeHtml(st.blurb || "")}</p>`;
   const go = document.createElement("span");
   go.className = "cover-go";
@@ -2865,7 +2865,7 @@ function castCard(ch) {
   c.innerHTML =
     (ch.pinned ? `<span class="cast-pin" title="Pinned">${_icon("pin")}</span>` : "") +
     `<div class="cast-portrait">${portraitHtml(ch)}${artPaintingHtml(ch)}</div>` +
-    `<h3 class="cast-name">${escapeHtml(ch.name)}</h3>` +
+    `<h3 class="cast-name" translate="no">${escapeHtml(ch.name)}</h3>` +
     `<p class="cast-tag">${escapeHtml(characterTagline(ch))}</p>`;
   if (ch.avatar_image && isAdultChar(ch)) markAdultArt(c);
   _cardAction(c, () => navigate("#/character/" + encodeURIComponent(ch.id)));
@@ -4509,7 +4509,7 @@ function libCard({ av, title, text, chips, label, onOpen }) {
   const card = document.createElement("article");
   card.className = "lib-card";
   card.setAttribute("aria-label", label || title);
-  card.innerHTML = `<div class="lc-av" aria-hidden="true">${av}</div><div class="lc-body"><h3>${escapeHtml(title)}</h3>` +
+  card.innerHTML = `<div class="lc-av" aria-hidden="true">${av}</div><div class="lc-body" translate="no"><h3>${escapeHtml(title)}</h3>` +
     (text ? `<p>${escapeHtml(text)}</p>` : "") +
     ((chips || []).filter(Boolean).length ? `<div class="lc-chips">${chips.filter(Boolean).map((c) => `<span class="chip">${escapeHtml(String(c))}</span>`).join("")}</div>` : "") +
     `</div>`;
@@ -4569,7 +4569,7 @@ function worldCard(b) {
   const nE = (b.entries || []).length;
   const body = document.createElement("div");
   body.className = "cover-body";
-  body.innerHTML = `<h3 class="cover-title">${escapeHtml(b.name || "Untitled world")}</h3>` +
+  body.innerHTML = `<h3 class="cover-title" translate="no">${escapeHtml(b.name || "Untitled world")}</h3>` +
     `<div class="cover-meta"><span>${_icon("book")}${nE} ${_plural(nE, "entry", "entries")}</span>` +
     `<span>${_icon("users")}${nC} ${_plural(nC, "character", "characters")} · ${nS} ${_plural(nS, "story", "stories")}</span></div>`;
   c.append(art, body);              // the whole card opens the world; ⋯ has the rest
@@ -5703,8 +5703,25 @@ function _fillLangSelect(sel, firstLabel, codes) {
     list.map((l) => `<option value="${escapeHtml(l.code)}">${escapeHtml(l.native)}${l.native !== l.name ? " · " + escapeHtml(l.name) : ""}</option>`).join("");
   sel.value = cur;
 }
+// The menus' language: saved to your account and remembered on this device (so the
+// sign-in screen speaks it too), then the page reloads in it.
 async function setMenuLanguage(code) {
-  await savePrefsPatch({ ui_language: code }, "✓ Menu language saved");
+  await savePrefsPatch({ ui_language: code });
+  _useMenuLanguage(code || "");
+}
+// Signed in on a new device: use the menu language your account chose (once).
+function syncMenuLanguage() {
+  const p = state.uprefs;
+  if (!p || typeof p.ui_language !== "string" || _storedMenuLanguage() === p.ui_language) return;
+  _useMenuLanguage(p.ui_language);
+}
+function _storedMenuLanguage() { try { return localStorage.getItem("rp-ui-lang"); } catch (e) { return null; } }
+// Remember the choice on this device, then reload in it — only if the browser really kept
+// it (a browser that can't store it would otherwise reload forever).
+function _useMenuLanguage(code) {
+  const I = window.LANTERN_I18N; if (!I) return;
+  I.setLang(code);
+  if (_storedMenuLanguage() === code && I.choose(code) !== I.lang) location.reload();
 }
 function renderLanguagePrefs() {
   const p = state.uprefs || {};
@@ -5719,6 +5736,7 @@ function renderLanguagePrefs() {
 // Content & limits, and the discretion switches (the account's, on the server)
 async function loadUserPrefs() {
   try { state.uprefs = await api.prefs(); } catch (e) { /* keep what we had */ }
+  syncMenuLanguage();
   applyUserPrefs();
   _syncCheckinTz();
 }
@@ -6852,12 +6870,12 @@ function renderCommunityCards() {
     card.innerHTML =
       `<div class="st-top"><span class="st-emoji">${escapeHtml(pv.avatar || "🎭")}</span>${rank}` +
       `<span class="st-genre">${escapeHtml((CARD_KIND_LABEL[kind] || "Character") + (c.genre ? " · " + c.genre : ""))}</span></div>` +
-      `<div class="hc-title">${escapeHtml(c.title || "Untitled")}${c.nsfw ? ` <span class="tag warn">18+</span>` : ""}</div>` +
+      `<div class="hc-title"><span translate="no">${escapeHtml(c.title || "Untitled")}</span>${c.nsfw ? ` <span class="tag warn">18+</span>` : ""}</div>` +
       `<div class="cc-author">by <span class="cc-author-link link" data-author="${escapeHtml(c.author || "")}">${escapeHtml(c.author || "anonymous")}</span></div>` +
       (kind === "rule"
-        ? `<div class="hc-sub cc-rule-text">${escapeHtml(ruleText(pv.description || ""))}</div>` +
-          (c.blurb ? `<div class="hc-sub">${escapeHtml(c.blurb)}</div>` : "")
-        : `<div class="hc-sub">${escapeHtml(c.blurb || pv.description || "")}</div>`) +
+        ? `<div class="hc-sub cc-rule-text" translate="no">${escapeHtml(ruleText(pv.description || ""))}</div>` +
+          (c.blurb ? `<div class="hc-sub" translate="no">${escapeHtml(c.blurb)}</div>` : "")
+        : `<div class="hc-sub" translate="no">${escapeHtml(c.blurb || pv.description || "")}</div>`) +
       (kind === "world" && worldCardMeta(pv) ? `<div class="cc-world-meta">${escapeHtml(worldCardMeta(pv))}</div>` : "") +
       (tags ? `<div class="cc-tags">${tags}</div>` : "") +
       `<div class="cc-stats"><span title="Stars">⭐ ${fmtCount(c.stars)}</span><span title="Downloads">⇩ ${fmtCount(c.clones)}</span>` +
@@ -7009,20 +7027,20 @@ function renderProfile(p) {
       `<button class="ghost" id="pf-block">${p.blocked_by_me ? "Unblock" : "Block"}</button>` +
       `<button class="ghost" id="pf-report">⚑ Report</button>`;
   const chips = (arr, make) => arr.map(make).join("");
-  const cardChip = (x) => { const pv = x.preview || {}; return `<div class="fav-chip"><span class="fc-emoji">${escapeHtml(pv.avatar || "🎭")}</span><span class="fc-title">${escapeHtml(x.title || "Untitled")}</span><span class="fc-by">by ${escapeHtml(x.author || "?")}</span></div>`; };
+  const cardChip = (x) => { const pv = x.preview || {}; return `<div class="fav-chip"><span class="fc-emoji">${escapeHtml(pv.avatar || "🎭")}</span><span class="fc-title" translate="no">${escapeHtml(x.title || "Untitled")}</span><span class="fc-by">by ${escapeHtml(x.author || "?")}</span></div>`; };
   const favCards = p.favorites_cards || [], favStories = p.favorites_stories || [], pub = p.published || [];
   let favHtml = "";
   if (favCards.length || favStories.length) {
     favHtml = `<div class="profile-section"><h4>⭐ Favorites</h4><div class="fav-chip-row">` +
       chips(favCards, cardChip) +
-      chips(favStories, (s) => `<div class="fav-chip"><span class="fc-emoji">📖</span><span class="fc-title">${escapeHtml(s.title || "Untitled")}</span><span class="fc-by">your story</span></div>`) +
+      chips(favStories, (s) => `<div class="fav-chip"><span class="fc-emoji">📖</span><span class="fc-title" translate="no">${escapeHtml(s.title || "Untitled")}</span><span class="fc-by">your story</span></div>`) +
       `</div></div>`;
   } else if (p.is_me) {
     favHtml = `<div class="profile-section"><h4>⭐ Favorites</h4><p class="profile-empty">No favorites yet — tap ☆ on a story or a community card to add one.</p></div>`;
   }
   const pubHtml = pub.length
     ? `<div class="profile-section"><h4>🌐 Published (${pub.length})</h4><div class="fav-chip-row">` +
-      chips(pub, (x) => { const pv = x.preview || {}; return `<div class="fav-chip"><span class="fc-emoji">${escapeHtml(pv.avatar || "🎭")}</span><span class="fc-title">${escapeHtml(x.title || "Untitled")}</span><span class="fc-by">⭐ ${fmtCount(x.stars)} · ⇩ ${fmtCount(x.clones)}</span></div>`; }) +
+      chips(pub, (x) => { const pv = x.preview || {}; return `<div class="fav-chip"><span class="fc-emoji">${escapeHtml(pv.avatar || "🎭")}</span><span class="fc-title" translate="no">${escapeHtml(x.title || "Untitled")}</span><span class="fc-by">⭐ ${fmtCount(x.stars)} · ⇩ ${fmtCount(x.clones)}</span></div>`; }) +
       `</div></div>`
     : "";
   card.innerHTML = `<div class="profile-card-body">` +
@@ -7637,10 +7655,11 @@ function ruleCardEl(c, opts = {}) {
   el.dataset.rule = c.id || "";
   el.setAttribute("aria-label", `${c.name} rule card`);
   const tags = (c.tags || []).slice(0, 3).map((t) => `<span class="rc-tag">#${escapeHtml(t)}</span>`).join("");
+  const own = c.builtin ? "" : ' translate="no"';         // your own words stay yours; the built-in deck is translated
   el.innerHTML =
     `<div class="rc-face"><span class="rc-icon" aria-hidden="true">${escapeHtml(c.icon || "🃏")}</span>` +
-    `<h3 class="rc-name">${escapeHtml(c.name || "Untitled")}${c.nsfw ? ` <span class="tag warn">18+</span>` : ""}</h3>` +
-    `<p class="rc-text">${escapeHtml(ruleText(c.text))}</p>` +
+    `<h3 class="rc-name"><span${own}>${escapeHtml(c.name || "Untitled")}</span>${c.nsfw ? ` <span class="tag warn">18+</span>` : ""}</h3>` +
+    `<p class="rc-text"${own}>${escapeHtml(ruleText(c.text))}</p>` +
     (tags ? `<div class="rc-tags">${tags}</div>` : "") +
     (opts.inPlay ? `<div class="rc-badge">In play</div>` : c.from_card ? `<div class="rc-from" title="Downloaded from the Community">⇩ From the Community</div>` : "") +
     `</div>`;

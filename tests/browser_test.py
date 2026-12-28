@@ -1183,6 +1183,59 @@ def main():
               form["open"] == {"toggle": "New here? Create an account", "invite": False, "note": "Open for testing"},
               json.dumps(form))
 
+        # ---- menus in another language: a Spanish device gets Spanish menus; what players
+        # wrote (titles, the chat) stays exactly as they wrote it -------------------------------
+        es = json.loads((ROOT / "static" / "i18n" / "es.json").read_text(encoding="utf-8"))
+        ctx_es = browser.new_context(locale="es-ES", viewport={"width": 1280, "height": 900})
+        pes = ctx_es.new_page()
+        es_errors, es_dialogs = [], []
+        pes.on("pageerror", lambda e: es_errors.append(str(e)))
+        pes.on("dialog", lambda d: (es_dialogs.append(d.message), d.dismiss()))
+        pes.goto(base + "/#/home")
+        pes.wait_for_function("window.LANTERN_I18N && LANTERN_I18N.ready && LANTERN_I18N.lang === 'es'", timeout=8000)
+        try:
+            pes.wait_for_selector("#welcome-modal:not(.hidden)", timeout=3000); pes.click("#welcome-close")
+        except Exception:
+            pass
+        check("UI: a Spanish device gets Spanish menus",
+              pes.eval_on_selector('#nav [data-nav="home"] span', "e => e.textContent") == es["Home"]
+              and pes.eval_on_selector('#nav [data-nav="home"]', "e => e.title") == es["Home"]
+              and pes.evaluate("document.documentElement.lang") == "es")
+        sid = pes.evaluate("""async () => (await (await fetch('/api/stories', {method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({title: 'Home', character_name: 'Lina', model: 'mistral-nemo:12b',
+                                  messages: [{role: 'assistant', content: 'Stories'}]})})).json()).id""")
+        pes.evaluate("refreshStories()")
+        pes.evaluate("navigate('#/stories')")
+        pes.wait_for_function("[...document.querySelectorAll('#story-list .cover-title')].some(t => t.textContent.trim() === 'Home')",
+                              timeout=5000)
+        check("UI: the page itself is translated (the Stories heading)", pes.inner_text("#h-stories") == es["Stories"])
+        check("UI: a story's own title stays as written, even when it matches a menu word", True)
+        pes.evaluate(f"openStory('{sid}')")
+        pes.wait_for_selector("#messages .bubble", timeout=5000)
+        check("UI: the chat stays exactly as written", "Stories" in pes.inner_text("#messages .bubble"))
+        pes.evaluate("showToast('🗑 Rule card deleted')")
+        time.sleep(0.2)
+        check("UI: toasts drawn later are translated", pes.inner_text("#toast") == es["🗑 Rule card deleted"])
+        nums = next(k for k in es if k.count("{#}") == 1 and "{" not in k.replace("{#}", "") and len(k) > 8)
+        check("UI: numbers carry into the translation",
+              pes.evaluate("(s) => LANTERN_I18N.tr(s)", nums.replace("{#}", "7")) == es[nums].replace("{#}", "7"), nums)
+        named = "Edit {0}" if "Edit {0}" in es else next(k for k in es if k.count("{0}") == 1 and "{#}" not in k)
+        check("UI: names carry into the translation unchanged",
+              pes.evaluate("(s) => LANTERN_I18N.tr(s)", named.replace("{0}", "Lina")) == es[named].replace("{0}", "Lina"), named)
+        pes.evaluate("confirm('Delete this place?')")
+        check("UI: the app's yes/no questions are translated too", es_dialogs[-1:] == [es["Delete this place?"]], str(es_dialogs))
+        pes.evaluate("navigate('#/preferences/language')")
+        pes.wait_for_selector("#prefs-ui-lang-row:not(.hidden) #prefs-ui-lang", timeout=4000)
+        check("UI: Preferences offers the menu languages", pes.locator("#prefs-ui-lang option").count() == 6)
+        with pes.expect_navigation(timeout=8000):
+            pes.select_option("#prefs-ui-lang", "en")
+        pes.wait_for_function("window.LANTERN_I18N && LANTERN_I18N.lang === 'en'", timeout=8000)
+        pes.wait_for_selector('#nav [data-nav="home"] span', timeout=8000)
+        check("UI: switching the menus back to English", pes.eval_on_selector('#nav [data-nav="home"] span', "e => e.textContent") == "Home")
+        check("UI: no page errors in Spanish", not es_errors, str(es_errors[:3]))
+        pes.evaluate("savePrefsPatch({ ui_language: '' })")      # leave the shared preferences as they were
+        ctx_es.close()
+
         page.screenshot(path=str(TMP / "ui.png"), full_page=True)
         browser.close()
 

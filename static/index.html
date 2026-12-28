@@ -26,6 +26,7 @@
       } catch (e) {}
     })();
   </script>
+  <script src="/static/i18n.js"></script>
 </head>
 <body>
   <!-- Line icons for the app shell (nav, tabs, account) -->
@@ -482,7 +483,7 @@
             <section class="prefs-group" id="prefs-checkins" data-group="checkins"><h2>Check-ins</h2><p class="prefs-lede">After a quiet stretch, a character you've been playing with can send you a short message, in character, into your story.</p>
               <div class="set-row" data-keys="check in checkins message messages characters reach out text miss"><div class="set-lab"><b>Characters can check in</b><span>Off unless you turn it on. At most one a day, never during your quiet hours, and never a second one in a story before you've replied.</span></div><div class="set-ctl"><button type="button" id="prefs-checkins-on" class="switch" role="switch" aria-checked="false" aria-label="Characters can check in"><span></span></button></div></div>
               <div class="set-row checkin-dep" data-keys="check in after quiet day days week how often"><div class="set-lab"><b>After</b><span>How long a story stays quiet before its character reaches out</span></div><div class="set-ctl"><div class="seg" id="prefs-checkin-after" role="radiogroup" aria-label="Check in after"><button type="button" role="radio" aria-checked="false" data-after="day">A day</button><button type="button" role="radio" aria-checked="false" data-after="days">A few days</button><button type="button" role="radio" aria-checked="false" data-after="week">A week</button></div></div></div>
-              <div class="set-row checkin-dep" data-keys="quiet hours night sleep do not disturb time"><div class="set-lab"><b>Quiet hours</b><span>No check-ins arrive between these times (<span id="prefs-checkin-tz">your time</span>). Set both the same for none.</span></div><div class="set-ctl quiet-ctl"><input type="time" id="prefs-quiet-start" aria-label="Quiet hours start" /><span aria-hidden="true">to</span><input type="time" id="prefs-quiet-end" aria-label="Quiet hours end" /></div></div>
+              <div class="set-row checkin-dep" data-keys="quiet hours night sleep do not disturb time"><div class="set-lab"><b>Quiet hours</b><span>No check-ins arrive between these times (<span id="prefs-checkin-tz">your time</span>). Set both the same for none.</span></div><div class="set-ctl quiet-ctl"><input type="time" id="prefs-quiet-start" aria-label="Quiet hours start" /><span aria-hidden="true">–</span><input type="time" id="prefs-quiet-end" aria-label="Quiet hours end" /></div></div>
               <div class="set-row" data-keys="notify notification notifications phone push alert lock screen device browser"><div class="set-lab"><b>Notifications on this device</b><span id="prefs-push-sub">Check-ins reach this phone or computer even when LANTERN is closed.</span></div><div class="set-ctl"><button type="button" id="prefs-checkin-notify" class="switch" role="switch" aria-checked="false" aria-label="Notifications on this device"><span></span></button></div></div>
               <div class="set-row" data-keys="lock screen preview message text notification privacy"><div class="set-lab"><b>Show the message on the lock screen</b><span id="prefs-push-preview-sub">Off: a notification says who checked in, not what they wrote.</span></div><div class="set-ctl"><button type="button" id="prefs-push-preview" class="switch" role="switch" aria-checked="false" aria-label="Show the message on the lock screen"><span></span></button></div></div>
               <div class="set-row hidden" id="prefs-push-test-row" data-keys="test notification send try phone"><div class="set-lab"><b>Send a test notification</b><span>To every device below</span></div><div class="set-ctl"><button type="button" id="prefs-push-test" class="ghost">Send a test</button></div></div>
@@ -610,7 +611,7 @@
         <div id="scene-stage" class="scene-stage hidden" aria-hidden="true">
           <div id="scene-bg" class="scene-bg"></div>
           <div id="scene-portrait" class="scene-portrait"></div>
-          <div id="scene-caption" class="scene-caption"></div>
+          <div id="scene-caption" class="scene-caption" translate="no"></div>
         </div>
 
         <div id="group-bar" class="group-bar hidden"></div>
@@ -1376,7 +1377,7 @@
       <h2 id="call-name" class="call-name"></h2>
       <p id="call-status" class="call-status" role="status" aria-live="polite">Calling…</p>
       <div id="call-level" class="call-level" aria-hidden="true"><i></i></div>
-      <div class="call-captions">
+      <div class="call-captions" translate="no">
         <p id="call-you" class="call-you hidden"></p>
         <p id="call-them" class="call-them" aria-live="polite"></p>
       </div>

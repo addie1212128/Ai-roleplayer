@@ -17,7 +17,7 @@ The owner decided to hold the public test until these are in. (Open signups is b
 | Downloads and runs | **DONE:** ⇩ downloads and ▶ plays (stories started from a download, once per player per day) | — |
 | Messages sent, stories made | **DONE:** on cards (💬) and on profiles (stories, messages) | — |
 | World cards that change how the world works | **DONE 2026-12-28 (owner chose both):** world cards share a world with its places, items and lore; rule cards (20 built in + your own) are played into a story to change how its world works, and shared like any card | — |
-| Languages | **Replies DONE 2026-12-28:** characters reply in English, Spanish, Portuguese, French, German or Italian (Preferences › Language, or per story); voice and pictures follow; safety checks understand all six | Translated menus (in progress) |
+| Languages | **DONE 2026-12-28 (both):** characters reply in English, Spanish, Portuguese, French, German or Italian (Preferences › Language, or per story); voice and pictures follow; safety checks understand all six. Menus in Spanish, Portuguese, French and German (a Spanish phone gets Spanish menus by itself) | Italian menus; the separate help/policy pages stay English |
 
 Suggested order: (1) community stats & ranking (stars, tags, runs / messages / stories counts, top this
 week, creators leaderboard, tag search); (2) profiles & subscribe; (3) world cards; (4) languages (translating

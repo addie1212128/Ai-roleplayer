@@ -5839,11 +5839,13 @@ async def index():
     # (a mismatch crashes the app). The stamp changes whenever either file does.
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     try:
-        ver = max(int((STATIC / n).stat().st_mtime) for n in ("app.js", "style.css"))
-    except OSError:
+        files = [STATIC / n for n in ("app.js", "style.css", "i18n.js")] + sorted((STATIC / "i18n").glob("*.json"))
+        ver = max(int(p.stat().st_mtime) for p in files if p.exists())
+    except (OSError, ValueError):
         ver = 0
     html = (html.replace("/static/app.js", f"/static/app.js?v={ver}")
-                .replace("/static/style.css", f"/static/style.css?v={ver}"))
+                .replace("/static/style.css", f"/static/style.css?v={ver}")
+                .replace("/static/i18n.js", f"/static/i18n.js?v={ver}"))   # its catalogs use the same stamp
     return Response(html, media_type="text/html; charset=utf-8")
 
 

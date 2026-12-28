@@ -4,6 +4,35 @@ LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod, reac
 Tailscale (pod node `lantern-pod` = 100.109.84.121; /etc/lantern.env OLLAMA_URL / RP_TTS_URL / RP_IMG_URL
 point at :11434 / :5005 / :5006 there), built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## Shipped 2026-12-28 — LANGUAGES, step 2: TRANSLATED MENUS (deploy: VPS pull + restart)
+The pre-launch list is DONE (stats & ranking, profiles & subscribe, world + rule cards, languages). Next: the public test.
+- static/i18n.js (loaded in <head>, before app.js): a translation layer. English is the source; a catalog
+  static/i18n/<lang>.json maps each English interface string to its translation (es, pt, fr, de). It translates
+  the page's own text + placeholder/title/aria-label/alt, then everything drawn later (MutationObserver), plus
+  alert/confirm/prompt. Keys: exact text; "{#}" = any number (put back in order); "{0}" = words kept as they are;
+  "{t0}" = words translated too (server error messages inside toasts). English users: no catalog, no observer.
+- Never translated: anything with translate="no" (player-made titles/descriptions on story covers, cast cards,
+  world covers, Community cards, profile chips, own rule cards, library cards via libCard) and .bubble / .speaker
+  (the chat's words), #scene-caption, .call-captions. The built-in rule deck and quick starts ARE translated.
+- Choosing: Preferences › Language › Menu language (account pref ui_language, mirrored to localStorage
+  "rp-ui-lang" so the sign-in screen speaks it; changing it reloads). "" = Automatic = the device's language if
+  there's a catalog. A new device syncs to the account's choice once (syncMenuLanguage).
+- Catalog upkeep: static/i18n/source.json = every English string (2,212: the page, toasts/dialogs in app.js,
+  server errors, a harvest of what the app draws at runtime, plus every singular/plural and "time ago" form).
+  A line of parts joined by " · " that isn't listed whole is translated part by part. New UI text shows in
+  English until added. Translations were written per language with a glossary (lines = líneas/linhas/lignes/
+  Grenzen, veils = velos/véus/voiles/Schleier; check-ins = Mensajes espontáneos/Recados/…; informal tú/você/tu/du).
+  `python scripts/i18n_check.py` checks coverage + placeholders (selftest runs it); `--missing es` lists gaps.
+  To harvest runtime strings: localStorage "rp-i18n-harvest" = "1", click around, then read
+  [...LANTERN_I18N.harvest] in the console; "rp-i18n-misses" = "1" translates as usual and records what the
+  catalog lacks. AVAILABLE in i18n.js must list the catalogs (selftest checks). The layer never re-translates an
+  attribute it set (a translation can be another string's English: German "Start" for Home).
+  Menu language sync reloads only if localStorage really kept the value (no reload loop where storage fails).
+- Versioning: index.html stamps i18n.js with the same ?v= as app.js (now also from i18n.js + catalog mtimes); the
+  layer fetches /static/i18n/<lang>.json?v=… (the service worker caches /static cache-first).
+- Not translated (v1): the admin dashboard (owner only), the separate pages (/help, /safety, /terms, /content-
+  policy, /contact, /donate), push notification texts, and memories/summaries (internal, English).
+
 ## Shipped 2026-12-28 — LANGUAGES, step 1: REPLIES IN YOUR LANGUAGE (deploy: VPS pull + restart; pod: see below)
 Owner chose BOTH (replies + translated menus). Step 2 (menus) is next.
 - app/languages.py: en/es/pt/fr/de/it. A language joins only once safety understands it too.

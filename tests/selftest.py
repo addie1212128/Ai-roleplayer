@@ -6122,6 +6122,32 @@ def _story_languages_checks(main, c, context, houseart, languages, userprefs, il
     check("languages: the pod's health says whether it can speak other languages",
           "multilingual_loaded" in pod.get("/health").json())
 
+def test_menu_translations():
+    """LANTERN's menus in Spanish, Portuguese, French and German: each catalog covers the
+    English source and keeps every string's placeholders ({#} numbers, {0} names), the
+    server offers exactly the languages it has, and the page knows the same list."""
+    import re as _re
+    import subprocess
+    import app.main as main
+    from fastapi.testclient import TestClient
+    src = json.loads((ROOT / "static" / "i18n" / "source.json").read_text(encoding="utf-8"))
+    strings = [v for k, v in src.items() if not k.startswith("_")]
+    check("menus: the English source lists the interface", len(strings) > 1500, str(len(strings)))
+    r = subprocess.run([sys.executable, str(ROOT / "scripts" / "i18n_check.py")], capture_output=True, text=True)
+    check("menus: every translation keeps its placeholders", r.returncode == 0, (r.stdout + r.stderr)[-600:])
+    for code in ("es", "pt", "fr", "de"):
+        cat = json.loads((ROOT / "static" / "i18n" / f"{code}.json").read_text(encoding="utf-8"))
+        have = sum(1 for v in strings if cat.get(v))
+        check(f"menus: {code} covers the interface", have / len(strings) > 0.99, f"{have}/{len(strings)}")
+    check("menus: the server offers the translated languages", main._menu_languages() == ["en", "es", "pt", "fr", "de"],
+          str(main._menu_languages()))
+    js = (ROOT / "static" / "i18n.js").read_text(encoding="utf-8")
+    listed = _re.findall(r'"(\w+)"', _re.search(r"var AVAILABLE = \[([^\]]*)\]", js).group(1))
+    check("menus: the page knows the same languages", listed == main._menu_languages(), str(listed))
+    html = TestClient(main.app).get("/").text
+    check("menus: the translation layer loads first, stamped like the app", "/static/i18n.js?v=" in html
+          and html.index("/static/i18n.js") < html.index("/static/app.js"))
+
 def main():
     print("Running AI Roleplayer backend self-test...\n")
     for fn in [test_samplers, test_strip_think, test_substitute, test_examples,
@@ -6139,7 +6165,8 @@ def main():
                test_step5_accounts, test_step6_art, test_minor_signal, test_creator, test_house_style,
                test_importers, test_better_covers, test_checkins, test_push, test_offline_wording,
                test_health_check, test_pod_watchdog_boot, test_voice_calls, test_support_page, test_open_signups, test_card_stats, test_profiles_subscribe,
-               test_world_and_rule_cards, test_safety_languages, test_story_languages]:
+               test_world_and_rule_cards, test_safety_languages, test_story_languages,
+               test_menu_translations]:
         try:
             fn()
         except Exception as e:

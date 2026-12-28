@@ -200,6 +200,8 @@ All of this runs on LANTERN's own hardware: none of it goes to an outside servic
 
 ![Content & limits: intensity, lines, veils, ask first, pacing](img/guide-limits.jpg)
 
+- **Language:** characters reply in English, Spanish, Portuguese, French, German or
+  Italian (or the language you write in); the menus come in all but Italian.
 - **Content & limits:** **intensity** (fade to black, suggestive or explicit),
   **lines** (never happens, never mentioned), **veils** (can happen, but off-screen),
   **ask first** (the story checks with you before going there), **pacing** (slow burn,
@@ -248,8 +250,7 @@ All of this runs on LANTERN's own hardware: none of it goes to an outside servic
   reviews, refused image requests, takedown requests), **Testers** (approve explicit
   stories, suspend, reset a password), **Invite codes**, **Messages**, **Shared cards**
   from the Community, and **User reports**.
-- When something breaks, testers see plain words ("the storyteller is offline right
-  now"); the admin sees what to fix.
+- When something breaks, testers see plain words; the admin sees what to fix.
 
 ---
 
@@ -261,5 +262,5 @@ All of this runs on LANTERN's own hardware: none of it goes to an outside servic
 | **The GPU server** | A rented RunPod machine with an NVIDIA A6000 (48 GB). It runs the 32B roleplay model `my-roleplayer` (Ollama), the voices (Chatterbox) plus hearing for calls (Whisper), and the painter (Stable Diffusion SDXL-Turbo). |
 | **The private link** | Tailscale joins the two over a private network. Nothing on the GPU server is open to the internet. |
 | **Notes and memory** | The Obsidian vault is mirrored between the web server and a NAS with Syncthing. |
-| **Staying up** | A watchdog on the GPU server restarts anything that stops, and brings everything back by itself after the machine restarts. On the web server, a health check restarts the app if it ever stops answering, and the system restarts it after any crash. |
-| **Testing** | About 1,200 server checks and 200 browser checks run on every change, voice calls included. |
+| **Staying up** | A watchdog on the GPU server restarts anything that stops, even after the machine restarts; on the web server, a health check restarts the app if it stops answering. |
+| **Testing** | About 1,250 server and 210 browser checks run on every change. |
