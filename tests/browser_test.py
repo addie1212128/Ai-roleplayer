@@ -337,7 +337,11 @@ def main():
           window.__origFetch = window.fetch; window.__origAudio = window.Audio; window.__origSrvOn = window.ttsServerOn;
           window.__ttsUrl = ""; window.__played = 0; window.__paused = 0;
           window.ttsServerOn = () => true;
-          window.fetch = (u) => { window.__ttsUrl = String(u);
+          // Only the read-aloud request gets the stand-in; anything else the app fetches
+          // meanwhile (a status poll) goes through as usual.
+          window.fetch = (u, opts) => {
+            if (new URL(String(u), location.href).pathname !== "/api/tts") return window.__origFetch(u, opts);
+            window.__ttsUrl = String(u);
             return Promise.resolve({ ok: true, status: 200,
               blob: () => Promise.resolve(new Blob([new Uint8Array([82,73,70,70])], { type: "audio/wav" })) }); };
           window.Audio = function(src){ this.src = src;
