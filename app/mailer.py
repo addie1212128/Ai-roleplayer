@@ -68,8 +68,11 @@ def configured() -> bool:
 
 
 def status() -> dict:
-    """For the admin pages: whether replies can be sent, and from where."""
-    return {"configured": configured(), "from": from_address() if configured() else ""}
+    """For the admin pages: whether replies can be sent, and from where. "account" is the
+    address set even before sending works (LANTERN_SMTP_USER alone), so "Open in Gmail"
+    opens the reply in that account rather than whichever one the browser uses first."""
+    return {"configured": configured(), "from": from_address() if configured() else "",
+            "account": from_address()}
 
 
 def _from_header() -> str:

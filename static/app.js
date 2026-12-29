@@ -8968,8 +8968,11 @@ async function renderAdminInvites() {
 // up, "Open in Gmail" opens the same reply in Gmail instead.
 const _EMAIL_IN_TEXT = /[^@\s<>(),;:"[\]\\]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
 
-function gmailComposeUrl(to, subject, body) {
-  return "https://mail.google.com/mail/?view=cm&fs=1&to=" + encodeURIComponent(to) +
+// account: open it in that Google account (authuser), not the browser's first one,
+// so a reply can't go out from a personal address by accident.
+function gmailComposeUrl(to, subject, body, account) {
+  return "https://mail.google.com/mail/?" + (account ? "authuser=" + encodeURIComponent(account) + "&" : "") +
+    "view=cm&fs=1&to=" + encodeURIComponent(to) +
     "&su=" + encodeURIComponent(subject) + "&body=" + encodeURIComponent(body);
 }
 
@@ -8997,12 +9000,13 @@ function openAdminReply(after, o) {
   subj.value = o.subject;
   ta.value = greeting;
   const mail = o.mail || {};
-  const syncGmail = () => { gmail.href = gmailComposeUrl(o.to, subj.value, ta.value); };
+  const syncGmail = () => { gmail.href = gmailComposeUrl(o.to, subj.value, ta.value, mail.account); };
   if (mail.configured) {
     note.textContent = `Sends from ${mail.from}, with their message quoted underneath.`;
   } else {
-    note.textContent = "Email isn't set up on the server yet, so Send can't work. Use Open in Gmail for now; " +
-      "the steps to send from here are in docs/EMAIL.md.";
+    note.textContent = "Email isn't set up on the server yet, so Send can't work. Use Open in Gmail for now" +
+      (mail.account ? ` (it opens in ${mail.account})` : " (check the From line: it opens your browser's main Google account)") +
+      "; the steps to send from here are in docs/EMAIL.md.";
     send.disabled = true;
     gmail.classList.remove("hidden");
     syncGmail();

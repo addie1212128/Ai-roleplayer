@@ -7,6 +7,17 @@ with the person's message quoted underneath, and keeps a copy on the message.
 Until a mail account is set up, Send is greyed out and the form offers
 **Open in Gmail** instead, with the same reply filled in.
 
+**No phone handy for the app password yet?** Add just this line to `/etc/lantern.env`
+and restart (step 3 below shows how):
+
+```
+LANTERN_SMTP_USER=your.address@gmail.com
+```
+
+Open in Gmail then opens the reply in that account, not whichever Google account your
+browser uses first, so a reply can't go out from your personal address by mistake.
+Add the other three lines once you have the app password.
+
 Replies can only go to the address on the message or request you're answering.
 You can't type in another one.
 

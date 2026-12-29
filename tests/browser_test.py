@@ -1351,6 +1351,16 @@ def _admin_reply_checks(browser, base):
               pg.locator(".reply-box .reply-send").is_disabled() and "isn't set up" in pg.inner_text(".reply-box .reply-note")
               and gmail.startswith("https://mail.google.com/") and "tess%40example.com" in gmail, gmail)
         pg.click(".reply-box .reply-cancel")
+        os.environ["LANTERN_SMTP_USER"] = "lantern@example.com"       # the address, no app password yet
+        pg.evaluate("renderAdminContacts()")
+        pg.wait_for_timeout(500)
+        pg.locator("#admin-messages .admin-row", has_text="Worlds box").locator('button[title="Reply by email"]').click()
+        pg.wait_for_selector(".reply-box .reply-gmail:not(.hidden)", timeout=3000)
+        gmail = pg.get_attribute(".reply-box .reply-gmail", "href") or ""
+        check("UI: admin: with just the address set, Open in Gmail opens that account (not a personal one)",
+              "authuser=lantern%40example.com" in gmail and "opens in lantern@example.com" in pg.inner_text(".reply-box .reply-note"),
+              gmail)
+        pg.click(".reply-box .reply-cancel")
         smtplib.SMTP = FakeSMTP
         os.environ.update(LANTERN_SMTP_HOST="smtp.test", LANTERN_SMTP_USER="lantern@example.com",
                           LANTERN_SMTP_PASSWORD="not-a-real-password")

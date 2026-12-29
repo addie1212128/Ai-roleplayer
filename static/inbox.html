@@ -295,8 +295,10 @@
       // Replying by email: the server sends it from the mail account set up on it
       // (docs/EMAIL.md), only to the address on the message. Until that's set up,
       // "Open in Gmail" opens the same reply in Gmail instead.
-      function gmailUrl(to, subject, body) {
-        return "https://mail.google.com/mail/?view=cm&fs=1&to=" + encodeURIComponent(to) +
+      // account: open it in that Google account (authuser), not the browser's first one.
+      function gmailUrl(to, subject, body, account) {
+        return "https://mail.google.com/mail/?" + (account ? "authuser=" + encodeURIComponent(account) + "&" : "") +
+          "view=cm&fs=1&to=" + encodeURIComponent(to) +
           "&su=" + encodeURIComponent(subject) + "&body=" + encodeURIComponent(body);
       }
 
@@ -333,12 +335,13 @@
         var gmail = make("a", "", "Open in Gmail ↗"); gmail.target = "_blank"; gmail.rel = "noopener";
         var cancel = make("button", "", "Cancel"); cancel.type = "button";
         acts.appendChild(send);
-        function syncGmail() { gmail.href = gmailUrl(m.email, subj.value, ta.value); }
+        function syncGmail() { gmail.href = gmailUrl(m.email, subj.value, ta.value, mail.account); }
         if (mail.configured) {
           note.textContent = "Sends from " + mail.from + ", with their message quoted underneath.";
         } else {
-          note.textContent = "Email isn't set up on the server yet, so Send can't work. Use Open in Gmail for now; " +
-            "the steps to send from here are in docs/EMAIL.md.";
+          note.textContent = "Email isn't set up on the server yet, so Send can't work. Use Open in Gmail for now" +
+            (mail.account ? " (it opens in " + mail.account + ")" : " (check the From line: it opens your browser's main Google account)") +
+            "; the steps to send from here are in docs/EMAIL.md.";
           send.disabled = true;
           syncGmail(); subj.oninput = syncGmail; ta.oninput = syncGmail;
           acts.appendChild(gmail);

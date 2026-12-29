@@ -5180,7 +5180,12 @@ def _admin_reply_checks(main, admin, acli, cmid):
     check("reply: without a mail account, the admin is told how to set one up",
           r.status_code == 503 and "LANTERN_SMTP_HOST" in r.json().get("detail", ""), r.text[:200])
     check("reply: the inbox says email isn't set up",
-          admin.get("/api/admin/contacts").json().get("mail") == {"configured": False, "from": ""})
+          admin.get("/api/admin/contacts").json().get("mail") == {"configured": False, "from": "", "account": ""})
+    os.environ["LANTERN_SMTP_USER"] = "lantern@example.com"
+    check("reply: with just the address set (no app password yet), Open in Gmail knows which account to open",
+          admin.get("/api/admin/contacts").json().get("mail")
+          == {"configured": False, "from": "", "account": "lantern@example.com"})
+    os.environ.pop("LANTERN_SMTP_USER", None)
     sent, fail = [], {}
 
     class FakeSMTP:
@@ -5209,7 +5214,8 @@ def _admin_reply_checks(main, admin, acli, cmid):
                       LANTERN_SMTP_USER="lantern@example.com", LANTERN_SMTP_PASSWORD="abcd efgh ijkl mnop")
     try:
         check("reply: the inbox says where replies come from",
-              admin.get("/api/admin/contacts").json().get("mail") == {"configured": True, "from": "lantern@example.com"})
+              admin.get("/api/admin/contacts").json().get("mail")
+              == {"configured": True, "from": "lantern@example.com", "account": "lantern@example.com"})
         r = admin.post(f"/api/admin/contacts/{cmid}/reply",
                        json={"subject": "Re: your bug\r\nBcc: evil@example.com", "message": "Thanks! Fixed it."})
         calls, msg = sent[-1] if sent else ([], None)

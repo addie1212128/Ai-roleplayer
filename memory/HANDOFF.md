@@ -16,7 +16,11 @@ prefilled "Hi <first name>,"), and Send emails it from the server.
   session); 503 + setup hint when unconfigured, 502 + the server's reason (auth -> "app password") on failure.
   The reply is kept on the contact (replies[], read=True) or logged on the takedown ("emailed the requester").
   /api/admin/contacts and /api/admin/safety return "mail": {configured, from}.
-- Unconfigured: Send is greyed out and "Open in Gmail" opens a prefilled Gmail compose instead.
+- Unconfigured: Send is greyed out and "Open in Gmail" opens a prefilled Gmail compose instead. mail.status()
+  also returns "account" (LANTERN_SMTP_USER even without host/password); the Gmail link adds authuser=<it> so
+  it opens in the LANTERN Gmail, not the browser's first (personal) account. The owner's LANTERN Gmail can't
+  make an app password yet (no texts on their phone); interim plan: set only LANTERN_SMTP_USER and use Open in
+  Gmail, add host/port/password once 2-Step Verification is possible.
 - Setup steps for the owner (Gmail app password into /etc/lantern.env, chmod 600, restart): docs/EMAIL.md.
   NEVER put the password or the owner's address in the repo. Replies show the sending address to the recipient
   (owner was told a separate Gmail keeps the personal one private).
