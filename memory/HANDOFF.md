@@ -4,6 +4,24 @@ LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod, reac
 Tailscale (pod node `lantern-pod` = 100.109.84.121; /etc/lantern.env OLLAMA_URL / RP_TTS_URL / RP_IMG_URL
 point at :11434 / :5005 / :5006 there), built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## Shipped 2026-12-29 — IMAGE ERRORS SAY WHY (deploy: VPS pull + restart, then pod `restart sd`)
+Owner hit "The image service didn't respond (Server error '500 Internal Server Error' for url
+'http://100.109.84.121:5006/generate'…)" on the Images page. The pod's 500 carried the reason in its body, but
+images.generate() called raise_for_status() and dropped it, and the pod printed nothing for a 500. Cause still
+UNKNOWN until the owner runs the check below or retries after the deploy.
+- app/images.py: any non-2xx answer but 451 raises images.ServiceError(status, detail) with the pod's own reason.
+  main._pod_error shows it to the operator ("The image service ran into a problem: …"); testers keep the plain
+  words (never the reason or the pod address). The plain-words outage lines are now in the i18n catalogs.
+- scripts/pod_sd_server.py: a failed generation prints its traceback (sd.log) and answers 500 "image generation
+  failed: <Type>: <reason>". CUDA out of memory: gc + empty_cache, retry once, then 503 with "X GB of Y GB free".
+  A blocked picture is never retried; only a picture that passed the output check is returned. /health adds
+  gpu {free_gb,total_gb}, versions {torch,diffusers,transformers,accelerate}, load_error, last_error (cleared by
+  the next success). Admin › Safety shows the GPU's free memory and "Image server problem (time): …".
+- Suspects to check first: GPU memory (Ollama's 32B + KV cache + voices + SDXL on one A6000) or library drift
+  (pod_sd_setup.sh installs the newest diffusers/transformers/torch, unpinned, on every fresh container).
+- Pod check (bash, on the pod): tail -n 25 /root/lantern-pod/logs/sd.log, a curl POST to localhost:5006/generate
+  with a small JSON body, and nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv.
+
 ## Shipped 2026-12-28 — LANGUAGES, step 2: TRANSLATED MENUS (deploy: VPS pull + restart)
 The pre-launch list is DONE (stats & ranking, profiles & subscribe, world + rule cards, languages). Next: the public test.
 - static/i18n.js (loaded in <head>, before app.js): a translation layer. English is the source; a catalog

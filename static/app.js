@@ -8649,8 +8649,11 @@ async function renderAdminSafety() {
       : !ic.reachable ? "Image pod unreachable — output check unknown."
       : ic.output_check ? `Image output check: on (threshold ${ic.threshold}).`
       : "⚠️ Image output check: OFF — update the image server on the pod.";
-    if (st) st.textContent = `${check} Crisis cards shown: ${(s.crisis || {}).total || 0}.` +
-      (s.blocklist ? " Custom blocklist: on." : "");
+    const gpu = ic.gpu ? ` GPU: ${ic.gpu.free_gb} of ${ic.gpu.total_gb} GB free.` : "";
+    const problem = ic.problem
+      ? ` ⚠️ Image server problem${ic.problem_at ? ` (${ic.problem_at})` : ""}: ${ic.problem}` : "";
+    if (st) st.textContent = `${check}${gpu} Crisis cards shown: ${(s.crisis || {}).total || 0}.` +
+      (s.blocklist ? " Custom blocklist: on." : "") + problem;
     const tds = s.takedowns || [];
     box.innerHTML = tds.length ? "" : "No removal requests.";
     tds.forEach((t) => {

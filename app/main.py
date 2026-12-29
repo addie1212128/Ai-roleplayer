@@ -91,6 +91,8 @@ def _pod_error(what: str, e) -> str:
     operator, plain words for everyone else (never the pod's private address)."""
     if not _is_operator():
         return f"The {what} isn't answering right now. Try again in a little while."
+    if isinstance(e, images.ServiceError):     # it answered: pass on its own reason
+        return f"The {what} ran into a problem: {e.detail}"
     return f"The {what} didn't respond ({e})."
 
 
@@ -1363,6 +1365,10 @@ async def api_admin_safety(request: Request):
             "output_check": bool(pod.get("safety")),
             "model": pod.get("safety_model"),
             "threshold": pod.get("minor_threshold"),
+            "gpu": pod.get("gpu"),
+            # Why images fail right now (the model didn't load, or the latest one failed).
+            "problem": pod.get("load_error") or (pod.get("last_error") or {}).get("error"),
+            "problem_at": None if pod.get("load_error") else (pod.get("last_error") or {}).get("at"),
         },
         "blocklist": safety.blocklist_path().exists(),
     }

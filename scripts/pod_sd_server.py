@@ -45,15 +45,25 @@ Output safety check (LANTERN's safety floor — on by default):
     LANTERN_SD_SAFETY            0 to switch the check off (default 1)
     LANTERN_SD_SAFETY_MODEL      CLIP model id (default openai/clip-vit-large-patch14)
     LANTERN_SD_MINOR_THRESHOLD   summed "minor" probability that blocks (default 0.5)
+
+When something fails:
+    A failed generation answers HTTP 500 with the reason and prints the full
+    traceback to this server's log (pod_watchdog.sh keeps it in
+    /root/lantern-pod/logs/sd.log). Out of GPU memory (the card is shared with
+    the chat model and the voices), it frees what it holds and tries once more,
+    then answers HTTP 503 with how much memory was free. GET /health shows the
+    library versions, the GPU's free memory, and the last error.
 """
 from __future__ import annotations
 
 import asyncio
+import gc
 import io
 import os
 import shutil
 import threading
 import time
+import traceback
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from fnmatch import fnmatch
 from pathlib import Path
@@ -109,6 +119,9 @@ app = FastAPI(title="LANTERN image gen (Stable Diffusion)")
 _pipe = None
 _checker = None
 _gpu_lock = asyncio.Lock()   # one GPU → serialize generations
+_load_error: "str | None" = None   # why the model didn't load, until it does
+_last_error: "dict | None" = None  # the last failed generation, for /health
+_versions: "dict | None" = None
 
 
 def _mirror(src: Path, files: dict, dst: Path, workers: int = STAGE_WORKERS) -> int:
@@ -273,6 +286,17 @@ def minor_score(image) -> float:
 
 
 def _get_pipe():
+    global _load_error
+    try:
+        pipe = _load_pipe()
+    except Exception as e:
+        _load_error = f"{type(e).__name__}: {e}"[:500]
+        raise
+    _load_error = None
+    return pipe
+
+
+def _load_pipe():
     global _pipe
     if _pipe is None:
         t0 = time.time()
@@ -316,7 +340,61 @@ class ImgReq(BaseModel):
     seed: int | None = None
 
 
+class GpuOutOfMemory(Exception):
+    pass
+
+
+def _is_oom(e: BaseException) -> bool:
+    oom = getattr(getattr(torch, "cuda", None), "OutOfMemoryError", None)
+    return (isinstance(oom, type) and isinstance(e, oom)) or "out of memory" in str(e).lower()
+
+
+def _free_gpu() -> None:
+    gc.collect()
+    if DEVICE == "cuda":
+        try:
+            torch.cuda.empty_cache()
+        except Exception:
+            pass
+
+
+def _gpu_memory() -> "dict | None":
+    """Free and total memory on the whole card (every process on it), in GB."""
+    if DEVICE != "cuda":
+        return None
+    try:
+        free, total = torch.cuda.mem_get_info()
+    except Exception:
+        return None
+    return {"free_gb": round(free / 2**30, 1), "total_gb": round(total / 2**30, 1)}
+
+
+def _memory_text() -> str:
+    m = _gpu_memory()
+    return f"{m['free_gb']} GB of {m['total_gb']} GB free" if m else "GPU memory unknown"
+
+
 def _generate(req: "ImgReq") -> bytes:
+    """One picture, retried once if the shared card ran out of memory. Only a
+    picture that passed the output check is ever returned (see _generate_once)."""
+    try:
+        return _generate_once(req)
+    except Exception as e:
+        if not _is_oom(e):
+            raise
+        print(f"[lantern-sd] out of GPU memory ({_memory_text()}); freeing the cache "
+              "and trying once more", flush=True)
+        _free_gpu()
+    try:
+        return _generate_once(req)
+    except Exception as e:
+        if not _is_oom(e):
+            raise
+        _free_gpu()
+        raise GpuOutOfMemory(_memory_text()) from e
+
+
+def _generate_once(req: "ImgReq") -> bytes:
     pipe = _get_pipe()
     # Turbo models want ~1-4 steps and no guidance; normal models want more.
     steps = req.steps or (4 if _IS_TURBO else 30)
@@ -342,16 +420,40 @@ def _generate(req: "ImgReq") -> bytes:
     return buf.getvalue()
 
 
+def _library_versions() -> dict:
+    """The versions this server runs (read once from the installed packages)."""
+    global _versions
+    if _versions is None:
+        from importlib import metadata
+        out = {}
+        for name in ("torch", "diffusers", "transformers", "accelerate"):
+            try:
+                out[name] = metadata.version(name)
+            except Exception:
+                out[name] = None
+        _versions = out
+    return _versions
+
+
+def _note_error(msg: str) -> None:
+    global _last_error
+    _last_error = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "error": msg[:500]}
+    print(f"[lantern-sd] generation failed: {msg}", flush=True)
+
+
 @app.get("/health")
 async def health():
     return {"status": "ok", "model": MODEL, "device": DEVICE, "loaded": _pipe is not None,
             "safety": SAFETY, "safety_model": SAFETY_MODEL if SAFETY else None,
             "minor_threshold": MINOR_THRESHOLD if SAFETY else None,
-            "safety_loaded": _checker is not None}
+            "safety_loaded": _checker is not None,
+            "gpu": _gpu_memory(), "versions": _library_versions(),
+            "load_error": _load_error, "last_error": _last_error}
 
 
 @app.post("/generate")
 async def generate(req: ImgReq):
+    global _last_error
     if not (req.prompt or "").strip():
         raise HTTPException(400, "No prompt.")
     try:
@@ -362,10 +464,20 @@ async def generate(req: ImgReq):
         print(f"[lantern-sd] output check blocked an image (minor score {e.score:.3f})")
         return JSONResponse({"detail": "blocked by the image safety check",
                              "score": round(e.score, 3)}, status_code=451)
+    except GpuOutOfMemory as e:
+        msg = (f"the GPU is out of memory ({e}); the chat model and the voices share it. "
+               "Try again in a minute, or a smaller size")
+        _note_error(msg)
+        raise HTTPException(503, msg)
     except CheckerUnavailable as e:
+        _note_error(f"image safety check unavailable: {e}")
         raise HTTPException(503, f"image safety check unavailable: {e}")
     except Exception as e:
-        raise HTTPException(500, f"image generation failed: {e}")
+        traceback.print_exc()
+        msg = f"image generation failed: {type(e).__name__}: {e}"
+        _note_error(msg)
+        raise HTTPException(500, msg)
+    _last_error = None          # /health's last_error means "the latest one failed"
     return Response(content=png, media_type="image/png")
 
 

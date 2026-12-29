@@ -2211,5 +2211,9 @@
  "189220b5": "Open {0}'s memory",
  "c1085a08": "your default",
  "1091d370": "a d{#}",
- "0dc7dbf0": "{t0} — open Preferences › Model"
+ "0dc7dbf0": "{t0} — open Preferences › Model",
+ "35f0556f": "The image service isn't answering right now. Try again in a little while.",
+ "03c7d08f": "The image server isn't answering right now. Try again in a little while.",
+ "8f4fa3e3": "The voice service isn't answering right now. Try again in a little while.",
+ "41ad2b00": "The storyteller is offline right now. Try again in a little while."
 }

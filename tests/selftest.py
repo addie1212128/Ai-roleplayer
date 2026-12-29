@@ -5166,6 +5166,190 @@ def _wav16(seconds=1.0, rate=16000, channels=1, amp=0.3):
     return buf.getvalue()
 
 
+def _image_pod_checks():
+    """The pod's image server (scripts/pod_sd_server.py), with stand-ins for torch and diffusers."""
+    import contextlib
+    import importlib.util
+    import io as _io
+    import types
+    from fastapi.testclient import TestClient
+
+    class OOM(RuntimeError):
+        pass
+    freed = []
+    torch = types.ModuleType("torch")
+    torch.cuda = types.SimpleNamespace(is_available=lambda: False, OutOfMemoryError=OOM,
+                                       empty_cache=lambda: freed.append(1),
+                                       mem_get_info=lambda: (2 * 2**30, 48 * 2**30))
+    torch.float16, torch.float32 = "f16", "f32"
+    diffusers = types.ModuleType("diffusers")
+    diffusers.AutoPipelineForText2Image = object
+    stubs = {"torch": torch, "diffusers": diffusers}
+    saved_mods = {k: sys.modules.get(k) for k in stubs}
+    saved_dev = os.environ.get("LANTERN_SD_DEVICE")
+    sys.modules.update(stubs)
+    os.environ["LANTERN_SD_DEVICE"] = "cuda"
+    try:
+        spec = importlib.util.spec_from_file_location("pod_sd_server_test", ROOT / "scripts" / "pod_sd_server.py")
+        pss = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = pss          # so its request model resolves (POST /generate)
+        spec.loader.exec_module(pss)
+    finally:
+        for k, v in saved_mods.items():
+            if v is None:
+                sys.modules.pop(k, None)
+            else:
+                sys.modules[k] = v
+        if saved_dev is None:
+            os.environ.pop("LANTERN_SD_DEVICE", None)
+        else:
+            os.environ["LANTERN_SD_DEVICE"] = saved_dev
+
+    class Picture:
+        def save(self, buf, format=None):
+            buf.write(b"\x89PNG-test")
+
+    class Pipe:
+        def __init__(self):
+            self.calls, self.fail = 0, []
+
+        def __call__(self, **kw):
+            self.calls += 1
+            if self.fail:
+                raise self.fail.pop(0)
+            return types.SimpleNamespace(images=[Picture()])
+    pipe, score = Pipe(), {"v": 0.0}
+    pss._load_pipe = lambda: pipe
+    pss.minor_score = lambda image: score["v"]
+    pss.SAFETY = True
+    pod = TestClient(pss.app)
+    body = {"prompt": "a lantern on a table", "width": 640, "height": 960}
+    out, err = _io.StringIO(), _io.StringIO()
+
+    def quiet(fn, *a, **k):        # the pod's own log lines, kept out of the test output
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            return fn(*a, **k)
+
+    def gen():
+        return quiet(pod.post, "/generate", json=body)
+
+    def health():
+        return quiet(pod.get, "/health").json()
+    try:
+        pipe.fail = [OOM("CUDA out of memory. Tried to allocate 1.20 GiB")]
+        r = gen()
+        check("image pod: out of GPU memory once -> frees the cache and tries again",
+              r.status_code == 200 and r.content == b"\x89PNG-test" and pipe.calls == 2 and bool(freed), r.text[:200])
+        pipe.calls, pipe.fail = 0, [OOM("CUDA out of memory"), OOM("CUDA out of memory")]
+        r = gen()
+        d = r.json().get("detail", "")
+        check("image pod: ...twice -> 503 saying how much memory was free",
+              r.status_code == 503 and "out of memory" in d and "2.0 GB of 48.0 GB free" in d and pipe.calls == 2, d)
+        h = health()
+        check("image pod: health shows the last error",
+              "out of memory" in ((h.get("last_error") or {}).get("error") or ""), str(h))
+        pipe.calls, pipe.fail = 0, [ValueError("bad size")]
+        r = gen()
+        check("image pod: any other failure -> 500 with its type and reason, not retried",
+              r.status_code == 500 and r.json().get("detail") == "image generation failed: ValueError: bad size"
+              and pipe.calls == 1, r.text[:200])
+        check("image pod: ...and its traceback goes to the log",
+              "Traceback" in err.getvalue() and "ValueError: bad size" in err.getvalue())
+        pipe.calls, score["v"] = 0, 0.97
+        r = gen()
+        check("image pod: a picture the safety check blocks is never retried", r.status_code == 451 and pipe.calls == 1)
+        score["v"] = 0.0
+        r = gen()
+        h = health()
+        check("image pod: a picture that works clears the last error",
+              r.status_code == 200 and h.get("last_error") is None, str(h))
+        check("image pod: health shows the GPU's free memory and the library versions",
+              h.get("gpu") == {"free_gb": 2.0, "total_gb": 48.0}
+              and set(h.get("versions") or {}) == {"torch", "diffusers", "transformers", "accelerate"}, str(h))
+
+        def no_model():
+            raise OSError("model_index.json not found")
+        pss._load_pipe = no_model
+        r = gen()
+        h = health()
+        check("image pod: a model that won't load says why, in the answer and in health",
+              r.status_code == 500 and "OSError: model_index.json not found" in r.json().get("detail", "")
+              and "model_index.json" in (h.get("load_error") or ""), str(h))
+        pss._load_pipe = lambda: pipe
+        gen()
+        check("image pod: ...until it loads", health().get("load_error") is None)
+    finally:
+        sys.modules.pop("pod_sd_server_test", None)
+
+
+def test_image_errors():
+    """A failed picture says why. The pod's own reason reaches whoever runs LANTERN;
+    testers get plain words, never its internals or address. The pod's image server
+    logs the failure, retries once when the shared GPU is out of memory, and reports
+    its versions, free GPU memory and last error in /health."""
+    import asyncio as _aio
+    import time as _t
+    import httpx as _httpx
+    import app.main as main
+    from app import auth, images as img
+    from fastapi.testclient import TestClient
+
+    saved = {k: os.environ.get(k) for k in ("RP_IMG_URL", "LANTERN_ACCOUNTS")}
+    real_client = _httpx.AsyncClient
+
+    def answer(status, **kw):
+        def handler(request):
+            return _httpx.Response(status, **kw)
+        _httpx.AsyncClient = lambda *a, **k: real_client(transport=_httpx.MockTransport(handler))
+
+    reason = "image generation failed: OutOfMemoryError: CUDA out of memory"
+    os.environ["RP_IMG_URL"] = "http://pod.test:5006"
+    try:
+        for status, kw, want in ((500, {"json": {"detail": reason}}, reason),
+                                 (503, {"text": "Service Unavailable"}, "Service Unavailable"),
+                                 (422, {"json": {"detail": [{"msg": "bad width"}]}}, '[{"msg": "bad width"}]')):
+            answer(status, **kw)
+            got = None
+            try:
+                _aio.run(img.generate("a lantern on a table"))
+            except img.ServiceError as e:
+                got = e
+            check(f"image errors: a pod HTTP {status} keeps the pod's own reason",
+                  got is not None and got.status == status and got.detail == want and "pod.test" not in str(got),
+                  repr(got))
+        answer(500, json={"detail": reason})
+        os.environ["LANTERN_ACCOUNTS"] = ""          # single-user: whoever runs LANTERN
+        c = TestClient(main.app)
+        main._IMG_LAST.clear()
+        r = c.post("/api/images/create", json={"prompt": "a lantern on a table"})
+        d = r.json().get("detail", "")
+        check("image errors: whoever runs LANTERN sees why the image server failed",
+              r.status_code == 502 and d.startswith("The image service ran into a problem: ")
+              and "CUDA out of memory" in d and "pod.test" not in d, d)
+        os.environ["LANTERN_ACCOUNTS"] = "1"
+        uid = storage.new_id()
+        name = "painter" + uid[:6]
+        salt, ph = auth.hash_password("pw-painter")
+        storage.account_save("users", uid, {"id": uid, "username": name, "salt": salt, "password_hash": ph,
+                                            "role": "user", "content_allowed": True, "suspended": False,
+                                            "created": _t.time()})
+        tc = TestClient(main.app)
+        tc.post("/api/login", json={"username": name, "password": "pw-painter"})
+        main._IMG_LAST.clear()
+        r = tc.post("/api/images/create", json={"prompt": "a lantern on a table"})
+        d = r.json().get("detail", "")
+        check("image errors: a tester gets plain words (no reason, no address)",
+              r.status_code == 502 and "isn't answering right now" in d and "CUDA" not in d and "pod.test" not in d, d)
+    finally:
+        _httpx.AsyncClient = real_client
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+    _image_pod_checks()
+
+
 def _voice_pod_checks():
     """The pod's POST /transcribe, with stand-ins for torch and Chatterbox."""
     import importlib.util
@@ -6166,7 +6350,7 @@ def main():
                test_importers, test_better_covers, test_checkins, test_push, test_offline_wording,
                test_health_check, test_pod_watchdog_boot, test_voice_calls, test_support_page, test_open_signups, test_card_stats, test_profiles_subscribe,
                test_world_and_rule_cards, test_safety_languages, test_story_languages,
-               test_menu_translations]:
+               test_menu_translations, test_image_errors]:
         try:
             fn()
         except Exception as e:

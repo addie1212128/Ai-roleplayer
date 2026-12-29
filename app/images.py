@@ -10,6 +10,7 @@ the "generate image" controls.
 """
 from __future__ import annotations
 
+import json
 import os
 from typing import Optional
 
@@ -28,6 +29,29 @@ class SafetyBlocked(Exception):
         super().__init__(detail or "blocked by the image safety check")
         self.detail = detail
         self.score = score
+
+
+class ServiceError(Exception):
+    """The image server answered, but with an error (anything but the 451 above).
+    `detail` is its own reason, e.g. "image generation failed: CUDA out of memory":
+    for the operator, never for testers (it can name the server's internals)."""
+
+    def __init__(self, status: int, detail: str = ""):
+        self.status = status
+        self.detail = " ".join((detail or "").split())[:500] or f"HTTP {status}"
+        super().__init__(f"HTTP {status}: {self.detail}")
+
+
+def _reason(r: httpx.Response) -> str:
+    """The error text of a failed answer: FastAPI's {"detail": ...}, else the body."""
+    try:
+        body = r.json()
+    except ValueError:
+        return (r.text or "").strip()
+    detail = body.get("detail") if isinstance(body, dict) else body
+    if detail is None:
+        return ""
+    return detail if isinstance(detail, str) else json.dumps(detail)
 
 
 def base_url() -> str:
@@ -62,8 +86,10 @@ def _clamp_dim(v, default: int) -> int:
 async def generate(prompt: str, negative: str = "", steps: Optional[int] = None,
                    width: Optional[int] = None, height: Optional[int] = None,
                    seed: Optional[int] = None) -> bytes:
-    """Return PNG bytes for `prompt`. Raises RuntimeError when unconfigured and
-    httpx errors when the pod is unreachable / non-2xx, so callers can report it."""
+    """Return PNG bytes for `prompt`. Raises RuntimeError when unconfigured, httpx
+    errors when the pod can't be reached, SafetyBlocked when its output check
+    refuses the image, and ServiceError (with the pod's reason) for any other
+    failed answer, so callers can report it."""
     url = base_url()
     if not url:
         raise RuntimeError("Image generation is not configured (RP_IMG_URL is unset).")
@@ -98,7 +124,8 @@ async def generate(prompt: str, negative: str = "", steps: Optional[int] = None,
             except Exception:
                 pass
             raise SafetyBlocked(detail, score)
-        r.raise_for_status()
+        if not r.is_success:
+            raise ServiceError(r.status_code, _reason(r))
         return r.content
 
 
