@@ -870,9 +870,16 @@ def main():
               page.evaluate("document.querySelector('#set-support').classList.contains('hidden') && !state.supportOn"))
         # Preferences › Language: what stories are told in
         page.click('.prefs-nav [data-jump="language"]')
-        page.wait_for_selector("#prefs-reply-lang option", state="attached", timeout=3000)
+        # The link goes through the router, so the section shows a moment later: wait for
+        # what's checked (visible, and filled), not just for the first option to exist.
+        try:
+            page.wait_for_function("(() => { const s = document.querySelector('#prefs-reply-lang');"
+                                   " return !!(s && s.offsetParent && s.options.length === 7); })()", timeout=5000)
+        except Exception:
+            pass
         check("UI: Preferences › Language offers Automatic and six story languages",
-              page.locator("#prefs-reply-lang option").count() == 7 and page.is_visible("#prefs-reply-lang"))
+              page.locator("#prefs-reply-lang option").count() == 7 and page.is_visible("#prefs-reply-lang"),
+              f"options={page.locator('#prefs-reply-lang option').count()} visible={page.is_visible('#prefs-reply-lang')}")
         page.select_option("#prefs-reply-lang", "it")
         page.wait_for_function("state.uprefs && state.uprefs.reply_language === 'it'", timeout=4000)
         check("UI: choosing a story language saves it for every story", page.evaluate("storyLang({})") == "it")
