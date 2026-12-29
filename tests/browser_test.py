@@ -899,6 +899,24 @@ def main():
         page.wait_for_function("document.querySelector('#toast').innerText.includes('Shortcuts')", timeout=3000)
         check("UI: Preferences › Help shows the shortcuts", "Shortcuts" in page.inner_text("#toast"))
 
+        # ---- Images: style words alone aren't something to draw ---------------------------------
+        check("UI: Images: a prompt of style-button words alone has no subject",
+              page.evaluate("studioOnlyStyle('cinematic lighting, dramatic, film still, moody')") is True
+              and page.evaluate("studioOnlyStyle('anime style, cel shaded, vibrant colors, detailed, "
+                                "oil painting, textured brushwork, classical')") is True
+              and page.evaluate("studioOnlyStyle('a knight in a misty forest, cinematic lighting, "
+                                "dramatic, film still, moody')") is False)
+        page.evaluate("""() => { window.__imgCalls = 0; window.__origImagesCreate = api.imagesCreate;
+          api.imagesCreate = () => { window.__imgCalls++; return Promise.reject(new Error("stub")); };
+          document.querySelector('#studio-prompt').value = 'soft watercolor, delicate washes, dreamy';
+          studioGenerate(); }""")
+        page.wait_for_function("document.querySelector('#toast').innerText.includes('Describe what to draw first')",
+                               timeout=3000)
+        check("UI: Images: ...so it asks what to draw instead of sending it",
+              page.evaluate("window.__imgCalls") == 0, str(page.evaluate("window.__imgCalls")))
+        page.evaluate("() => { api.imagesCreate = window.__origImagesCreate; "
+                      "document.querySelector('#studio-prompt').value = ''; }")
+
         # ---- ⌘K: the command palette ----------------------------------------------------------
         page.keyboard.press("Control+k")
         page.wait_for_selector("#cmdk:not(.hidden)", timeout=3000)

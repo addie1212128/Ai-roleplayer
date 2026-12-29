@@ -5184,6 +5184,18 @@ def _image_pod_checks():
     torch.float16, torch.float32 = "f16", "f32"
     diffusers = types.ModuleType("diffusers")
     diffusers.AutoPipelineForText2Image = object
+
+    class Fitted:              # what Pillow's ImageOps.fit hands back, in the stand-in
+        def __init__(self, size):
+            self.size = size
+
+        def save(self, buf, format=None):
+            buf.write(b"\x89PNG-fit-%dx%d" % self.size)
+    pil, pil_image, pil_ops = (types.ModuleType("PIL"), types.ModuleType("PIL.Image"),
+                               types.ModuleType("PIL.ImageOps"))
+    pil_image.LANCZOS = "lanczos"
+    pil_ops.fit = lambda image, size, method=None: Fitted(tuple(size))
+    pil.Image, pil.ImageOps = pil_image, pil_ops
     stubs = {"torch": torch, "diffusers": diffusers}
     saved_mods = {k: sys.modules.get(k) for k in stubs}
     saved_dev = os.environ.get("LANTERN_SD_DEVICE")
@@ -5211,10 +5223,11 @@ def _image_pod_checks():
 
     class Pipe:
         def __init__(self):
-            self.calls, self.fail = 0, []
+            self.calls, self.fail, self.kw = 0, [], {}
 
         def __call__(self, **kw):
             self.calls += 1
+            self.kw = kw
             if self.fail:
                 raise self.fail.pop(0)
             return types.SimpleNamespace(images=[Picture()])
@@ -5223,8 +5236,10 @@ def _image_pod_checks():
     pss.minor_score = lambda image: score["v"]
     pss.SAFETY = True
     pod = TestClient(pss.app)
-    body = {"prompt": "a lantern on a table", "width": 640, "height": 960}
+    body = {"prompt": "a lantern on a table", "width": 512, "height": 512}
     out, err = _io.StringIO(), _io.StringIO()
+    saved_pil = {k: sys.modules.get(k) for k in ("PIL", "PIL.Image", "PIL.ImageOps")}
+    sys.modules.update({"PIL": pil, "PIL.Image": pil_image, "PIL.ImageOps": pil_ops})
 
     def quiet(fn, *a, **k):        # the pod's own log lines, kept out of the test output
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -5278,9 +5293,29 @@ def _image_pod_checks():
         pss._load_pipe = lambda: pipe
         gen()
         check("image pod: ...until it loads", health().get("load_error") is None)
+
+        # Size: SDXL-Turbo draws at about its own 512x512, in the asked-for shape, then it's enlarged.
+        check("image pod: a Turbo model draws big pictures at about 512x512, in the same shape",
+              pss.NATIVE == 512 and pss._draw_size(768, 768) == (512, 512) and pss._draw_size(640, 960) == (416, 640)
+              and pss._draw_size(1024, 576) == (672, 384) and pss._draw_size(512, 512) == (512, 512))
+        r = quiet(pod.post, "/generate", json={"prompt": "a knight in a misty forest", "width": 640, "height": 960})
+        check("image pod: ...and the picture is enlarged to the size asked for",
+              r.status_code == 200 and (pipe.kw.get("width"), pipe.kw.get("height")) == (416, 640)
+              and r.content == b"\x89PNG-fit-640x960", f"{r.status_code} {pipe.kw} {r.content[:40]!r}")
+        quiet(pod.post, "/generate", json={**body, "steps": 30})
+        check("image pod: a Turbo model never runs more than 4 steps (it's made for 1-4)",
+              pipe.kw.get("num_inference_steps") == 4 and pipe.kw.get("guidance_scale") == 0.0, str(pipe.kw))
+        pss.NATIVE = 1024
+        check("image pod: a model made for 1024 draws 768x768 as asked", pss._draw_size(768, 768) == (768, 768))
+        pss.NATIVE = 512
         _image_pod_repair_checks(pss, quiet, out)
     finally:
         sys.modules.pop("pod_sd_server_test", None)
+        for k, v in saved_pil.items():
+            if v is None:
+                sys.modules.pop(k, None)
+            else:
+                sys.modules[k] = v
 
 
 def _image_pod_repair_checks(pss, quiet, out):

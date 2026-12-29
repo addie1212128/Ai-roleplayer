@@ -25,6 +25,14 @@ Env:
                        model files (default /root/lantern-sd/models; "off" loads
                        straight from the HF cache)
     LANTERN_SD_STAGE_WORKERS  parallel reads used for that copy (default 8)
+    LANTERN_SD_NATIVE  the side, in pixels, the model was trained to draw at
+                       (default 512 for a Turbo model, else 1024)
+
+Picture size:
+    Asked for much more than its own size, a model loses the layout and fills
+    the frame with repeating texture (SDXL-Turbo was trained at 512x512). So a
+    bigger picture is drawn at about the model's own size, in the same shape,
+    and then enlarged to the size asked for.
 
 Fast start-up:
     /workspace on the pod is a network volume. It keeps the model across pod
@@ -88,6 +96,10 @@ DEVICE = (os.environ.get("LANTERN_SD_DEVICE", "").strip()
           or ("cuda" if torch.cuda.is_available() else "cpu"))
 OFFLOAD = os.environ.get("LANTERN_SD_OFFLOAD", "1").strip().lower() in ("1", "true", "yes", "on")
 _IS_TURBO = "turbo" in MODEL.lower()
+try:
+    NATIVE = int(os.environ.get("LANTERN_SD_NATIVE", "") or (512 if _IS_TURBO else 1024))
+except ValueError:
+    NATIVE = 512 if _IS_TURBO else 1024
 
 SAFETY = os.environ.get("LANTERN_SD_SAFETY", "1").strip().lower() not in ("0", "false", "no", "off")
 SAFETY_MODEL = os.environ.get("LANTERN_SD_SAFETY_MODEL", "").strip() or "openai/clip-vit-large-patch14"
@@ -462,23 +474,41 @@ def _generate(req: "ImgReq") -> bytes:
         raise GpuOutOfMemory(_memory_text()) from e
 
 
+def _draw_size(width: int, height: int) -> "tuple[int, int]":
+    """The size to draw at: about the model's own size, in the asked-for shape
+    (sides a multiple of 32), when the asked-for size is bigger than that."""
+    area = NATIVE * NATIVE
+    if width * height <= area * 1.1:
+        return width, height
+    scale = (area / (width * height)) ** 0.5
+    return max(256, round(width * scale / 32) * 32), max(256, round(height * scale / 32) * 32)
+
+
 def _generate_once(req: "ImgReq") -> bytes:
     pipe = _get_pipe()
-    # Turbo models want ~1-4 steps and no guidance; normal models want more.
+    # Turbo models are made for 1-4 steps and no guidance (more steps don't help);
+    # normal models want more.
     steps = req.steps or (4 if _IS_TURBO else 30)
+    if _IS_TURBO:
+        steps = min(int(steps), 4)
     guidance = 0.0 if _IS_TURBO else 7.5
+    w, h = _draw_size(req.width, req.height)
     kw: dict = {
         "prompt": req.prompt,
         "num_inference_steps": max(1, min(50, int(steps))),
         "guidance_scale": guidance,
-        "width": req.width,
-        "height": req.height,
+        "width": w,
+        "height": h,
     }
     if req.negative and not _IS_TURBO:
         kw["negative_prompt"] = req.negative
     if req.seed is not None:
         kw["generator"] = torch.Generator(device="cpu").manual_seed(int(req.seed))
     image = pipe(**kw).images[0]
+    if (w, h) != (req.width, req.height):     # enlarge to the asked-for size (cropping any sliver)
+        from PIL import Image, ImageOps
+        image = ImageOps.fit(image, (req.width, req.height),
+                             method=getattr(Image, "Resampling", Image).LANCZOS)
     if SAFETY:
         score = minor_score(image)
         if score >= MINOR_THRESHOLD:

@@ -4,6 +4,21 @@ LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod, reac
 Tailscale (pod node `lantern-pod` = 100.109.84.121; /etc/lantern.env OLLAMA_URL / RP_TTS_URL / RP_IMG_URL
 point at :11434 / :5005 / :5006 there), built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## Shipped 2026-12-29 — IMAGES THAT FOLLOW THE PROMPT (deploy: VPS pull + restart, then pod `restart sd`)
+After the repair, images worked but were "not very good" and ignored the prompt: every picture came out as an
+oil-painting flower field. SDXL-Turbo is trained at a fixed 512x512 (its model card says so); asked for 768x768,
+640x960, 960x640 (Images page) or 1024x576 (covers) it loses the layout and fills the frame with texture.
+- scripts/pod_sd_server.py: NATIVE = 512 for a Turbo model, else 1024 (LANTERN_SD_NATIVE overrides). A bigger
+  request is drawn at about NATIVE x NATIVE in the same shape (sides multiple of 32: 768x768 -> 512x512,
+  640x960 -> 416x640, 1024x576 -> 672x384) and enlarged with ImageOps.fit (Lanczos) to the asked-for size, before
+  the safety check. Turbo is capped at 4 steps (made for 1-4; the old "30" hint made it worse).
+- Images page: a prompt made only of style-button words gets "Describe what to draw first. The style buttons only
+  add a look." instead of a random picture (studioOnlyStyle); the Steps field hint is "auto".
+- Next step OFFERED to the owner: switch to Lykon/dreamshaper-xl-lightning (SDXL, 1024px, diffusers fp16 files,
+  openrail++; card: DPMSolverMultistepScheduler, 4 steps, CFG 2 -> negative prompts, incl. the safety negatives,
+  start working). SDXL-Turbo is under the Stability AI Community License: commercial use OK under $1M/yr revenue
+  but needs registration at stability.ai/community-license (LANTERN has paid Patreon tiers).
+
 ## Shipped 2026-12-29 — IMAGE ERRORS SAY WHY (deploy: VPS pull + restart, then pod `restart sd`)
 Owner hit "The image service didn't respond (Server error '500 Internal Server Error' for url
 'http://100.109.84.121:5006/generate'…)" on the Images page. The pod's 500 carried the reason in its body, but

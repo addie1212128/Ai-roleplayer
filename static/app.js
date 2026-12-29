@@ -7186,10 +7186,21 @@ function showAdvanced(force) {
   if (t) t.textContent = show ? "Advanced ▴" : "Advanced ▾";
 }
 
+// True when the prompt is nothing but style-button words: there's no subject,
+// so the model would draw something of its own choosing.
+function studioOnlyStyle(prompt) {
+  let rest = prompt;
+  document.querySelectorAll("#studio-presets [data-add]").forEach((c) => { rest = rest.split(c.dataset.add).join(" "); });
+  return !rest.replace(/[\s,.;:!]+/g, "");
+}
+
 async function studioGenerate() {
   if (studio.busy) return;
   const prompt = $("#studio-prompt").value.trim();
   if (!prompt) { $("#studio-prompt").focus(); showToast("Describe what you want to see."); return; }
+  if (studioOnlyStyle(prompt)) {
+    $("#studio-prompt").focus(); showToast("Describe what to draw first. The style buttons only add a look."); return;
+  }
   studio.busy = true;
   const btn = $("#studio-generate"); const old = btn.textContent;
   btn.disabled = true; btn.textContent = "✨ Generating…";
