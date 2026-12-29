@@ -7,8 +7,17 @@ point at :11434 / :5005 / :5006 there), built-in hub banner shipped, Syncthing v
 ## Shipped 2026-12-29 — IMAGE ERRORS SAY WHY (deploy: VPS pull + restart, then pod `restart sd`)
 Owner hit "The image service didn't respond (Server error '500 Internal Server Error' for url
 'http://100.109.84.121:5006/generate'…)" on the Images page. The pod's 500 carried the reason in its body, but
-images.generate() called raise_for_status() and dropped it, and the pod printed nothing for a 500. Cause still
-UNKNOWN until the owner runs the check below or retries after the deploy.
+images.generate() called raise_for_status() and dropped it, and the pod printed nothing for a 500.
+CAUSE (found once the reason showed): the cached model_index.json of stabilityai/sdxl-turbo on the /workspace
+volume (/workspace/lantern-sd-cache/hub/models--stabilityai--sdxl-turbo/snapshots/<rev>/) was not valid JSON,
+so every load failed. Manual fix given: rm -rf that models--stabilityai--sdxl-turbo folder and
+/root/lantern-sd/models/stabilityai--sdxl-turbo, then `bash /root/lantern-pod/pod_watchdog.sh restart sd`.
+Since then the server repairs this itself: before loading, _fetch() checks every cached file it reads (_intact:
+JSON parses, text has no NULs, a .safetensors header is whole and accounts for the file size) and downloads a
+damaged one again with hf_hub_download(revision=<snapshot hash>, force_download=True); _stage() drops a damaged
+local copy (even at the right size) so it's copied again. Still damaged after that: load the normal way, log why.
+GPU memory was fine (one python3 at ~2 GB of 48 GB). The watchdog must be run as `bash /root/lantern-pod/...`
+(its saved copy wasn't executable; it now chmods itself +x on start).
 - app/images.py: any non-2xx answer but 451 raises images.ServiceError(status, detail) with the pod's own reason.
   main._pod_error shows it to the operator ("The image service ran into a problem: …"); testers keep the plain
   words (never the reason or the pod address). The plain-words outage lines are now in the i18n catalogs.

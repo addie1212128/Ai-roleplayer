@@ -5278,8 +5278,81 @@ def _image_pod_checks():
         pss._load_pipe = lambda: pipe
         gen()
         check("image pod: ...until it loads", health().get("load_error") is None)
+        _image_pod_repair_checks(pss, quiet, out)
     finally:
         sys.modules.pop("pod_sd_server_test", None)
+
+
+def _image_pod_repair_checks(pss, quiet, out):
+    """Damaged model files on the pod's volume: checked before loading, downloaded again."""
+    import shutil
+    import types
+
+    def safetensors(tensors):      # a tiny but valid .safetensors file
+        header, off, buf = {}, 0, b""
+        for name, raw in tensors.items():
+            header[name] = {"dtype": "U8", "shape": [len(raw)], "data_offsets": [off, off + len(raw)]}
+            off, buf = off + len(raw), buf + raw
+        h = json.dumps(header).encode()
+        return len(h).to_bytes(8, "little") + h + buf
+    vae = "vae/diffusion_pytorch_model.fp16.safetensors"
+    good = {
+        "model_index.json": b'{"_class_name": "StableDiffusionXLPipeline"}',
+        "unet/config.json": b'{"sample_size": 64}',
+        "unet/diffusion_pytorch_model.fp16.safetensors": safetensors({"w": b"\x01\x02\x03\x04"}),
+        "tokenizer/merges.txt": b"#version: 0.2\na b\n",
+        vae: safetensors({"v": b"\x05" * 16}),
+    }
+    damaged = {"model_index.json": b"\x00" * len(good["model_index.json"]),   # zeros, at the right size
+               vae: good[vae][:-5]}                                           # cut short
+    root = Path(tempfile.mkdtemp())
+    snap = root / "hub" / "models--x--y" / "snapshots" / "abc123"
+    for rel, data in good.items():
+        (snap / rel).parent.mkdir(parents=True, exist_ok=True)
+        (snap / rel).write_bytes(damaged.get(rel, data))
+    local = root / "local"
+    (local / "x--y").mkdir(parents=True)
+    (local / "x--y" / "model_index.json").write_bytes(damaged["model_index.json"])   # copied earlier, damaged
+    calls, redownload = [], {}
+    hub = types.ModuleType("huggingface_hub")
+
+    def snapshot_download(repo_id, allow_patterns=None, **kw):
+        return str(snap)
+
+    def hf_hub_download(repo_id, filename, revision=None, force_download=False, **kw):
+        calls.append((repo_id, filename, revision, force_download))
+        (snap / filename).write_bytes(redownload.get(filename, good[filename]))
+        return str(snap / filename)
+    hub.snapshot_download, hub.hf_hub_download = snapshot_download, hf_hub_download
+    saved = (sys.modules.get("huggingface_hub"), pss.LOCAL_DIR, pss.STAGE, pss._HEADROOM)
+    sys.modules["huggingface_hub"] = hub
+    pss.LOCAL_DIR, pss.STAGE, pss._HEADROOM = str(local), True, 0
+    try:
+        check("image pod: a config of zeros, or a weights file cut short, isn't intact",
+              not pss._intact(snap / "model_index.json") and not pss._intact(snap / vae))
+        check("image pod: good configs, text and weights are",
+              all(pss._intact(snap / rel) for rel in good if rel not in damaged))
+        got = quiet(pss._stage, "x/y", pss._PIPE_FILES)
+        check("image pod: damaged files are downloaded again, for the same model version",
+              sorted(c[1] for c in calls) == ["model_index.json", vae]
+              and all(c[0] == "x/y" and c[2] == "abc123" and c[3] is True for c in calls), str(calls))
+        check("image pod: ...and the local copy is whole again, even where a damaged file had the right size",
+              got == str(local / "x--y") and all((local / "x--y" / rel).read_bytes() == d for rel, d in good.items()),
+              str(got))
+        (snap / "unet/config.json").write_bytes(b"")
+        redownload["unet/config.json"] = b"not json"
+        calls.clear()
+        got = quiet(pss._stage, "x/y", pss._PIPE_FILES)
+        check("image pod: a file still damaged after downloading again: load the normal way, and the log says why",
+              got is None and "still damaged" in out.getvalue() and calls == [("x/y", "unet/config.json", "abc123", True)],
+              str(got))
+    finally:
+        if saved[0] is None:
+            sys.modules.pop("huggingface_hub", None)
+        else:
+            sys.modules["huggingface_hub"] = saved[0]
+        pss.LOCAL_DIR, pss.STAGE, pss._HEADROOM = saved[1], saved[2], saved[3]
+        shutil.rmtree(root, ignore_errors=True)
 
 
 def test_image_errors():

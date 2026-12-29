@@ -36,6 +36,14 @@ Fast start-up:
     the container is reset by a pod restart. Any problem with the copy (no room,
     an error) falls back to loading from the cache as before.
 
+Damaged files:
+    Before loading, every model file it reads is checked: configs must be JSON,
+    text must be text, and a weights file's header must be whole and match its
+    size. A network volume can hand back a damaged file (zeros, or cut short,
+    after a pod stopped mid-write), and one bad config stops every load. A
+    damaged file is downloaded again for the same model version, and a damaged
+    local copy is copied again.
+
 Output safety check (LANTERN's safety floor — on by default):
     Every finished image is scored by a CLIP zero-shot check for "shows a
     minor" before it leaves the pod. At or above the threshold the image is
@@ -59,6 +67,7 @@ from __future__ import annotations
 import asyncio
 import gc
 import io
+import json
 import os
 import shutil
 import threading
@@ -195,25 +204,84 @@ def _mirror(src: Path, files: dict, dst: Path, workers: int = STAGE_WORKERS) -> 
     return total
 
 
-def _stage(repo_id: str, patterns: list) -> "str | None":
-    """A folder on the local disk holding `repo_id`'s files that match
-    `patterns`, fetched into the persistent cache first if they aren't there.
-    None means "load the normal way": the copy is switched off, there isn't
-    room for it, or anything at all went wrong."""
-    if not STAGE:
-        return None
+def _intact(path: Path) -> bool:
+    """Does this model file read back as what it claims to be? A config must be
+    JSON, text must be text, and a .safetensors file's header must be whole and
+    account for exactly the file's size (only the header is read, not the
+    weights). Catches zeros, empty files and files cut short."""
     try:
-        from huggingface_hub import snapshot_download
-        src = Path(snapshot_download(repo_id, allow_patterns=patterns))
-        files = {}
+        name = path.name
+        if name.endswith(".json"):
+            json.loads(path.read_text(encoding="utf-8"))
+        elif name.endswith(".txt"):
+            data = path.read_bytes()
+            data.decode("utf-8")
+            if b"\x00" in data:
+                return False
+        elif name.endswith(".safetensors"):
+            size = path.stat().st_size
+            with open(path, "rb") as f:
+                head = f.read(8)
+                n = int.from_bytes(head, "little") if len(head) == 8 else 0
+                if n < 2 or 8 + n > size:
+                    return False
+                header = json.loads(f.read(n).decode("utf-8"))
+            ends = [v["data_offsets"][1] for k, v in header.items() if k != "__metadata__"]
+            if 8 + n + max(ends, default=0) != size:
+                return False
+        return True
+    except Exception:
+        return False
+
+
+def _fetch(repo_id: str, patterns: list) -> "tuple[Path, dict]":
+    """The cached snapshot of `repo_id` and its files matching `patterns`
+    ({path: size}): downloaded first if missing, and any file that isn't intact
+    downloaded again for that same snapshot."""
+    from huggingface_hub import hf_hub_download, snapshot_download
+    src = Path(snapshot_download(repo_id, allow_patterns=patterns))
+
+    def listing() -> dict:
+        out = {}
         for p in src.rglob("*"):
             rel = p.relative_to(src).as_posix()
             if p.is_file() and any(fnmatch(rel, pat) for pat in patterns):
-                files[rel] = p.stat().st_size
+                out[rel] = p.stat().st_size
+        return out
+    files = listing()
+    bad = [rel for rel in sorted(files) if not _intact(src / rel)]
+    if bad:
+        for rel in bad:
+            print(f"[lantern-sd] {repo_id}: {rel} is damaged in the cache; downloading it again", flush=True)
+            hf_hub_download(repo_id, rel, revision=src.name, force_download=True)
+        still = [rel for rel in bad if not _intact(src / rel)]
+        if still:
+            raise OSError(f"{repo_id}: still damaged after downloading again: {', '.join(still)}")
+        print(f"[lantern-sd] {repo_id}: repaired {len(bad)} file(s)", flush=True)
+        files = listing()
+    return src, files
+
+
+def _stage(repo_id: str, patterns: list) -> "str | None":
+    """A folder on the local disk holding `repo_id`'s files that match
+    `patterns`, fetched into the persistent cache first if they aren't there
+    (and repaired there if damaged). None means "load the normal way": the copy
+    is switched off, there isn't room for it, or anything at all went wrong."""
+    try:
+        src, files = _fetch(repo_id, patterns)
+    except Exception as e:
+        print(f"[lantern-sd] couldn't check {repo_id} in the cache ({e}); loading it the normal way")
+        return None
+    if not STAGE:
+        return None
+    try:
         if not any(rel.endswith(".safetensors") for rel in files):
             return None
         dst = Path(LOCAL_DIR) / repo_id.replace("/", "--")
         dst.mkdir(parents=True, exist_ok=True)
+        for rel in files:     # a damaged local copy (even at the right size) is copied again
+            if (dst / rel).is_file() and not _intact(dst / rel):
+                (dst / rel).unlink()
         need = sum(size for rel, size in files.items()
                    if not ((dst / rel).is_file() and (dst / rel).stat().st_size == size))
         if need:
