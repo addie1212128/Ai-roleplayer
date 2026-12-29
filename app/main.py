@@ -36,7 +36,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 
-from . import auth, cardstats, cards, chapters, checkins, context, creator, houseart, images, importers, languages, llm, memory, objectives, rag, recall, relationship, rulecards, safety, sharing, social, starters, storage, tts, userprefs, vault, webpush, worldvault
+from . import auth, cardstats, cards, chapters, checkins, context, creator, houseart, images, importers, languages, llm, mailer, memory, objectives, rag, recall, relationship, rulecards, safety, sharing, social, starters, storage, tts, userprefs, vault, webpush, worldvault
 from .samplers import DEFAULTS, build_options, pick_sampler_fields, preset_for
 
 # If the server ever freezes, `kill -USR1 <pid>` writes every thread's stack to the
@@ -285,6 +285,11 @@ class ContactReq(BaseModel):
     topic: str = ""         # optional — bug / idea / help / other
     message: str = ""       # required
     hp: str = ""            # honeypot: real people leave this blank; bots fill it
+
+
+class AdminReplyReq(BaseModel):
+    subject: str = ""
+    message: str = ""
 
 
 class TakedownReq(BaseModel):
@@ -1301,7 +1306,7 @@ async def api_admin_contacts(request: Request):
     _require_admin(request)
     msgs = sorted(storage.account_list("contacts"),
                   key=lambda m: m.get("created", 0), reverse=True)
-    return {"messages": msgs, "unread": sum(1 for m in msgs if not m.get("read"))}
+    return {"messages": msgs, "unread": sum(1 for m in msgs if not m.get("read")), "mail": mailer.status()}
 
 
 @app.post("/api/admin/contacts/{mid}/read")
@@ -1321,6 +1326,46 @@ async def api_admin_contact_delete(mid: str, request: Request):
     if not storage.account_delete("contacts", mid):
         raise HTTPException(404, "Message not found.")
     return {"ok": True}
+
+
+async def _email_reply(admin: dict, to: str, to_name: str, subject: str, message: str,
+                       original: str, original_who: str, original_when) -> dict:
+    """Send the admin's reply (to the address on the record being answered, never one
+    typed in) and say what was sent. Raises HTTPException with the reason."""
+    if not mailer.valid_address(to):
+        raise HTTPException(400, "There's no email address to reply to.")
+    if not mailer.configured():
+        raise HTTPException(503, mailer.SETUP_HINT)
+    try:
+        msg = mailer.build(to, to_name, subject, message, original=original,
+                           original_who=original_who, original_when=original_when)
+    except mailer.MailError as e:
+        raise HTTPException(400, str(e))
+    try:
+        await asyncio.to_thread(mailer.send, msg)
+    except mailer.MailError as e:
+        raise HTTPException(502, str(e))
+    return {"at": time.time(), "by": admin.get("username") or "admin", "to": to,
+            "subject": str(msg["Subject"]), "message": (message or "").strip()}
+
+
+@app.post("/api/admin/contacts/{mid}/reply")
+async def api_admin_contact_reply(mid: str, req: AdminReplyReq, request: Request):
+    """Email a reply to whoever sent this contact message, with their message quoted,
+    and keep a copy on the message (admin only)."""
+    admin = _require_admin(request)
+    m = storage.account_get("contacts", mid)
+    if not m:
+        raise HTTPException(404, "Message not found.")
+    reply = await _email_reply(admin, (m.get("email") or "").strip(), m.get("name") or "",
+                               req.subject or f"Re: LANTERN — {m.get('topic') or 'your message'}",
+                               req.message, m.get("message") or "", m.get("name") or "", m.get("created"))
+    fresh = storage.account_get("contacts", mid)     # re-read: sending takes a moment
+    if fresh:
+        fresh.setdefault("replies", []).append(reply)
+        fresh["read"] = True
+        storage.account_save("contacts", mid, fresh)
+    return {"ok": True, "reply": reply}
 
 
 # --- safety floor: the admin Safety queue --------------------------------------
@@ -1371,6 +1416,7 @@ async def api_admin_safety(request: Request):
             "problem_at": None if pod.get("load_error") else (pod.get("last_error") or {}).get("at"),
         },
         "blocklist": safety.blocklist_path().exists(),
+        "mail": mailer.status(),
     }
 
 
@@ -1451,6 +1497,25 @@ async def api_admin_takedown_status(tid: str, req: TakedownStatusReq, request: R
                             f"marked {req.status}" + (f": {note}" if note else ""))
     safety.save_takedown(doc)
     return {"ok": True, "request": doc}
+
+
+@app.post("/api/admin/takedowns/{tid}/reply")
+async def api_admin_takedown_reply(tid: str, req: AdminReplyReq, request: Request):
+    """Email the person who sent a removal request (the address in its contact field),
+    with their request quoted, and log it on the request (admin only)."""
+    admin = _require_admin(request)
+    doc = safety.get_takedown(tid)
+    if not doc:
+        raise HTTPException(404, "Request not found.")
+    asked = "\n".join(x for x in (doc.get("location") or "", doc.get("details") or "") if x.strip())
+    reply = await _email_reply(admin, mailer.find_address(doc.get("contact") or ""), doc.get("name") or "",
+                               req.subject or f"LANTERN — your removal request {tid}",
+                               req.message, asked, doc.get("name") or "", doc.get("created"))
+    fresh = safety.get_takedown(tid) or doc
+    fresh.setdefault("replies", []).append(reply)
+    safety.add_takedown_log(fresh, reply["by"], f"emailed the requester: {reply['subject']}")
+    safety.save_takedown(fresh)
+    return {"ok": True, "reply": reply, "request": fresh}
 
 
 @app.get("/api/presets")

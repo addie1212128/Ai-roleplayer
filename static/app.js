@@ -95,6 +95,8 @@ const api = {
   adminContacts: () => jget("/api/admin/contacts"),
   markContactRead: (id) => jsend(`/api/admin/contacts/${encodeURIComponent(id)}/read`, "POST"),
   deleteContact: (id) => jsend(`/api/admin/contacts/${encodeURIComponent(id)}`, "DELETE"),
+  replyContact: (id, body) => jsend(`/api/admin/contacts/${encodeURIComponent(id)}/reply`, "POST", body),
+  replyTakedown: (id, body) => jsend(`/api/admin/takedowns/${encodeURIComponent(id)}/reply`, "POST", body),
   adminShare: () => jget("/api/admin/share"),
   adminShareHide: (id) => jsend(`/api/admin/share/${encodeURIComponent(id)}/hide`, "POST"),
   // profiles & social (account page)
@@ -8702,10 +8704,13 @@ async function renderAdminSafety() {
       } else {
         mk("↺", "Reopen", async () => { try { await api.takedownStatus(t.id, "open", ""); await renderAdminSafety(); } catch (e) { showToast("⚠️ " + e.message); } });
       }
-      if (t.contact && /@/.test(t.contact)) {
-        mk("✉", "Email the requester", () => {
-          window.location.href = "mailto:" + encodeURIComponent(t.contact) + "?subject=" + encodeURIComponent("LANTERN — your removal request " + t.id);
-        });
+      const addr = ((t.contact || "").match(_EMAIL_IN_TEXT) || [])[0];
+      if (addr) {
+        mk("✉", "Email the requester", () => openAdminReply(box, {
+          to: addr, name: t.name, subject: "LANTERN — your removal request " + t.id, mail: s.mail,
+          send: (subject, message) => api.replyTakedown(t.id, { subject, message }),
+          done: renderAdminSafety,
+        }));
       }
       row.appendChild(acts);
       box.appendChild(row);
@@ -8957,6 +8962,77 @@ async function renderAdminInvites() {
   } catch (e) { box.textContent = "⚠️ " + e.message; }
 }
 
+// ---------- replying by email (Admin › Messages and removal requests) ----------
+// The server sends the reply from the mail account set up on it (docs/EMAIL.md),
+// and only ever to the address on the message being answered. Until that's set
+// up, "Open in Gmail" opens the same reply in Gmail instead.
+const _EMAIL_IN_TEXT = /[^@\s<>(),;:"[\]\\]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
+
+function gmailComposeUrl(to, subject, body) {
+  return "https://mail.google.com/mail/?view=cm&fs=1&to=" + encodeURIComponent(to) +
+    "&su=" + encodeURIComponent(subject) + "&body=" + encodeURIComponent(body);
+}
+
+// o: { to, name, subject, mail: {configured, from}, send(subject, message), done() }
+function openAdminReply(after, o) {
+  document.querySelectorAll(".reply-box").forEach((b) => b.remove());
+  const box = document.createElement("div");
+  box.className = "reply-box";
+  box.setAttribute("role", "group");
+  box.setAttribute("aria-label", "Reply by email");
+  box.innerHTML =
+    `<div class="reply-head"><b>Reply by email</b> <span class="reply-to"></span></div>` +
+    `<label class="reply-field"><span>Subject</span><input class="reply-subject" type="text" maxlength="200" /></label>` +
+    `<label class="reply-field"><span>Message</span><textarea class="reply-text" rows="7" maxlength="10000"></textarea></label>` +
+    `<div class="reply-note"></div>` +
+    `<div class="reply-acts"><button type="button" class="primary reply-send">Send</button>` +
+    `<a class="reply-gmail hidden" target="_blank" rel="noopener">Open in Gmail ↗</a>` +
+    `<button type="button" class="ghost reply-cancel">Cancel</button></div>`;
+  const subj = box.querySelector(".reply-subject"), ta = box.querySelector(".reply-text");
+  const note = box.querySelector(".reply-note"), send = box.querySelector(".reply-send");
+  const gmail = box.querySelector(".reply-gmail");
+  box.querySelector(".reply-to").textContent = "to " + (o.name ? `${o.name} <${o.to}>` : o.to);
+  const first = (o.name || "").trim().split(/\s+/)[0];
+  const greeting = first ? `Hi ${first},\n\n` : "Hi,\n\n";
+  subj.value = o.subject;
+  ta.value = greeting;
+  const mail = o.mail || {};
+  const syncGmail = () => { gmail.href = gmailComposeUrl(o.to, subj.value, ta.value); };
+  if (mail.configured) {
+    note.textContent = `Sends from ${mail.from}, with their message quoted underneath.`;
+  } else {
+    note.textContent = "Email isn't set up on the server yet, so Send can't work. Use Open in Gmail for now; " +
+      "the steps to send from here are in docs/EMAIL.md.";
+    send.disabled = true;
+    gmail.classList.remove("hidden");
+    syncGmail();
+    subj.oninput = syncGmail; ta.oninput = syncGmail;
+  }
+  const close = () => box.remove();
+  box.querySelector(".reply-cancel").onclick = close;
+  send.onclick = async () => {
+    const message = ta.value.trim();
+    if (!message || message === greeting.trim()) { note.textContent = "Write your reply first."; ta.focus(); return; }
+    send.disabled = true; send.textContent = "Sending…";
+    try {
+      await o.send(subj.value.trim(), message);
+      close();
+      showToast("✉️ Reply sent to " + (o.name || o.to));
+      if (o.done) await o.done();
+    } catch (e) {
+      note.textContent = "⚠️ " + e.message;
+      send.disabled = false; send.textContent = "Send";
+    }
+  };
+  box.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { e.stopPropagation(); close(); }
+    else if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !send.disabled) { e.preventDefault(); send.click(); }
+  });
+  after.insertAdjacentElement("afterend", box);
+  box.scrollIntoView({ block: "nearest" });
+  ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+}
+
 async function renderAdminContacts() {
   const box = $("#admin-messages"); const head = $("#admin-messages-head");
   box.textContent = "Loading…";
@@ -8971,11 +9047,15 @@ async function renderAdminContacts() {
       const when = m.created ? new Date(m.created * 1000).toLocaleString() : "";
       const who = [m.name, m.email].filter(Boolean).map(escapeHtml).join(" · ")
         || (m.from_user ? "@" + escapeHtml(m.from_user) : "anonymous");
+      const replies = (m.replies || []).map((r) =>
+        `<div class="admin-reply"><span class="admin-row-sub">↩ You replied · ${escapeHtml(new Date(r.at * 1000).toLocaleString())}</span>` +
+        `<div class="admin-msg-body">${escapeHtml(r.message || "")}</div></div>`).join("");
       row.innerHTML =
         `<div class="admin-row-main"><b>${escapeHtml(m.topic || "Message")}</b>` +
         (m.read ? "" : ' <span class="tag warn">new</span>') +
+        ((m.replies || []).length ? ' <span class="tag">replied</span>' : "") +
         `<div class="admin-row-sub">${who}${when ? " · " + escapeHtml(when) : ""}</div>` +
-        `<div class="admin-msg-body">${escapeHtml(m.message || "")}</div></div>`;
+        `<div class="admin-msg-body">${escapeHtml(m.message || "")}</div>${replies}</div>`;
       const acts = document.createElement("div"); acts.className = "admin-row-acts";
       if (!m.read) {
         const rd = document.createElement("button");
@@ -8986,10 +9066,11 @@ async function renderAdminContacts() {
       if (m.email) {
         const rep = document.createElement("button");
         rep.className = "mini"; rep.textContent = "✉"; rep.title = "Reply by email";
-        rep.onclick = () => {
-          window.location.href = "mailto:" + encodeURIComponent(m.email) +
-            "?subject=" + encodeURIComponent("Re: LANTERN — " + (m.topic || "your message"));
-        };
+        rep.onclick = () => openAdminReply(box, {
+          to: m.email, name: m.name, subject: "Re: LANTERN — " + (m.topic || "your message"), mail: res.mail,
+          send: (subject, message) => api.replyContact(m.id, { subject, message }),
+          done: renderAdminContacts,
+        });
         acts.appendChild(rep);
       }
       const del = document.createElement("button");

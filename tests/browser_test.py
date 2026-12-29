@@ -1277,9 +1277,118 @@ def main():
         ctx_es.close()
 
         page.screenshot(path=str(TMP / "ui.png"), full_page=True)
+        page.close()      # signed-in pages next: the single-user page's polls would start failing
+        _admin_reply_checks(browser, base)
         browser.close()
 
     check("UI: no JS console errors", not errors, str(errors))
+
+
+def _admin_reply_checks(browser, base):
+    """Admin › Messages and the full inbox: Reply opens a form that emails the reply
+    (a stand-in mail server stands in for the real one)."""
+    import smtplib
+    from app import auth
+    sent = []
+
+    class FakeSMTP:
+        def __init__(self, host, port, timeout=None):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def starttls(self, context=None):
+            pass
+
+        def login(self, user, password):
+            pass
+
+        def send_message(self, msg):
+            sent.append(msg)
+    keys = ("LANTERN_ACCOUNTS", "LANTERN_SMTP_HOST", "LANTERN_SMTP_USER", "LANTERN_SMTP_PASSWORD", "LANTERN_MAIL_FROM")
+    saved_env, real_smtp = {k: os.environ.get(k) for k in keys}, smtplib.SMTP
+    for k in keys:
+        os.environ.pop(k, None)
+    uid = storage.new_id()
+    salt, ph = auth.hash_password("pw-boss-123")
+    storage.account_save("users", uid, {"id": uid, "username": "boss", "salt": salt, "password_hash": ph,
+                                        "role": "admin", "content_allowed": True, "suspended": False,
+                                        "created": time.time()})
+    cid = storage.new_id()
+    storage.account_save("contacts", cid, {"id": cid, "name": "Tess Reader", "email": "tess@example.com",
+                                           "topic": "Bug report", "message": "The Worlds box won't scroll.",
+                                           "created": time.time(), "read": False})
+    os.environ["LANTERN_ACCOUNTS"] = "1"
+    ctx = browser.new_context(viewport={"width": 1280, "height": 900})
+    pg = ctx.new_page()
+    page_errors = []
+    pg.on("pageerror", lambda e: page_errors.append(str(e)))
+    try:
+        pg.goto(base)
+        pg.wait_for_selector("#auth-user", state="visible", timeout=8000)
+        pg.fill("#auth-user", "boss")
+        pg.fill("#auth-pass", "pw-boss-123")
+        pg.click("#auth-submit")
+        pg.wait_for_function("typeof state !== 'undefined' && state.me && state.me.role === 'admin'", timeout=8000)
+        pg.wait_for_timeout(600)
+        if pg.locator("#welcome-modal:not(.hidden)").count():
+            pg.click("#welcome-close")
+        pg.evaluate("openAdmin()")
+        row = pg.locator("#admin-messages .admin-row", has_text="Worlds box")
+        row.wait_for(timeout=8000)
+        row.locator('button[title="Reply by email"]').click()
+        pg.wait_for_selector(".reply-box", timeout=3000)
+        gmail = pg.get_attribute(".reply-box .reply-gmail", "href") or ""
+        check("UI: admin: Reply opens a reply form (to, subject, a greeting), not a mail app",
+              "tess@example.com" in pg.inner_text(".reply-box .reply-to")
+              and pg.input_value(".reply-box .reply-subject") == "Re: LANTERN — Bug report"
+              and pg.input_value(".reply-box .reply-text").startswith("Hi Tess,"))
+        check("UI: admin: until email is set up it says so, and offers the same reply in Gmail",
+              pg.locator(".reply-box .reply-send").is_disabled() and "isn't set up" in pg.inner_text(".reply-box .reply-note")
+              and gmail.startswith("https://mail.google.com/") and "tess%40example.com" in gmail, gmail)
+        pg.click(".reply-box .reply-cancel")
+        smtplib.SMTP = FakeSMTP
+        os.environ.update(LANTERN_SMTP_HOST="smtp.test", LANTERN_SMTP_USER="lantern@example.com",
+                          LANTERN_SMTP_PASSWORD="not-a-real-password")
+        pg.evaluate("renderAdminContacts()")
+        pg.wait_for_timeout(500)
+        pg.locator("#admin-messages .admin-row", has_text="Worlds box").locator('button[title="Reply by email"]').click()
+        pg.wait_for_selector(".reply-box .reply-send:not([disabled])", timeout=3000)
+        check("UI: admin: with email set up, it says where it sends from",
+              "lantern@example.com" in pg.inner_text(".reply-box .reply-note"))
+        pg.fill(".reply-box .reply-text", "Hi Tess,\n\nFixed it, thanks for telling us!")
+        pg.click(".reply-box .reply-send")
+        pg.wait_for_function("document.querySelector('#toast').innerText.includes('Reply sent')", timeout=8000)
+        check("UI: admin: Send emails the reply to whoever wrote",
+              len(sent) == 1 and sent[0]["To"] == "Tess Reader <tess@example.com>"
+              and "Fixed it, thanks for telling us!" in sent[0].get_content(), str(sent[0] if sent else ""))
+        pg.wait_for_selector("#admin-messages .admin-reply", timeout=5000)
+        check("UI: admin: the message shows the reply you sent",
+              "Fixed it, thanks for telling us!" in pg.inner_text("#admin-messages"))
+
+        pg.goto(base + "/inbox")
+        card = pg.locator(".msg", has_text="Worlds box")
+        card.wait_for(timeout=8000)
+        card.locator("button", has_text="Reply").click()
+        pg.wait_for_selector(".reply-box textarea", timeout=3000)
+        pg.fill(".reply-box textarea", "Hi Tess,\n\nOne more thing: it's live now.")
+        pg.click(".reply-box button.send")
+        pg.wait_for_function("document.querySelectorAll('.reply-sent').length >= 2", timeout=8000)
+        check("UI: inbox page: Reply sends from there too, and shows both replies",
+              len(sent) == 2 and "it's live now." in sent[1].get_content())
+        check("UI: admin pages: no page errors", not page_errors, str(page_errors[:3]))
+    finally:
+        smtplib.SMTP = real_smtp
+        for k, v in saved_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        ctx.close()
     print()
     if FAILED:
         print(f"❌ {len(FAILED)} UI check(s) failed: {FAILED}")

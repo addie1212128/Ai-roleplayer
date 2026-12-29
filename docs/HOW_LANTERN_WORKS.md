@@ -248,7 +248,7 @@ All of this runs on LANTERN's own hardware: none of it goes to an outside servic
   characters, pictures, voices and memories are kept apart from everyone else's.
 - **The Admin dashboard** (Admin in the sidebar, for the owner): **Safety** (age
   reviews, refused image requests, takedown requests), **Testers** (approve explicit
-  stories, suspend, reset a password), **Invite codes**, **Messages**, **Shared cards**
+  stories, suspend, reset a password), **Invite codes**, **Messages** (reply by email), **Shared cards**
   from the Community, and **User reports**.
 - When something breaks, testers see plain words; the admin sees what to fix.
 

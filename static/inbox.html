@@ -86,6 +86,23 @@
     .msg-acts button:hover{color:var(--text); border-color:var(--accent)}
     .msg-acts button.del:hover{color:#fff; background:var(--danger); border-color:var(--danger)}
     .empty{color:var(--muted); text-align:center; padding:34px 16px; border:1px dashed var(--border); border-radius:12px}
+    /* replying by email */
+    .reply-box{margin-top:12px; padding:12px; display:flex; flex-direction:column; gap:8px;
+      background:var(--panel-2); border:1px solid var(--accent); border-radius:10px}
+    .reply-head{font-size:14px} .reply-to{color:var(--muted); font-size:13px; overflow-wrap:anywhere}
+    .reply-box label{display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--muted)}
+    .reply-box input,.reply-box textarea{width:100%; font:inherit; font-size:15px; color:var(--text); background:var(--panel);
+      border:1px solid var(--border); border-radius:8px; padding:8px 10px}
+    .reply-box input:focus,.reply-box textarea:focus{outline:none; border-color:var(--accent)}
+    .reply-box textarea{min-height:150px; resize:vertical; line-height:1.45}
+    .reply-note{font-size:13px; color:var(--muted)}
+    .reply-acts{display:flex; gap:8px; align-items:center; flex-wrap:wrap}
+    .reply-acts button{cursor:pointer; background:var(--panel); border:1px solid var(--border); color:var(--text);
+      border-radius:8px; padding:6px 13px; font-size:14px; font-family:inherit}
+    .reply-acts button.send{background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600}
+    .reply-acts button:disabled{opacity:.55; cursor:not-allowed}
+    .reply-sent{margin-top:10px; padding-left:10px; border-left:2px solid var(--accent)}
+    .reply-sent .when{color:var(--muted); font-size:12.5px}
     .notice{background:color-mix(in srgb,var(--gold) 10%,var(--panel)); border:1px solid color-mix(in srgb,var(--gold) 45%,var(--border));
       border-radius:12px; padding:16px 18px; color:var(--text)}
     .notice h2{margin:0 0 6px; font-size:17px}
@@ -165,6 +182,7 @@
           if (!r.ok) throw new Error("Couldn't load messages (" + r.status + ").");
           var data = await r.json();
           state.msgs = (data.messages || []);
+          state.mail = data.mail || {};
           $("#auth-notice").classList.add("hidden");
           $("#loading").classList.add("hidden");
           $("#inbox").classList.remove("hidden");
@@ -233,6 +251,19 @@
         body.textContent = m.message || "";
         el.appendChild(body);
 
+        (m.replies || []).forEach(function (r) {
+          var sent = document.createElement("div");
+          sent.className = "reply-sent";
+          var when = document.createElement("div");
+          when.className = "when";
+          when.textContent = "↩ You replied · " + new Date(r.at * 1000).toLocaleString();
+          var text = document.createElement("div");
+          text.className = "msg-body";
+          text.textContent = r.message || "";
+          sent.appendChild(when); sent.appendChild(text);
+          el.appendChild(sent);
+        });
+
         var acts = document.createElement("div");
         acts.className = "msg-acts";
 
@@ -244,11 +275,8 @@
         }
         if (m.email) {
           var rep = document.createElement("button");
-          rep.innerHTML = "✉ Reply";
-          rep.onclick = function () {
-            window.location.href = "mailto:" + encodeURIComponent(m.email) +
-              "?subject=" + encodeURIComponent("Re: LANTERN — " + (m.topic || "your message"));
-          };
+          rep.innerHTML = (m.replies || []).length ? "✉ Reply again" : "✉ Reply";
+          rep.onclick = function () { openReply(el, m); };
           acts.appendChild(rep);
         }
         var del = document.createElement("button");
@@ -262,6 +290,86 @@
 
         el.appendChild(acts);
         return el;
+      }
+
+      // Replying by email: the server sends it from the mail account set up on it
+      // (docs/EMAIL.md), only to the address on the message. Until that's set up,
+      // "Open in Gmail" opens the same reply in Gmail instead.
+      function gmailUrl(to, subject, body) {
+        return "https://mail.google.com/mail/?view=cm&fs=1&to=" + encodeURIComponent(to) +
+          "&su=" + encodeURIComponent(subject) + "&body=" + encodeURIComponent(body);
+      }
+
+      function make(tag, cls, text) {
+        var n = document.createElement(tag);
+        if (cls) n.className = cls;
+        if (text != null) n.textContent = text;
+        return n;
+      }
+
+      function openReply(el, m) {
+        var open = document.querySelector(".reply-box");
+        if (open) { var same = open.parentNode === el; open.remove(); if (same) return; }
+        var mail = state.mail || {};
+        var box = make("div", "reply-box");
+        box.setAttribute("role", "group");
+        box.setAttribute("aria-label", "Reply by email");
+        var head = make("div", "reply-head");
+        head.appendChild(make("b", "", "Reply by email "));
+        head.appendChild(make("span", "reply-to", "to " + (m.name ? m.name + " <" + m.email + ">" : m.email)));
+        var subjL = make("label"); subjL.appendChild(make("span", "", "Subject"));
+        var subj = make("input"); subj.type = "text"; subj.maxLength = 200;
+        subj.value = "Re: LANTERN — " + (m.topic || "your message");
+        subjL.appendChild(subj);
+        var msgL = make("label"); msgL.appendChild(make("span", "", "Message"));
+        var ta = make("textarea"); ta.maxLength = 10000; ta.rows = 8;
+        var first = (m.name || "").trim().split(/\s+/)[0];
+        var greeting = first ? "Hi " + first + ",\n\n" : "Hi,\n\n";
+        ta.value = greeting;
+        msgL.appendChild(ta);
+        var note = make("div", "reply-note");
+        var acts = make("div", "reply-acts");
+        var send = make("button", "send", "Send"); send.type = "button";
+        var gmail = make("a", "", "Open in Gmail ↗"); gmail.target = "_blank"; gmail.rel = "noopener";
+        var cancel = make("button", "", "Cancel"); cancel.type = "button";
+        acts.appendChild(send);
+        function syncGmail() { gmail.href = gmailUrl(m.email, subj.value, ta.value); }
+        if (mail.configured) {
+          note.textContent = "Sends from " + mail.from + ", with their message quoted underneath.";
+        } else {
+          note.textContent = "Email isn't set up on the server yet, so Send can't work. Use Open in Gmail for now; " +
+            "the steps to send from here are in docs/EMAIL.md.";
+          send.disabled = true;
+          syncGmail(); subj.oninput = syncGmail; ta.oninput = syncGmail;
+          acts.appendChild(gmail);
+        }
+        acts.appendChild(cancel);
+        cancel.onclick = function () { box.remove(); };
+        send.onclick = async function () {
+          var message = ta.value.trim();
+          if (!message || message === greeting.trim()) { note.textContent = "Write your reply first."; ta.focus(); return; }
+          send.disabled = true; send.textContent = "Sending…";
+          try {
+            var r = await fetch("/api/admin/contacts/" + encodeURIComponent(m.id) + "/reply", {
+              method: "POST", headers: { "Content-Type": "application/json", "Accept": "application/json" },
+              body: JSON.stringify({ subject: subj.value.trim(), message: message })
+            });
+            var data = await r.json().catch(function () { return {}; });
+            if (!r.ok) throw new Error(data.detail || ("Couldn't send (" + r.status + ")."));
+            await load();
+          } catch (e) {
+            note.textContent = "⚠️ " + e.message;
+            send.disabled = false; send.textContent = "Send";
+          }
+        };
+        box.addEventListener("keydown", function (e) {
+          if (e.key === "Escape") box.remove();
+          else if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !send.disabled) { e.preventDefault(); send.click(); }
+        });
+        box.appendChild(head); box.appendChild(subjL); box.appendChild(msgL); box.appendChild(note); box.appendChild(acts);
+        el.appendChild(box);
+        box.scrollIntoView({ block: "nearest" });
+        ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
       }
 
       async function act(url, method) {

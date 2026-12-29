@@ -634,6 +634,21 @@ body {
 .admin-row-main b { font-size: 14px; }
 .admin-row-sub { color: var(--muted); font-size: 12px; }
 .admin-row-acts { display: flex; gap: 4px; flex: 0 0 auto; }
+/* replying by email: the form opens under the list, and sent replies show on the message */
+.reply-box { margin-top: 8px; padding: 12px; display: flex; flex-direction: column; gap: 8px;
+  background: var(--panel-2); border: 1px solid var(--accent); border-radius: 10px; }
+.reply-head { font-size: 14px; }
+.reply-to { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.reply-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.reply-field input, .reply-field textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 14px;
+  color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+.reply-field textarea { resize: vertical; min-height: 130px; line-height: 1.45; }
+.reply-field input:focus, .reply-field textarea:focus { outline: none; border-color: var(--accent); }
+.reply-note { font-size: 12px; color: var(--muted); }
+.reply-acts { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.reply-acts button:disabled { opacity: .55; cursor: not-allowed; }
+.reply-gmail { font-size: 13px; }
+.admin-reply { margin-top: 6px; padding-left: 9px; border-left: 2px solid var(--accent); }
 .tag { font-size: 10px; text-transform: uppercase; letter-spacing: .05em; padding: 1px 6px; border-radius: 6px;
   background: color-mix(in srgb, var(--accent) 25%, transparent); color: var(--accent); }
 .tag.warn { background: color-mix(in srgb, #e8706a 28%, transparent); color: #ff9a92; }

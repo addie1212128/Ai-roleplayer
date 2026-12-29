@@ -4,6 +4,23 @@ LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod, reac
 Tailscale (pod node `lantern-pod` = 100.109.84.121; /etc/lantern.env OLLAMA_URL / RP_TTS_URL / RP_IMG_URL
 point at :11434 / :5005 / :5006 there), built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## Shipped 2026-12-29 — REPLY BY EMAIL FROM THE ADMIN (deploy: VPS pull + restart; then the owner sets up mail)
+The ✉ buttons (Admin › Messages, /inbox, Admin › Safety removal requests) were mailto: links, which do nothing
+without a desktop mail app (owner uses Gmail in a browser). Now they open a reply form (To, Subject, Message
+prefilled "Hi <first name>,"), and Send emails it from the server.
+- app/mailer.py: smtplib over TLS only (587 STARTTLS, 465 SSL) from env LANTERN_SMTP_HOST / _PORT / _USER /
+  _PASSWORD, optional LANTERN_MAIL_FROM (default From "LANTERN <user>"); Gmail app passwords work with spaces.
+  Plain text, the original quoted ("On <date>, <name> wrote:" + "> "). Header lines are folded (no injection).
+- Endpoints (admin only): POST /api/admin/contacts/{mid}/reply and /api/admin/takedowns/{tid}/reply {subject,
+  message}. They send ONLY to the address on the record (never a typed one: no spam relay from a stolen admin
+  session); 503 + setup hint when unconfigured, 502 + the server's reason (auth -> "app password") on failure.
+  The reply is kept on the contact (replies[], read=True) or logged on the takedown ("emailed the requester").
+  /api/admin/contacts and /api/admin/safety return "mail": {configured, from}.
+- Unconfigured: Send is greyed out and "Open in Gmail" opens a prefilled Gmail compose instead.
+- Setup steps for the owner (Gmail app password into /etc/lantern.env, chmod 600, restart): docs/EMAIL.md.
+  NEVER put the password or the owner's address in the repo. Replies show the sending address to the recipient
+  (owner was told a separate Gmail keeps the personal one private).
+
 ## Fixed 2026-12-29 — PAGES JUMPED WHILE A TEXT BOX HAD FOCUS (deploy: VPS pull + restart)
 wireKeyboard() put class "typing" on <body> while a field had focus, and style.css's `.typing { display:
 inline-flex }` (the reply dots) matched the body: every page shifted/shrank until blur (owner saw it on Images).

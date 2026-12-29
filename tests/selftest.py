@@ -2353,6 +2353,7 @@ def test_accounts():
         cmid = clist["messages"][0]["id"]
         check("contact: mark read ok", admin.post(f"/api/admin/contacts/{cmid}/read").status_code == 200)
         check("contact: unread clears after read", admin.get("/api/admin/contacts").json().get("unread") == 0)
+        _admin_reply_checks(main, admin, acli, cmid)
         check("contact: delete ok", admin.delete(f"/api/admin/contacts/{cmid}").status_code == 200)
         check("contact: inbox empty after delete",
               len(admin.get("/api/admin/contacts").json().get("messages", [])) == 0)
@@ -5164,6 +5165,103 @@ def _wav16(seconds=1.0, rate=16000, channels=1, amp=0.3):
         w.setnchannels(channels); w.setsampwidth(2); w.setframerate(rate)
         w.writeframes(struct.pack("<%dh" % len(frames), *frames))
     return buf.getvalue()
+
+
+def _admin_reply_checks(main, admin, acli, cmid):
+    """Admin › Messages and removal requests: replying by email, with a stand-in mail server."""
+    import smtplib
+    import time as _t
+    from app import safety
+    keys = ("LANTERN_SMTP_HOST", "LANTERN_SMTP_PORT", "LANTERN_SMTP_USER", "LANTERN_SMTP_PASSWORD", "LANTERN_MAIL_FROM")
+    saved_env = {k: os.environ.get(k) for k in keys}
+    for k in keys:
+        os.environ.pop(k, None)
+    r = admin.post(f"/api/admin/contacts/{cmid}/reply", json={"message": "Thanks!"})
+    check("reply: without a mail account, the admin is told how to set one up",
+          r.status_code == 503 and "LANTERN_SMTP_HOST" in r.json().get("detail", ""), r.text[:200])
+    check("reply: the inbox says email isn't set up",
+          admin.get("/api/admin/contacts").json().get("mail") == {"configured": False, "from": ""})
+    sent, fail = [], {}
+
+    class FakeSMTP:
+        def __init__(self, host, port, timeout=None):
+            self.calls = [("connect", host, port)]
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def starttls(self, context=None):
+            self.calls.append(("starttls",))
+
+        def login(self, user, password):
+            self.calls.append(("login", user, password))
+            if fail.get("auth"):
+                raise smtplib.SMTPAuthenticationError(535, b"5.7.8 Username and Password not accepted")
+
+        def send_message(self, msg):
+            sent.append((self.calls, msg))
+    real_smtp = smtplib.SMTP
+    smtplib.SMTP = FakeSMTP
+    os.environ.update(LANTERN_SMTP_HOST="smtp.gmail.com", LANTERN_SMTP_PORT="587",
+                      LANTERN_SMTP_USER="lantern@example.com", LANTERN_SMTP_PASSWORD="abcd efgh ijkl mnop")
+    try:
+        check("reply: the inbox says where replies come from",
+              admin.get("/api/admin/contacts").json().get("mail") == {"configured": True, "from": "lantern@example.com"})
+        r = admin.post(f"/api/admin/contacts/{cmid}/reply",
+                       json={"subject": "Re: your bug\r\nBcc: evil@example.com", "message": "Thanks! Fixed it."})
+        calls, msg = sent[-1] if sent else ([], None)
+        check("reply: sent over TLS after signing in (a Gmail app password works with its spaces)",
+              r.status_code == 200 and ("starttls",) in calls
+              and ("login", "lantern@example.com", "abcdefghijklmnop") in calls, f"{r.status_code} {r.text[:200]} {calls}")
+        body = msg.get_content() if msg is not None else ""
+        check("reply: to whoever wrote, from LANTERN, with their message quoted underneath",
+              msg is not None and msg["To"] == "t@example.com" and msg["From"] == "LANTERN <lantern@example.com>"
+              and body.startswith("Thanks! Fixed it.") and "> Found a bug in the Worlds box." in body, body[:300])
+        check("reply: a line break in the subject can't add a header (no Bcc)",
+              msg is not None and msg["Bcc"] is None and "\n" not in str(msg["Subject"])
+              and str(msg["Subject"]).startswith("Re: your bug"), str(msg["Subject"]) if msg is not None else "")
+        got = next(m for m in admin.get("/api/admin/contacts").json()["messages"] if m["id"] == cmid)
+        check("reply: kept on the message",
+              got.get("read") is True and [x.get("message") for x in got.get("replies") or []] == ["Thanks! Fixed it."],
+              str(got)[:300])
+        check("reply: a tester can't send them",
+              acli.post(f"/api/admin/contacts/{cmid}/reply", json={"message": "hi"}).status_code == 403)
+        check("reply: an empty reply isn't sent",
+              admin.post(f"/api/admin/contacts/{cmid}/reply", json={"message": "  "}).status_code == 400 and len(sent) == 1)
+        fail["auth"] = True
+        r = admin.post(f"/api/admin/contacts/{cmid}/reply", json={"message": "Again"})
+        check("reply: a refused sign-in says what to check (an app password)",
+              r.status_code == 502 and "app password" in r.json().get("detail", ""), r.text[:200])
+        fail.clear()
+        nid = storage.new_id()
+        storage.account_save("contacts", nid, {"id": nid, "topic": "Idea", "message": "No address here.",
+                                               "created": _t.time()})
+        check("reply: a message without an address can't be answered by email",
+              admin.post(f"/api/admin/contacts/{nid}/reply", json={"message": "hi"}).status_code == 400)
+        storage.account_delete("contacts", nid)
+
+        td = safety.create_takedown(name="Rae", contact="email me: rights@example.org (or call)",
+                                    location="https://example.com/x", relationship="self", details="Please take it down.")
+        check("reply: the Safety tab says email is set up", admin.get("/api/admin/safety").json().get("mail", {}).get("configured") is True)
+        r = admin.post(f"/api/admin/takedowns/{td['id']}/reply", json={"message": "It's been removed."})
+        msg = sent[-1][1] if sent else None
+        log = [x.get("what", "") for x in (safety.get_takedown(td["id"]) or {}).get("log", [])]
+        check("reply: a removal request is answered at the address in its contact, and logged",
+              r.status_code == 200 and msg is not None and msg["To"] == "Rae <rights@example.org>"
+              and str(msg["Subject"]) == f"LANTERN — your removal request {td['id']}"
+              and "> Please take it down." in msg.get_content()
+              and any(w.startswith("emailed the requester") for w in log), f"{r.status_code} {r.text[:200]} {log}")
+        storage.shared_delete("takedowns", td["id"])
+    finally:
+        smtplib.SMTP = real_smtp
+        for k, v in saved_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
 
 
 def _image_pod_checks():
