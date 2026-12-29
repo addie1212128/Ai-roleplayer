@@ -494,6 +494,7 @@ cmd_start() {
   elif ! { curl -fsS "$SITE/pod/pod_watchdog.sh" -o "$SELF.tmp" && mv -f "$SELF.tmp" "$SELF"; }; then
     echo "Couldn't download the watchdog from $SITE/pod/pod_watchdog.sh"; return 1
   fi
+  chmod +x "$SELF" 2>/dev/null   # so "$SELF status" works as well as "bash $SELF status"
   save_copy
   install_boot_hook || echo "(Couldn't write $BOOT_HOOK: after a pod restart, run the one-liner again.)"
   cmd_stop quiet
