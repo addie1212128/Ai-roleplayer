@@ -4,6 +4,13 @@ LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod, reac
 Tailscale (pod node `lantern-pod` = 100.109.84.121; /etc/lantern.env OLLAMA_URL / RP_TTS_URL / RP_IMG_URL
 point at :11434 / :5005 / :5006 there), built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## Fixed 2026-12-29 — PAGES JUMPED WHILE A TEXT BOX HAD FOCUS (deploy: VPS pull + restart)
+wireKeyboard() put class "typing" on <body> while a field had focus, and style.css's `.typing { display:
+inline-flex }` (the reply dots) matched the body: every page shifted/shrank until blur (owner saw it on Images).
+The body class is now "field-focus" (JS + the 3 phone rules in style.css); browser test checks the Stories page
+doesn't move. DreamShaper XL Lightning is LIVE on the pod since 2026-12-29 (/health confirmed: 6 steps,
+guidance 2, DPM++, native 1024, torch 2.16 / diffusers 0.43 / transformers 5.27).
+
 ## Shipped 2026-12-29 — IMAGES: RIGHT SIZE, THEN DREAMSHAPER XL LIGHTNING (deploy: VPS pull + restart, then pod `restart sd`)
 After the repair, images worked but were "not very good" and ignored the prompt: every picture came out as an
 oil-painting flower field. SDXL-Turbo is trained at a fixed 512x512 (its model card says so); asked for 768x768,

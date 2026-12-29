@@ -2090,9 +2090,9 @@ body.reduce-motion .sheet-panel { transition: none; }
 @media (max-width: 699px), (max-width: 950px) and (max-height: 500px) {
   /* the composer rides above the keyboard; the tabs step aside while you type */
   body.kb-open #app { height: var(--vvh, 100dvh); transform: translateY(var(--vvtop, 0px)); }
-  body.typing #mobile-tabs, body.kb-open #mobile-tabs { display: none; }
-  body.typing #main, body.kb-open #main { padding-bottom: 0; }
-  body.typing #chat-pane .composer, body.kb-open #chat-pane .composer { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+  body.field-focus #mobile-tabs, body.kb-open #mobile-tabs { display: none; }
+  body.field-focus #main, body.kb-open #main { padding-bottom: 0; }
+  body.field-focus #chat-pane .composer, body.kb-open #chat-pane .composer { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
   /* iOS zooms into any field under 16px */
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea { font-size: 16px; }
   /* notches and rounded corners, held sideways */

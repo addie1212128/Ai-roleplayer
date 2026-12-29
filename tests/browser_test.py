@@ -917,6 +917,24 @@ def main():
         page.evaluate("() => { api.imagesCreate = window.__origImagesCreate; "
                       "document.querySelector('#studio-prompt').value = ''; }")
 
+        # ---- a text box with focus leaves the page where it is (the page's class used to be
+        #      "typing", which matched the reply dots' row layout and shrank every page) ---------
+        back = page.evaluate("location.hash")
+        page.evaluate("navigate('#/stories')")
+        page.wait_for_selector("#story-search", state="visible", timeout=5000)
+        wrap = ("() => { const r = document.querySelector('#page-stories .page-wrap').getBoundingClientRect(); "
+                "return [Math.round(r.left), Math.round(r.width)]; }")
+        before = page.evaluate(wrap)
+        page.click("#story-search")
+        page.wait_for_function("document.activeElement && document.activeElement.id === 'story-search'", timeout=3000)
+        page.wait_for_timeout(150)
+        during = page.evaluate(wrap)
+        check("UI: clicking into a text box doesn't move or shrink the page",
+              before == during and page.evaluate("getComputedStyle(document.body).display") == "block",
+              f"{before} -> {during}")
+        page.evaluate("() => document.activeElement && document.activeElement.blur()")
+        page.evaluate(f"navigate({back!r})")
+
         # ---- ⌘K: the command palette ----------------------------------------------------------
         page.keyboard.press("Control+k")
         page.wait_for_selector("#cmdk:not(.hidden)", timeout=3000)

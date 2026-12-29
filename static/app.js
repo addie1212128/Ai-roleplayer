@@ -1252,7 +1252,9 @@ function wireLongPress(el, onPress) {
 
 // Phones: keep the composer above the on-screen keyboard. iOS overlays the
 // keyboard instead of resizing the page, so the app follows the visual viewport
-// while it's open; the bottom tabs step aside while you type.
+// while it's open; the bottom tabs step aside while you type. (The page's class
+// is "field-focus", not "typing": .typing is the reply dots' row layout, and the
+// page itself would take it, shrinking every page while a text box had focus.)
 function wireKeyboard() {
   const vv = window.visualViewport;
   const root = document.documentElement;
@@ -1260,7 +1262,7 @@ function wireKeyboard() {
     const update = () => {
       const kb = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
       // the keyboard, not a pinch-zoom: a field has focus and the page isn't zoomed
-      const open = kb > 120 && _isMobile() && document.body.classList.contains("typing") && Math.abs((vv.scale || 1) - 1) < 0.01;
+      const open = kb > 120 && _isMobile() && document.body.classList.contains("field-focus") && Math.abs((vv.scale || 1) - 1) < 0.01;
       document.body.classList.toggle("kb-open", open);
       root.style.setProperty("--vvh", Math.round(vv.height) + "px");
       root.style.setProperty("--vvtop", Math.round(vv.offsetTop) + "px");
@@ -1273,8 +1275,8 @@ function wireKeyboard() {
   const typingEl = (el) => el && (el.tagName === "TEXTAREA" || el.tagName === "SELECT"
     || (el.tagName === "INPUT" && !/^(checkbox|radio|button|submit|range|color|file)$/i.test(el.type)));
   let off = null;
-  document.addEventListener("focusin", (e) => { if (typingEl(e.target)) { clearTimeout(off); document.body.classList.add("typing"); if (vv) setTimeout(() => vv.dispatchEvent(new Event("resize")), 350); } });
-  document.addEventListener("focusout", (e) => { if (typingEl(e.target)) { off = setTimeout(() => document.body.classList.remove("typing"), 120); } });
+  document.addEventListener("focusin", (e) => { if (typingEl(e.target)) { clearTimeout(off); document.body.classList.add("field-focus"); if (vv) setTimeout(() => vv.dispatchEvent(new Event("resize")), 350); } });
+  document.addEventListener("focusout", (e) => { if (typingEl(e.target)) { off = setTimeout(() => document.body.classList.remove("field-focus"), 120); } });
 }
 
 // Wrap a library card with its ⋯ button (and the same menu on right-click).
