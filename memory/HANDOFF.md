@@ -4,7 +4,7 @@ LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod, reac
 Tailscale (pod node `lantern-pod` = 100.109.84.121; /etc/lantern.env OLLAMA_URL / RP_TTS_URL / RP_IMG_URL
 point at :11434 / :5005 / :5006 there), built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
-## Shipped 2026-12-29 — IMAGES THAT FOLLOW THE PROMPT (deploy: VPS pull + restart, then pod `restart sd`)
+## Shipped 2026-12-29 — IMAGES: RIGHT SIZE, THEN DREAMSHAPER XL LIGHTNING (deploy: VPS pull + restart, then pod `restart sd`)
 After the repair, images worked but were "not very good" and ignored the prompt: every picture came out as an
 oil-painting flower field. SDXL-Turbo is trained at a fixed 512x512 (its model card says so); asked for 768x768,
 640x960, 960x640 (Images page) or 1024x576 (covers) it loses the layout and fills the frame with texture.
@@ -14,10 +14,22 @@ oil-painting flower field. SDXL-Turbo is trained at a fixed 512x512 (its model c
   the safety check. Turbo is capped at 4 steps (made for 1-4; the old "30" hint made it worse).
 - Images page: a prompt made only of style-button words gets "Describe what to draw first. The style buttons only
   add a look." instead of a random picture (studioOnlyStyle); the Steps field hint is "auto".
-- Next step OFFERED to the owner: switch to Lykon/dreamshaper-xl-lightning (SDXL, 1024px, diffusers fp16 files,
-  openrail++; card: DPMSolverMultistepScheduler, 4 steps, CFG 2 -> negative prompts, incl. the safety negatives,
-  start working). SDXL-Turbo is under the Stability AI Community License: commercial use OK under $1M/yr revenue
-  but needs registration at stability.ai/community-license (LANTERN has paid Patreon tiers).
+- MODEL SWITCHED (code ready 2026-12-29; owner deploys + restarts sd in the morning): the default is now
+  Lykon/dreamshaper-xl-lightning (SDXL, openrail++, diffusers fp16 files ~6.9 GB; the repo's two single-file
+  checkpoints are skipped by _PIPE_FILES). _model_settings(name): Lightning = native 1024, 6 steps (max 8),
+  guidance 2, DPMSolverMultistepScheduler (set in _tune after loading, as on its model card); Turbo = 512, 4/4,
+  0, own scheduler; any other = 1024, 30/50, 7.5. LANTERN_SD_STEPS / _GUIDANCE / _NATIVE override. With
+  guidance > 1 the negative prompt is sent (house-style negatives + the safety negatives now apply). Pictures are
+  drawn at about NATIVE^2 pixels in the asked-for shape (768x768 -> 1024x1024, 640x960 -> 832x1248, 1024x576 ->
+  1376x768) and scaled to the asked-for size. /health shows "settings".
+- Choosing the model on the pod without a deploy: pod_sd_setup.sh reads /workspace/lantern-pod/sd-model (first
+  line, chars A-Za-z0-9._/- only) unless LANTERN_SD_MODEL is set. Back to Turbo:
+  `echo stabilityai/sdxl-turbo > /workspace/lantern-pod/sd-model` then `bash /root/lantern-pod/pod_watchdog.sh
+  restart sd`; remove the file to go back to the default.
+- Morning steps given: deploy; `rm -rf /root/lantern-sd/models/stabilityai--sdxl-turbo` (container-disk copy, makes
+  room) + restart sd; first start downloads ~7 GB then copies it (minutes); check status + /health "model"; once
+  happy, `rm -rf /workspace/lantern-sd-cache/hub/models--stabilityai--sdxl-turbo` frees ~7 GB on the volume.
+- SDXL-Turbo is under the Stability AI Community License (commercial use OK under $1M/yr but needs registration).
 
 ## Shipped 2026-12-29 — IMAGE ERRORS SAY WHY (deploy: VPS pull + restart, then pod `restart sd`)
 Owner hit "The image service didn't respond (Server error '500 Internal Server Error' for url

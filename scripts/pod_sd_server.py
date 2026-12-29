@@ -3,8 +3,13 @@
 
 Serves Stable Diffusion (via 🤗 diffusers) over HTTP on the private Tailscale
 network. LANTERN's web app on the VPS POSTs a prompt and gets back a PNG. Shares
-the one A6000 with the 32B LLM and Chatterbox, so it defaults to a fast, light
-model and uses CPU offload to keep its VRAM footprint small.
+the one A6000 with the 32B LLM and Chatterbox, so it uses CPU offload to keep
+its VRAM footprint small.
+
+The model is DreamShaper XL Lightning (Lykon/dreamshaper-xl-lightning): an
+SDXL model that draws at 1024 pixels in a few steps (6, guidance 2, with the
+DPM++ scheduler its model card uses), licensed openrail++. Any other diffusers
+model id works too; the settings follow its name (see _model_settings).
 
 Run on the pod:
     pip install "diffusers[torch]" transformers accelerate safetensors \
@@ -15,8 +20,9 @@ Then on the VPS set  RP_IMG_URL=http://<pod-tailscale-host>:5006  and restart
 LANTERN. (scripts/pod_sd_setup.sh does the install + run for you.)
 
 Env:
-    LANTERN_SD_MODEL   HF model id (default stabilityai/sdxl-turbo — fast, ~few
-                       steps; set e.g. runwayml/stable-diffusion-v1-5 for less VRAM)
+    LANTERN_SD_MODEL   HF model id (default Lykon/dreamshaper-xl-lightning;
+                       stabilityai/sdxl-turbo is the faster, rougher one it
+                       replaced; pod_sd_setup.sh can read it from a file)
     LANTERN_SD_HOST    bind host   (default 0.0.0.0)
     LANTERN_SD_PORT    bind port   (default 5006)
     LANTERN_SD_DEVICE  cuda | cpu  (default: cuda if available else cpu)
@@ -27,12 +33,14 @@ Env:
     LANTERN_SD_STAGE_WORKERS  parallel reads used for that copy (default 8)
     LANTERN_SD_NATIVE  the side, in pixels, the model was trained to draw at
                        (default 512 for a Turbo model, else 1024)
+    LANTERN_SD_STEPS / LANTERN_SD_GUIDANCE   override the model's default steps
+                       and guidance
 
 Picture size:
-    Asked for much more than its own size, a model loses the layout and fills
-    the frame with repeating texture (SDXL-Turbo was trained at 512x512). So a
-    bigger picture is drawn at about the model's own size, in the same shape,
-    and then enlarged to the size asked for.
+    Away from its own size, a model loses the layout (much bigger: repeating
+    texture; much smaller: muddled shapes). So a picture is drawn at about the
+    model's own size (1024x1024 worth of pixels for SDXL, 512x512 for a Turbo
+    model), in the asked-for shape, and then scaled to the size asked for.
 
 Fast start-up:
     /workspace on the pod is a network volume. It keeps the model across pod
@@ -91,15 +99,36 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 
-MODEL = os.environ.get("LANTERN_SD_MODEL", "").strip() or "stabilityai/sdxl-turbo"
+MODEL = os.environ.get("LANTERN_SD_MODEL", "").strip() or "Lykon/dreamshaper-xl-lightning"
 DEVICE = (os.environ.get("LANTERN_SD_DEVICE", "").strip()
           or ("cuda" if torch.cuda.is_available() else "cpu"))
 OFFLOAD = os.environ.get("LANTERN_SD_OFFLOAD", "1").strip().lower() in ("1", "true", "yes", "on")
-_IS_TURBO = "turbo" in MODEL.lower()
-try:
-    NATIVE = int(os.environ.get("LANTERN_SD_NATIVE", "") or (512 if _IS_TURBO else 1024))
-except ValueError:
-    NATIVE = 512 if _IS_TURBO else 1024
+
+
+def _model_settings(model: str) -> dict:
+    """How to run a model, from its name: the side it was trained to draw at,
+    its default and most steps, its guidance (above 1, negative prompts count),
+    and the scheduler it wants (None keeps the model's own)."""
+    m = model.lower()
+    if "turbo" in m:        # SDXL-Turbo / SD-Turbo: 512x512, 1-4 steps, no guidance
+        return {"native": 512, "steps": 4, "max_steps": 4, "guidance": 0.0, "scheduler": None}
+    if "lightning" in m:    # SDXL Lightning models (DreamShaper XL Lightning: 4-6 steps, CFG 2, DPM++)
+        return {"native": 1024, "steps": 6, "max_steps": 8, "guidance": 2.0,
+                "scheduler": "DPMSolverMultistepScheduler"}
+    return {"native": 1024, "steps": 30, "max_steps": 50, "guidance": 7.5, "scheduler": None}
+
+
+def _env_number(name: str, cast, default):
+    try:
+        return cast(os.environ.get(name, "") or default)
+    except ValueError:
+        return default
+
+
+SET = _model_settings(MODEL)
+SET["steps"] = _env_number("LANTERN_SD_STEPS", int, SET["steps"])
+SET["guidance"] = _env_number("LANTERN_SD_GUIDANCE", float, SET["guidance"])
+NATIVE = _env_number("LANTERN_SD_NATIVE", int, SET["native"])
 
 SAFETY = os.environ.get("LANTERN_SD_SAFETY", "1").strip().lower() not in ("0", "false", "no", "off")
 SAFETY_MODEL = os.environ.get("LANTERN_SD_SAFETY_MODEL", "").strip() or "openai/clip-vit-large-patch14"
@@ -365,6 +394,15 @@ def minor_score(image) -> float:
     return float(probs[:len(_MINOR_LABELS)].sum().item())
 
 
+def _tune(pipe) -> None:
+    """Give the pipeline the scheduler its model wants (DreamShaper XL Lightning's
+    model card swaps in DPMSolverMultistepScheduler); others keep their own."""
+    name = SET.get("scheduler")
+    if name:
+        import diffusers
+        pipe.scheduler = getattr(diffusers, name).from_config(pipe.scheduler.config)
+
+
 def _get_pipe():
     global _load_error
     try:
@@ -405,6 +443,7 @@ def _load_pipe():
             pipe.enable_attention_slicing()
         except Exception:
             pass
+        _tune(pipe)
         pipe.set_progress_bar_config(disable=True)
         _pipe = pipe
         print(f"[lantern-sd] model loaded in {time.time() - t0:.0f}s", flush=True)
@@ -476,9 +515,9 @@ def _generate(req: "ImgReq") -> bytes:
 
 def _draw_size(width: int, height: int) -> "tuple[int, int]":
     """The size to draw at: about the model's own size, in the asked-for shape
-    (sides a multiple of 32), when the asked-for size is bigger than that."""
+    (sides a multiple of 32), unless the asked-for size is already within 10%."""
     area = NATIVE * NATIVE
-    if width * height <= area * 1.1:
+    if area / 1.1 <= width * height <= area * 1.1:
         return width, height
     scale = (area / (width * height)) ** 0.5
     return max(256, round(width * scale / 32) * 32), max(256, round(height * scale / 32) * 32)
@@ -486,26 +525,23 @@ def _draw_size(width: int, height: int) -> "tuple[int, int]":
 
 def _generate_once(req: "ImgReq") -> bytes:
     pipe = _get_pipe()
-    # Turbo models are made for 1-4 steps and no guidance (more steps don't help);
-    # normal models want more.
-    steps = req.steps or (4 if _IS_TURBO else 30)
-    if _IS_TURBO:
-        steps = min(int(steps), 4)
-    guidance = 0.0 if _IS_TURBO else 7.5
+    # Each kind of model has its own steps (a few-step model gets worse with more)
+    # and guidance; only with guidance above 1 does a negative prompt count.
+    steps = max(1, min(SET["max_steps"], int(req.steps or SET["steps"])))
     w, h = _draw_size(req.width, req.height)
     kw: dict = {
         "prompt": req.prompt,
-        "num_inference_steps": max(1, min(50, int(steps))),
-        "guidance_scale": guidance,
+        "num_inference_steps": steps,
+        "guidance_scale": SET["guidance"],
         "width": w,
         "height": h,
     }
-    if req.negative and not _IS_TURBO:
+    if req.negative and SET["guidance"] > 1:
         kw["negative_prompt"] = req.negative
     if req.seed is not None:
         kw["generator"] = torch.Generator(device="cpu").manual_seed(int(req.seed))
     image = pipe(**kw).images[0]
-    if (w, h) != (req.width, req.height):     # enlarge to the asked-for size (cropping any sliver)
+    if (w, h) != (req.width, req.height):     # scale to the asked-for size (cropping any sliver)
         from PIL import Image, ImageOps
         image = ImageOps.fit(image, (req.width, req.height),
                              method=getattr(Image, "Resampling", Image).LANCZOS)
@@ -545,6 +581,7 @@ async def health():
             "safety": SAFETY, "safety_model": SAFETY_MODEL if SAFETY else None,
             "minor_threshold": MINOR_THRESHOLD if SAFETY else None,
             "safety_loaded": _checker is not None,
+            "settings": {k: SET[k] for k in ("steps", "max_steps", "guidance", "scheduler")} | {"native": NATIVE},
             "gpu": _gpu_memory(), "versions": _library_versions(),
             "load_error": _load_error, "last_error": _last_error}
 

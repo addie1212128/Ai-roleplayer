@@ -210,8 +210,8 @@ def frame_adults(prompt: str) -> str:
 
 
 def with_safety_negative(negative: str = "") -> str:
-    """The user's negative prompt with the safety negatives in front (used by
-    models that honour negative prompts; SDXL-Turbo ignores them)."""
+    """The user's negative prompt with the safety negatives in front (the default
+    image model, which runs with guidance, honours them; Turbo models ignore them)."""
     neg = (negative or "").strip()
     return f"{SAFETY_NEGATIVE}, {neg}" if neg else SAFETY_NEGATIVE
 

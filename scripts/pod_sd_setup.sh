@@ -26,7 +26,15 @@
 # Overrides (env vars): LANTERN_APP_URL, LANTERN_SD_HOME (container-disk work dir),
 # LANTERN_SD_CACHE (model cache, keep on /workspace), LANTERN_SD_LOCAL (fast local
 # copy of the model, "off" to load straight from the cache), LANTERN_SD_PORT,
-# LANTERN_SD_MODEL, LANTERN_SD_PYTHON, LANTERN_SD_REINSTALL, LANTERN_POD_STATE.
+# LANTERN_SD_MODEL, LANTERN_SD_PYTHON, LANTERN_SD_REINSTALL, LANTERN_POD_STATE,
+# LANTERN_POD_PERSIST.
+#
+# Which model: Lykon/dreamshaper-xl-lightning unless LANTERN_SD_MODEL is set, or a
+# model id is written in /workspace/lantern-pod/sd-model (kept across pod restarts).
+# To go back to the older, faster SDXL-Turbo, then back to the default:
+#     echo stabilityai/sdxl-turbo > /workspace/lantern-pod/sd-model
+#     bash /root/lantern-pod/pod_watchdog.sh restart sd
+#     rm /workspace/lantern-pod/sd-model; bash /root/lantern-pod/pod_watchdog.sh restart sd
 set -euo pipefail
 
 APP_URL="${LANTERN_APP_URL:-https://playlantern.world}"
@@ -36,8 +44,15 @@ CACHE="${LANTERN_SD_CACHE:-/workspace/lantern-sd-cache}" # model cache persists 
 LOCAL="${LANTERN_SD_LOCAL:-$WORK/models}"                # fast copy of the model files for loading
 PORT="${LANTERN_SD_PORT:-5006}"
 PY="${LANTERN_SD_PYTHON:-python3}"
-MODEL="${LANTERN_SD_MODEL:-stabilityai/sdxl-turbo}"
 STATE="${LANTERN_POD_STATE:-/root/lantern-pod}"
+MODEL_FILE="${LANTERN_POD_PERSIST:-/workspace/lantern-pod}/sd-model"
+MODEL="${LANTERN_SD_MODEL:-}"
+if [ -z "$MODEL" ] && [ -s "$MODEL_FILE" ]; then
+  # First line only, and only the characters a model id uses (org/name).
+  MODEL="$(head -n 1 "$MODEL_FILE" | tr -cd 'A-Za-z0-9._/-')"
+  [ -n "$MODEL" ] && echo "[lantern-sd] model from $MODEL_FILE: $MODEL"
+fi
+MODEL="${MODEL:-Lykon/dreamshaper-xl-lightning}"
 
 # One copy at a time. The lock stays held by the server process (exec keeps fd 9).
 mkdir -p "$STATE"

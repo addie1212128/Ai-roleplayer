@@ -5236,7 +5236,7 @@ def _image_pod_checks():
     pss.minor_score = lambda image: score["v"]
     pss.SAFETY = True
     pod = TestClient(pss.app)
-    body = {"prompt": "a lantern on a table", "width": 512, "height": 512}
+    body = {"prompt": "a lantern on a table", "width": 1024, "height": 1024}
     out, err = _io.StringIO(), _io.StringIO()
     saved_pil = {k: sys.modules.get(k) for k in ("PIL", "PIL.Image", "PIL.ImageOps")}
     sys.modules.update({"PIL": pil, "PIL.Image": pil_image, "PIL.ImageOps": pil_ops})
@@ -5294,20 +5294,61 @@ def _image_pod_checks():
         gen()
         check("image pod: ...until it loads", health().get("load_error") is None)
 
-        # Size: SDXL-Turbo draws at about its own 512x512, in the asked-for shape, then it's enlarged.
-        check("image pod: a Turbo model draws big pictures at about 512x512, in the same shape",
-              pss.NATIVE == 512 and pss._draw_size(768, 768) == (512, 512) and pss._draw_size(640, 960) == (416, 640)
-              and pss._draw_size(1024, 576) == (672, 384) and pss._draw_size(512, 512) == (512, 512))
-        r = quiet(pod.post, "/generate", json={"prompt": "a knight in a misty forest", "width": 640, "height": 960})
-        check("image pod: ...and the picture is enlarged to the size asked for",
-              r.status_code == 200 and (pipe.kw.get("width"), pipe.kw.get("height")) == (416, 640)
-              and r.content == b"\x89PNG-fit-640x960", f"{r.status_code} {pipe.kw} {r.content[:40]!r}")
+        # The default model: DreamShaper XL Lightning, an SDXL model made for 1024 pixels in a few steps.
+        h = health()
+        check("image pod: the default model is DreamShaper XL Lightning (6 steps, guidance 2, DPM++)",
+              h.get("model") == "Lykon/dreamshaper-xl-lightning"
+              and h.get("settings") == {"steps": 6, "max_steps": 8, "guidance": 2.0,
+                                        "scheduler": "DPMSolverMultistepScheduler", "native": 1024}, str(h))
+        check("image pod: it draws at about 1024x1024 worth of pixels, in the asked-for shape",
+              pss._draw_size(768, 768) == (1024, 1024) and pss._draw_size(640, 960) == (832, 1248)
+              and pss._draw_size(1024, 576) == (1376, 768) and pss._draw_size(1024, 1024) == (1024, 1024))
+        r = quiet(pod.post, "/generate", json={"prompt": "a knight in a misty forest", "width": 768, "height": 768,
+                                               "negative": "blurry"})
+        check("image pod: ...then scales the picture to the size asked for",
+              r.status_code == 200 and (pipe.kw.get("width"), pipe.kw.get("height")) == (1024, 1024)
+              and r.content == b"\x89PNG-fit-768x768", f"{r.status_code} {pipe.kw} {r.content[:40]!r}")
+        check("image pod: 6 steps at guidance 2, and the negative prompt counts",
+              pipe.kw.get("num_inference_steps") == 6 and pipe.kw.get("guidance_scale") == 2.0
+              and pipe.kw.get("negative_prompt") == "blurry", str(pipe.kw))
         quiet(pod.post, "/generate", json={**body, "steps": 30})
-        check("image pod: a Turbo model never runs more than 4 steps (it's made for 1-4)",
-              pipe.kw.get("num_inference_steps") == 4 and pipe.kw.get("guidance_scale") == 0.0, str(pipe.kw))
-        pss.NATIVE = 1024
-        check("image pod: a model made for 1024 draws 768x768 as asked", pss._draw_size(768, 768) == (768, 768))
-        pss.NATIVE = 512
+        check("image pod: ...and never more than 8 steps (a few-step model gets worse with more)",
+              pipe.kw.get("num_inference_steps") == 8, str(pipe.kw))
+
+        class Sched:
+            @classmethod
+            def from_config(cls, config):
+                return ("dpm++", config)
+        diffusers.DPMSolverMultistepScheduler = Sched
+        tuned = types.SimpleNamespace(scheduler=types.SimpleNamespace(config={"t": 1}))
+        saved_diffusers = sys.modules.get("diffusers")
+        sys.modules["diffusers"] = diffusers
+        try:
+            pss._tune(tuned)
+            check("image pod: the loaded model gets the scheduler its model card uses",
+                  tuned.scheduler == ("dpm++", {"t": 1}), str(tuned.scheduler))
+        finally:
+            if saved_diffusers is None:
+                sys.modules.pop("diffusers", None)
+            else:
+                sys.modules["diffusers"] = saved_diffusers
+
+        # SDXL-Turbo, if chosen instead: 512x512, 1-4 steps, no guidance, its own scheduler.
+        default_set, default_native = pss.SET, pss.NATIVE
+        pss.SET, pss.NATIVE = pss._model_settings("stabilityai/sdxl-turbo"), 512
+        try:
+            check("image pod: SDXL-Turbo draws at about 512x512 and keeps its own scheduler",
+                  pss._draw_size(640, 960) == (416, 640) and pss._draw_size(512, 512) == (512, 512)
+                  and pss.SET["scheduler"] is None)
+            quiet(pod.post, "/generate", json={**body, "steps": 30, "negative": "blurry"})
+            check("image pod: ...at most 4 steps, no guidance, no negative prompt",
+                  pipe.kw.get("num_inference_steps") == 4 and pipe.kw.get("guidance_scale") == 0.0
+                  and "negative_prompt" not in pipe.kw, str(pipe.kw))
+        finally:
+            pss.SET, pss.NATIVE = default_set, default_native
+        check("image pod: any other SDXL model: 1024, 30 steps, guidance 7.5",
+              pss._model_settings("stabilityai/stable-diffusion-xl-base-1.0")
+              == {"native": 1024, "steps": 30, "max_steps": 50, "guidance": 7.5, "scheduler": None})
         _image_pod_repair_checks(pss, quiet, out)
     finally:
         sys.modules.pop("pod_sd_server_test", None)

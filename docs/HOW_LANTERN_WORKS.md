@@ -259,7 +259,7 @@ All of this runs on LANTERN's own hardware: none of it goes to an outside servic
 | Part | What it is |
 |---|---|
 | **The web server** | An always-on rented server (VPS). Python (FastAPI) with a hand-written JavaScript app; data in an SQLite database; HTTPS through Caddy. |
-| **The GPU server** | A rented RunPod machine with an NVIDIA A6000 (48 GB). It runs the 32B roleplay model `my-roleplayer` (Ollama), the voices (Chatterbox) plus hearing for calls (Whisper), and the painter (Stable Diffusion SDXL-Turbo). |
+| **The GPU server** | A rented RunPod machine with an NVIDIA A6000 (48 GB). It runs the 32B roleplay model `my-roleplayer` (Ollama), the voices (Chatterbox) plus hearing for calls (Whisper), and the painter (Stable Diffusion: DreamShaper XL Lightning). |
 | **The private link** | Tailscale joins the two over a private network. Nothing on the GPU server is open to the internet. |
 | **Notes and memory** | The Obsidian vault is mirrored between the web server and a NAS with Syncthing. |
 | **Staying up** | A watchdog on the GPU server restarts anything that stops, even after the machine restarts; on the web server, a health check restarts the app if it stops answering. |

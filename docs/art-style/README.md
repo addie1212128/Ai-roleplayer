@@ -37,12 +37,13 @@ unreachable, slow (over 45 seconds) or gives an unusable answer, the first sente
 of the scene, scenario or world is used instead. The line a cover was painted from
 is kept on the story as `cover_scene`.
 
-Two limits of the image server's model (SDXL-Turbo: 4 steps, no guidance) shape
-the prompts:
+The image server's model (DreamShaper XL Lightning: 6 steps, guidance 2; it
+replaced SDXL-Turbo, which had no guidance) shapes the prompts:
 
-- **Negative prompts are ignored**, so everything is said positively. For
-  example, covers ask for a scene that is "quiet and empty" instead of saying
-  "no people".
+- **Say it positively too.** Negative prompts now count (covers send "people,
+  person, figure, crowd, face", and every picture the safety negatives), but the
+  prompts still say what they want: covers ask for a scene that is "quiet and
+  empty". That also keeps them working on a model without guidance.
 - **The text encoder reads only 75 tokens** and silently cuts the rest from
   the end, where the style is. `est_tokens()` estimates a prompt's token count
   conservatively (calibrated against the real CLIP tokenizer), and `_fit()`
