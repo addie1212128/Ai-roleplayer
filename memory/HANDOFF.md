@@ -4,6 +4,19 @@ LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod, reac
 Tailscale (pod node `lantern-pod` = 100.109.84.121; /etc/lantern.env OLLAMA_URL / RP_TTS_URL / RP_IMG_URL
 point at :11434 / :5005 / :5006 there), built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## 2026-12-30 — DEV LOG #3 + the AI notice fully translated (deploy: VPS pull + restart)
+- docs/devlogs/devlog-03.md/.pdf ("Your rules, your language", 3 pages): rule cards, world cards, profiles &
+  following, six languages, the new painter, also-new (image self-repair, email replies, page-jump fix), next =
+  public test starting with 20 tester slots. Images: img/devlog-03-rules.jpg (built-in deck, sample data) and
+  img/devlog-03-phone.jpg (Spanish menus + a Spanish reply, sample story "La posada del cuervo").
+- Bug found while shooting it: the chat's AI notice was half English in other languages. Its parts had no
+  catalog entries of their own (only one whole-line entry with "Suggestive"), and i18n.js trimmed the line,
+  leaving the part before the link as "… minors ·". The parts are now in source.json + catalogs, and the " · "
+  fallback keeps a separator at either end aside. Browser test checks the notice is all Spanish.
+- Owner asked for a free (public) Patreon post: "20 tester slots open, first come first served". The slots are
+  real if Admin › Signups & invite codes › "Close by itself after" = 20 and "Open signups" is ticked (counts new
+  accounts from zero and closes itself at 20).
+
 ## Shipped 2026-12-29 — REPLY BY EMAIL FROM THE ADMIN (deploy: VPS pull + restart; then the owner sets up mail)
 The ✉ buttons (Admin › Messages, /inbox, Admin › Safety removal requests) were mailto: links, which do nothing
 without a desktop mail app (owner uses Gmail in a browser). Now they open a reply form (To, Subject, Message

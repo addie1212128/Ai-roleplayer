@@ -2216,5 +2216,12 @@
  "03c7d08f": "The image server isn't answering right now. Try again in a little while.",
  "8f4fa3e3": "The voice service isn't answering right now. Try again in a little while.",
  "41ad2b00": "The storyteller is offline right now. Try again in a little while.",
- "658011b1": "Describe what to draw first. The style buttons only add a look."
+ "658011b1": "Describe what to draw first. The style buttons only add a look.",
+ "f28d6a1f": "{0} is an AI character, not a person",
+ "42cc78e5": "Everyone in this scene is an AI character, not a person",
+ "b763f4a4": "This character is an AI character, not a person",
+ "ca88ede2": "Companion AI may not be suitable for minors",
+ "28319af1": "your limits are on",
+ "390f5731": "off the record",
+ "e41fd1a3": "Non-sexual (account under review)"
 }

@@ -1260,6 +1260,10 @@ def main():
         pes.evaluate(f"openStory('{sid}')")
         pes.wait_for_selector("#messages .bubble", timeout=5000)
         check("UI: the chat stays exactly as written", "Stories" in pes.inner_text("#messages .bubble"))
+        notice = pes.inner_text("#messages .ai-notice") if pes.locator("#messages .ai-notice").count() else ""
+        check("UI: the AI notice is all Spanish, the part that runs into its link too",
+              es["Companion AI may not be suitable for minors"] in notice and "Companion AI" not in notice
+              and "not a person" not in notice, notice)
         pes.evaluate("showToast('🗑 Rule card deleted')")
         time.sleep(0.2)
         check("UI: toasts drawn later are translated", pes.inner_text("#toast") == es["🗑 Rule card deleted"])

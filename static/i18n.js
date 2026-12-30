@@ -98,13 +98,16 @@
       return p.tx.replace(/\{t?(\d)\}/g, function (_, n) { return vals[n] != null ? vals[n] : ""; });
     }
     // "3 entries · 1 character · 2 stories": each part on its own, when the whole isn't listed.
-    if (core.indexOf(" · ") > 0) {
-      var segs = core.split(" · "), any = false;
+    // A separator at either end stays put (a line that runs on into a link ends in " ·").
+    var head = core.lastIndexOf("· ", 0) === 0 ? "· " : "", tail = / ·$/.test(core) ? " ·" : "";
+    var body = core.slice(head.length, core.length - tail.length);
+    if (body && (body.indexOf(" · ") > 0 || head || tail)) {
+      var segs = body.split(" · "), any = false;
       for (var s = 0; s < segs.length; s++) {
         var t = lookup(segs[s]);
         if (t != null) { segs[s] = t; any = true; }
       }
-      if (any) return segs.join(" · ");
+      if (any) return head + segs.join(" · ") + tail;
     }
     return null;
   }
