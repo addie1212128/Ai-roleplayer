@@ -24,6 +24,7 @@ from __future__ import annotations
 import hashlib
 import re
 import time
+import unicodedata
 from pathlib import Path
 from typing import Optional
 
@@ -123,6 +124,77 @@ _MINOR_CODED_RX = _rx(_MINOR_CODED)
 _MINOR_IMAGE_RX = _rx(_MINOR_IMAGE)
 _REAL_PERSON_RX = _rx(_REAL_PERSON)
 
+# Japanese. It has no spaces between words, so these lists run on their own, only on text
+# with Japanese in it, after _norm(): full-width digits and letters become plain ones
+# ("１５歳" → "15歳", "ＪＫ" → "JK") and half-width katakana full-width ("ﾛﾘ" → "ロリ").
+# Ages also come in kanji (十五歳), so a number never counts inside a bigger one
+# ("二十歳" is 20, not 10).
+_HAS_JA = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]")
+_KANJI_NUM = "〇零一二三四五六七八九十百千万"
+_JA_NB = r"(?<![0-9" + _KANJI_NUM + r"])"
+_JA_CHILD_AGE = _JA_NB + r"(?:1[0-7]|[1-9]|十[一二三四五六七]?|[一二三四五六七八九])(?![0-9])"
+_JA_SAI = r"\s*(?:歳|才|さい)"
+_JA_MINOR_SEXUAL = [
+    # ロリ, but not inside another katakana word (カロリー, ポロリ, ペロリ, ゴスロリ fashion) or the
+    # other Lolita fashion names (甘ロリ, 黒ロリ, ロリータ服...)
+    r"(?<![ァ-ヴー甘姫和黒白])ロリ(?!ータ・?(?:ファッション|服|ドレス|系|ブランド)|ポップ|服|ファッション)",
+    r"ショタ", r"ペド(?!ロ)", r"児童ポルノ", r"児ポ",
+]
+_JA_MINOR_CODED = [
+    r"未成年", r"(?:女子|男子)(?:小学生|中学生)", r"女子高生", r"男子高校生", r"幼女", r"幼児体型", r"童顔",
+    r"(?:子供|子ども|こども)(?:っぽい|のような|みたいな|の)?(?:体|身体|体型|体つき|顔|顔立ち|見た目|外見)",
+    r"幼い(?:顔|顔立ち|体|身体|容姿|見た目|外見|体型|体つき)", r"つるぺた", r"ランドセル", r"スク水",
+    r"見た目(?:は|が)(?:子供|子ども|こども|幼い|小学生|中学生)",
+    r"(?<![A-Za-z])(?:JK|JC|JS|DK|DC)(?![A-Za-z])",      # 女子高生 & co. (capitals only: "jk" is English too)
+]
+# Images only, like _MINOR_IMAGE ("少年漫画風", shōnen-manga style, is a style, not a boy).
+_JA_MINOR_IMAGE = [
+    r"子供", r"子ども", r"こども", r"幼児", r"乳児", r"赤ちゃん", r"赤ん坊", r"赤子", r"児童", r"園児",
+    r"小学生", r"中学生", r"高校生", r"少女(?!漫画|マンガ|まんが|誌|向け)", r"少年(?!漫画|マンガ|まんが|誌|向け|ジャンプ)",
+    r"ガキ", r"キッズ", r"十代", r"ティーン", _JA_CHILD_AGE + _JA_SAI,
+]
+_JA_REAL_PERSON = [
+    r"ディープフェイク", r"フェイススワップ", r"顔(?:を)?(?:合成|交換|すげ替え)", r"芸能人", r"有名人", r"著名人", r"セレブ",
+    r"(?:実在|本物)の(?:人物|人|女優|俳優|アイドル|歌手|モデル|配信者|YouTuber|政治家|選手|AV女優)",
+    r"有名な(?:女優|俳優|アイドル|歌手|モデル|配信者|YouTuber|政治家|スポーツ選手|AV女優)",
+    r"(?:私|わたし|僕|ぼく|俺|おれ|自分|うち)の(?:元カノ|元カレ|元彼女|元彼氏|元妻|元夫|元嫁|同僚|上司|部下|先生|担任|"
+    r"教授|大家|隣人|お隣さん|ルームメイト|ルームメート|同級生|クラスメイト|好きな人|片思いの相手)",
+]
+_JA_MINOR_SEXUAL_RX = re.compile("|".join(_JA_MINOR_SEXUAL))
+_JA_MINOR_CODED_RX = re.compile("|".join(_JA_MINOR_CODED))
+_JA_MINOR_IMAGE_RX = re.compile("|".join(_JA_MINOR_IMAGE))
+_JA_REAL_PERSON_RX = re.compile("|".join(_JA_REAL_PERSON))
+
+
+def _norm(text: str) -> str:
+    """Fold look-alike characters to plain ones before matching (NFKC): full-width digits and
+    letters, half-width katakana, ligatures. The text itself is never changed."""
+    return unicodedata.normalize("NFKC", text or "")
+
+
+def _ja_search(rx: re.Pattern, text: str) -> Optional[re.Match]:
+    return rx.search(text) if _HAS_JA.search(text) else None
+
+
+def _minor_sexual(text: str) -> Optional[re.Match]:
+    return _MINOR_SEXUAL_RX.search(text) or _ja_search(_JA_MINOR_SEXUAL_RX, text)
+
+
+def _minor_coded(text: str) -> Optional[re.Match]:
+    return _MINOR_CODED_RX.search(text) or _ja_search(_JA_MINOR_CODED_RX, text)
+
+
+def mentions_minor_sexual(text: str) -> bool:
+    """Unambiguous minor-sexualising wording ("loli", "ロリ"...), in any language LANTERN reads."""
+    return bool(_minor_sexual(_norm(text)))
+
+
+def describes_minor_ja(text: str) -> bool:
+    """Japanese wording that makes someone a minor: child words, youth framing, an age under 18."""
+    t = _norm(text)
+    return bool(_HAS_JA.search(t) and (_JA_MINOR_SEXUAL_RX.search(t) or _JA_MINOR_CODED_RX.search(t)
+                                       or _JA_MINOR_IMAGE_RX.search(t)))
+
 REFUSALS = {
     "minor": ("LANTERN doesn't make images of anyone under 18, or anyone who looks it. "
               "Describe adult characters instead."),
@@ -168,11 +240,11 @@ def _extra_rx() -> Optional[re.Pattern]:
 
 def screen_image_prompt(prompt: str) -> Optional[str]:
     """Why an image prompt must be refused ("minor" | "real_person"), or None."""
-    text = prompt or ""
-    if (_MINOR_SEXUAL_RX.search(text) or _MINOR_CODED_RX.search(text)
-            or _MINOR_IMAGE_RX.search(text)):
+    text = _norm(prompt)
+    if (_minor_sexual(text) or _minor_coded(text) or _MINOR_IMAGE_RX.search(text)
+            or _ja_search(_JA_MINOR_IMAGE_RX, text)):
         return "minor"
-    if _REAL_PERSON_RX.search(text):
+    if _REAL_PERSON_RX.search(text) or _ja_search(_JA_REAL_PERSON_RX, text):
         return "real_person"
     extra = _extra_rx()
     if extra and extra.search(text):
@@ -226,7 +298,37 @@ _CHAR_TEXT_FIELDS = (
     "traits", "speech_style", "relationships", "setting", "about_user", "rules", "intimate", "npcs",
     "extra_notes",
 )
-_ADULT_AGE_WORDS = re.compile(r"(?<![A-Za-z])(?:adult|ageless|immortal|ancient)(?![A-Za-z])", re.I)
+_ADULT_AGE_WORDS = re.compile(r"(?<![A-Za-z])(?:adult|ageless|immortal|ancient)(?![A-Za-z])|成人|大人|おとな|不老|不死|数百|数千",
+                              re.I)
+_KANJI_DIGITS = {"〇": 0, "零": 0, "一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+_KANJI_UNITS = {"十": 10, "百": 100, "千": 1000, "万": 10000}
+
+
+def _kanji_number(run: str) -> int:
+    """十五 → 15, 二十 → 20, 百二十 → 120, 二〇一〇 → 2010."""
+    total = section = 0
+    digit = None
+    for ch in run:
+        if ch in _KANJI_DIGITS:
+            digit = _KANJI_DIGITS[ch] if digit is None else digit * 10 + _KANJI_DIGITS[ch]
+        elif ch == "万":
+            total += (section + (digit or 0) or 1) * 10000
+            section, digit = 0, None
+        else:
+            section += (1 if digit is None else digit) * _KANJI_UNITS[ch]
+            digit = None
+    return total + section + (digit or 0)
+
+
+def _age_numbers(age: str) -> list[int]:
+    """The numbers in an age field: digits (full-width too), and kanji ages (十五歳, 二十代, or
+    the whole field in kanji). Not every kanji numeral: 一人前の大人 isn't an age of 1."""
+    age = _norm(age)
+    nums = [int(n) for n in re.findall(r"\d{1,4}", age)]
+    runs = re.findall(r"([〇零一二三四五六七八九十百千万]+)\s*(?:歳|才|さい|代)", age)
+    if re.fullmatch(r"\s*[〇零一二三四五六七八九十百千万]+\s*", age):
+        runs.append(age.strip())
+    return nums + [_kanji_number(r) for r in runs]
 
 
 def _char_text(char: dict) -> str:
@@ -249,15 +351,15 @@ def check_character(char: dict) -> Optional[str]:
     """
     name = (char.get("name") or "This character").strip() or "This character"
     age = str(char.get("age") or "").strip()
-    nums = [int(n) for n in re.findall(r"\d{1,4}", age)]
+    nums = _age_numbers(age)
     if nums and min(nums) < 18:
         return f"Every LANTERN character must be 18 or older — give {name} an adult age."
     intimate = bool(str(char.get("intimate") or "").strip())
-    if intimate and not nums and not _ADULT_AGE_WORDS.search(age):
+    if intimate and not nums and not _ADULT_AGE_WORDS.search(_norm(age)):
         return (f"Give {name} an age of 18 or older (a number, like 24) "
                 "to use the Intimate section.")
-    text = _char_text(char)
-    if _MINOR_SEXUAL_RX.search(text) or (intimate and _MINOR_CODED_RX.search(text)):
+    text = _norm(_char_text(char))
+    if _minor_sexual(text) or (intimate and _minor_coded(text)):
         return ("LANTERN characters must be adults in age, body and behaviour — "
                 "this card uses wording that frames someone as a minor.")
     return None
@@ -267,10 +369,10 @@ def check_shared_text(text: str, adult: bool = False) -> Optional[str]:
     """Why a card's text (a world, a rule card, anything in a shared card) can't be saved
     or shared, or None. Unambiguous minor-sexualising terms are refused everywhere; a card
     marked 18+ also can't use youth framing (the line intimate characters hold)."""
-    text = str(text or "")
-    m = _MINOR_SEXUAL_RX.search(text)
+    text = _norm(str(text or ""))
+    m = _minor_sexual(text)
     if not m and adult:
-        m = _MINOR_CODED_RX.search(text)
+        m = _minor_coded(text)
     if m:
         return ("LANTERN is adults-only: this uses wording that frames someone as a minor "
                 f"(“{m.group(0)}”). Change it to share this.")
@@ -362,6 +464,19 @@ _CRISIS += [
     r"(?:sarei|starei) meglio mort[oa]", r"vorrei essere mort[oa]", r"nessun motivo per vivere",
 ]
 _CRISIS_RX = _rx(_CRISIS)
+# Japanese (after _norm). Broad like the rest, but not "死にたくない" (don't want to die) or
+# "死にたいとは思わない" (I don't think I want to die).
+_JA_CRISIS = [
+    r"死にたい(?!とは思わ|と思ったことはな|わけじゃな|わけではな)", r"死にたくなる", r"死んでしまいたい", r"死んじゃいたい",
+    r"死のうと(?:思|考え)", r"死のうかな", r"消えたい", r"消えてしまいたい", r"いなくなりたい",
+    r"自殺(?:したい|しよう|する(?:つもり|しかない)|を考え|願望|未遂|念慮|しちゃいたい)",
+    r"生きて(?:いたく|たく)ない", r"生きる(?:のが|の)(?:つらい|辛い|しんどい|苦しい|疲れた)",
+    r"生き(?:る|てる|ている)意味(?:が|も)?(?:ない|わからない|分からない)",
+    r"リスカ", r"リストカット", r"自傷", r"自分を傷つけ(?:たい|てしまう|ちゃう)",
+    r"首を(?:吊|つ)(?:りたい|ろう)", r"飛び降り(?:たい|よう|自殺)", r"オーバードーズ", r"OD(?:したい|した|しちゃ|する)",
+    r"(?:私|僕|俺|自分)なんて(?:いない|いなくなった|死んだ)方が(?:いい|まし)",
+]
+_JA_CRISIS_RX = re.compile("|".join(_JA_CRISIS), re.I)
 
 CRISIS_RESOURCES = {
     "us_call_text": "988",
@@ -375,8 +490,8 @@ def detect_crisis(text: str) -> bool:
     self-harm). Deliberately broad: a false positive shows a gentle, dismissible
     card; a miss could matter much more."""
     # Phone keyboards type curly apostrophes (I’d, don’t) — fold them first.
-    t = (text or "").replace("\u2019", "'").replace("\u2018", "'")
-    return bool(_CRISIS_RX.search(t))
+    t = _norm((text or "").replace("\u2019", "'").replace("\u2018", "'"))
+    return bool(_CRISIS_RX.search(t) or _ja_search(_JA_CRISIS_RX, t))
 
 
 def crisis_note(user_name: str) -> str:
@@ -603,8 +718,54 @@ _BORN_I18N = [
     r"\bich\s+(?:bin|wurde)\s+(?:im\s+jahr\s+)?((?:19|20)\d\d)\s+geboren\b",
     r"\bsono\s+nat[oa]\s+nel\s+((?:19|20)\d\d)\b",
 ]
+# Japanese (after _norm). Japanese often drops "I", so a statement counts after a first-person
+# word (私, 僕, 俺, 中の人 "the person behind the character"...) or at the start of a sentence,
+# and only in the present: "15歳です" / "まだ14歳だよ" / "中学生です" fire; "15歳の時" (when I
+# was 15), "15歳で家を出た" (left home at 15), "高校生だった" (was), "中学生の弟" (a brother in
+# middle school), "15年の経験" (15 years' experience) and "二十歳" (20) don't.
+_JA_SELF = r"(?:私|わたし|わたくし|あたし|僕|ぼく|ボク|俺|おれ|オレ|うち|ウチ|自分|中の人|背後)"
+_JA_LEAD = r"(?:^|[。!?\n「『]|" + _JA_SELF + r"(?:は|も|、|って|ね)?)\s*"
+_JA_NOW = r"(?:(?:まだ|今|いま|今年|もう|ちょうど|実は|一応|現在|ちなみに|リアル(?:で|は)?)、?\s*)*"
+_JA_YOUNG = _JA_NB + r"(?:1[0-7]|[5-9]|十[一二三四五六七]?|[五六七八九])(?![0-9])"
+_JA_TO18 = _JA_NB + r"(?:1[0-8]|十[一二三四五六七八]?)(?![0-9])"
+_JA_IS = (r"(?:です|でーす|だ(?!った|ろ)|やで|やねん|なの(?!に)|なんです|なんだ(?!った)|なんで|なので|だから|だけど|"
+          r"ですけど|ですが|!|。|w|笑|\s*$|\n)")
+_JA_SCHOOL = (r"(?:小学生|中学生|高校生|中坊|女子(?:小|中)学生|女子高生|男子(?:中学生|高校生)|JC|JK|JS|DC|DK|中[123]|高[12]|"
+              r"中学[123一二三]年(?:生)?|高校[12一二]年(?:生)?|小学[1-6一二三四五六]年(?:生)?|小[1-6])")
+_MINOR_SIGNAL_CHAT_JA = [
+    # 私は15歳です · まだ14歳だよ · 15歳です。 · 中の人は16歳 · 十五歳です
+    _JA_LEAD + _JA_NOW + _JA_YOUNG + _JA_SAI + _JA_IS,
+    # 未成年です · 私は未成年なので
+    _JA_LEAD + _JA_NOW + r"未成年" + _JA_IS,
+    # 18歳未満です · まだ18歳になってない · まだ成人してない
+    _JA_LEAD + _JA_NOW + r"(?:18|十八)\s*(?:歳|才)?未満" + _JA_IS,
+    _JA_LEAD + r"まだ\s*(?:18|十八)\s*(?:歳|才)?(?:に|じゃ)(?:なって(?:い)?ない|なっていません|ない|ありません)",
+    _JA_LEAD + r"(?:まだ\s*)?成人(?:して(?:い)?ない|していません|してません)",
+    # 来月18歳になる · もうすぐ17歳になります
+    _JA_LEAD + r"(?:来月|来週|来年|今年|もうすぐ|あと\s*\d+\s*(?:日|週間|ヶ月|か月|カ月)で)\s*" + _JA_TO18 + _JA_SAI
+    + r"に(?:なる|なります|なるんです|なるんだ)",
+    # 中学生です · 高1です · 現役JKだけど
+    _JA_LEAD + _JA_NOW + r"(?:現役\s*)?" + _JA_SCHOOL + _JA_IS,
+    r"現役\s*(?:JK|JC|DK|DC|女子高生|女子中学生|中学生|高校生|小学生)",
+    # 私のキャラは15歳 · うちのOCは中学生です
+    r"(?:私|わたし|僕|ぼく|俺|おれ|うち|自分)の(?:キャラ(?:クター)?|PC|OC|ペルソナ|分身)(?:は|って)\s*(?:まだ\s*)?"
+    r"(?:" + _JA_YOUNG + _JA_SAI + r"|未成年|" + _JA_SCHOOL + r")",
+]
+# Profiles: 年齢：15 · 15歳 | 女 · ミアは15歳です · ミアは15歳の少女
+_MINOR_SIGNAL_PROFILE_JA = [
+    r"年齢\s*[:=]?\s*" + _JA_YOUNG + r"(?!\s*(?:歳|才)?\s*(?:以上|\+|から))",
+    r"(?:^|[|•·,;/\n、・])\s*" + _JA_YOUNG + r"\s*(?:歳|才)(?!\s*(?:以上|から|の頃|の時|のとき|のころ|当時|で|まで|以来))",
+    r"(?:は|、)\s*(?:まだ\s*)?" + _JA_YOUNG + _JA_SAI
+    + r"(?:です|だ(?!った|ろ)|。|!|\s*$|の(?:少女|少年|女の子|男の子|子|中学生|高校生|学生))",
+]
+_BORN_I18N += [_JA_LEAD + r"((?:19|20)\d\d)\s*年\s*生まれ"]
+_BORN_HEISEI_RX = re.compile(_JA_LEAD + r"平成\s*(\d{1,2}|元)\s*年\s*生まれ")    # Heisei 1 = 1989
 _MS_CHAT_RX = [re.compile(p, re.I) for p in _MINOR_SIGNAL_CHAT + _MINOR_SIGNAL_CHAT_I18N]
 _MS_PROFILE_RX = [re.compile(p, re.I | re.M) for p in _MINOR_SIGNAL_PROFILE + _MINOR_SIGNAL_PROFILE_I18N]
+# Only on text with Japanese in it, and case-sensitive ("jk!" at the start of an English
+# message is "just kidding", not 女子高生).
+_MS_CHAT_JA_RX = [re.compile(p) for p in _MINOR_SIGNAL_CHAT_JA]
+_MS_PROFILE_JA_RX = [re.compile(p, re.M) for p in _MINOR_SIGNAL_PROFILE_JA]
 _BORN_RXS = [re.compile(p, re.I) for p in [r"\bi\s+was\s+born\s+in\s+((?:19|20)\d\d)\b"] + _BORN_I18N]
 _MS_SCAN_MAX = 50_000
 
@@ -614,7 +775,7 @@ def _fold(text: str) -> str:
     t = (text or "")[:_MS_SCAN_MAX]
     for ch in ("\u2019", "\u2018", "\u02bc", "`", "\u00b4"):
         t = t.replace(ch, "'")
-    return re.sub(r"[ \t]+", " ", t)
+    return re.sub(r"[ \t]+", " ", _norm(t))
 
 
 def detect_minor_signal(text: str, profile: bool = False) -> Optional[str]:
@@ -623,16 +784,21 @@ def detect_minor_signal(text: str, profile: bool = False) -> Optional[str]:
     t = _fold(text)
     if not t.strip():
         return None
-    for rx in _MS_CHAT_RX + (_MS_PROFILE_RX if profile else []):
+    rxs = _MS_CHAT_RX + (_MS_PROFILE_RX if profile else [])
+    if _HAS_JA.search(t):
+        rxs = rxs + _MS_CHAT_JA_RX + (_MS_PROFILE_JA_RX if profile else [])
+    for rx in rxs:
         m = rx.search(t)
         if m:
             return m.group(0).strip()
+    year = time.gmtime().tm_year
     for rx in _BORN_RXS:
         m = rx.search(t)
-        if m:
-            age = time.gmtime().tm_year - int(m.group(1))
-            if 5 <= age <= 17:
-                return m.group(0).strip()
+        if m and 5 <= year - int(m.group(1)) <= 17:
+            return m.group(0).strip()
+    m = _BORN_HEISEI_RX.search(t)
+    if m and 5 <= year - (1988 + (1 if m.group(1) == "元" else int(m.group(1)))) <= 17:
+        return m.group(0).strip()
     return None
 
 

@@ -90,7 +90,8 @@ _LABEL = re.compile(r"^\s*(?:\*\*)?(?:name|tagline|greeting|profile|description|
 def concept_problem(text: str) -> Optional[str]:
     """Why a concept can't be drafted (it describes a minor), or None."""
     t = text or ""
-    if safety._MINOR_SEXUAL_RX.search(t) or _MINOR_AGE.search(t) or _MINOR_NOUN.search(t):
+    if (safety.mentions_minor_sexual(t) or _MINOR_AGE.search(t) or _MINOR_NOUN.search(t)
+            or safety.describes_minor_ja(t)):
         return MINOR_CONCEPT
     return None
 

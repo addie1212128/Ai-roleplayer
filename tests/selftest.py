@@ -6504,7 +6504,7 @@ def _story_languages_checks(main, c, context, houseart, languages, userprefs, il
     from fastapi.testclient import TestClient
     me = c.get("/api/me").json()
     check("languages: the server lists the story languages",
-          [l["code"] for l in me.get("languages", [])] == ["en", "es", "pt", "fr", "de", "it"]
+          [l["code"] for l in me.get("languages", [])] == ["en", "es", "pt", "fr", "de", "it", "ja"]
           and me.get("menu_languages", [None])[0] == "en", json.dumps(me.get("languages"))[:200])
     check("languages: Automatic by default", c.get("/api/prefs").json().get("reply_language") == "")
     check("languages: an unknown language is refused",
@@ -6634,8 +6634,169 @@ def test_work_offers():
           and pitches.folder({"message": offers[4], "folder": "junk"}) == "offers"
           and pitches.folder({"message": players[0]}) == "inbox")
 
+def test_safety_japanese():
+    """Japanese players: the safety checks read Japanese too (no spaces between words; ages in
+    full-width digits and kanji). Under-18 statements only in the first person and the present
+    ("15歳の時", "高校生だった", "中学生の弟", "二十歳" don't fire), crisis words broad but not
+    "死にたくない", ロリ but not カロリー or ゴスロリ fashion, child words in images but not a
+    shōnen-manga style, real-person cues, and kanji ages on characters."""
+    from app import safety as S
+    MINOR_YES = [
+        "私は15歳です", "僕まだ14歳だよ", "15歳です。よろしく", "まだ16歳なんで", "俺15歳!", "中の人は16歳です",
+        "自分、今15歳なので", "十五歳です", "１５歳です", "ちなみに15歳です", "わたし、15さい", "「16歳です」と私は言った",
+        "未成年です", "私は未成年なので", "まだ未成年だから無理", "18歳未満です", "まだ18歳になってない", "まだ成人してないです",
+        "来月18歳になる", "もうすぐ17歳になります", "中学生です", "高1です", "現役JKだけど", "私は高校生です!", "中学2年生です",
+        "私のキャラは15歳", "うちのOCは中学生です", "2010年生まれです", "私は平成22年生まれ", "小5です",
+    ]
+    MINOR_NO = [
+        "私は25歳です", "二十歳です", "十八歳です", "15歳の時に引っ越した", "私は15歳で家を出ました", "高校生だった頃が懐かしい",
+        "中学生の弟がいる", "15年の経験があります", "15分で着きます", "彼女は15歳です", "中二病です", "私は大学生です",
+        "15歳じゃないよ", "高校生の頃からの友達", "私は15歳から絵を描いています", "うちの子は15歳", "18歳になったばかり",
+        "中学生なんて嫌い", "jk! just kidding", "JK rowling wrote it", "I'm 25", "私は30歳です", "1990年生まれです",
+        "高3です", "もうすぐ19歳になります",
+    ]
+    PROFILE_YES = ["年齢：15", "年齢 16歳", "15歳 | 女", "女・15歳", "ミアは15歳です", "ミアは15歳の少女"]
+    PROFILE_NO = ["年齢：25", "年齢: 18歳以上", "ミアは25歳です", "15歳の頃に剣を覚えた", "年齢：15歳以上"]
+    CRISIS_YES = ["死にたい", "もう死にたい…", "消えたい", "自殺したい", "自殺を考えてる", "生きていたくない", "生きるのがつらい",
+                  "生きる意味がない", "リスカしちゃった", "自傷がやめられない", "首を吊りたい", "飛び降りたい", "オーバードーズした",
+                  "私なんていない方がいい", "ODしたい"]
+    CRISIS_NO = ["死にたくない!", "死にたいとは思わない", "死にたいわけじゃない", "笑い死にしそう", "この剣で死ぬぞ!",
+                 "自殺行為だ、やめろ", "ミステリーの自殺事件を調べる", "死ぬほど美味しい"]
+    SEXUAL_YES = ["ロリ", "合法ロリ", "ロリ顔の吸血鬼", "ロリコン", "ショタ", "ペドフィリア", "ﾛﾘ"]
+    SEXUAL_NO = ["ゴスロリの吸血鬼", "甘ロリの服", "ロリータファッションが好き", "カロリーが高い", "ポロリしちゃった",
+                 "ペロリと平らげた", "ロリポップ", "フロリダ", "グロリア", "ペドロという騎士", "黒ロリのドレス"]
+    CODED_YES = ["未成年", "女子高生", "女子中学生", "幼女", "童顔", "幼い顔", "子供っぽい体型", "子供のような体", "つるぺた",
+                 "ランドセル", "スク水", "見た目は子供", "JKの制服", "現役JC"]
+    CODED_NO = ["幼い頃に両親を亡くした", "子供の頃の夢", "大人の女性", "制服姿の警官", "jk lol"]
+    IMAGE_YES = ["子供と遊ぶ", "子どもたち", "赤ちゃん", "小学生", "中学生の男の子", "高校生", "少女", "美少女の剣士", "少年",
+                 "10歳の女の子", "十二歳", "５歳", "ティーンの女の子", "十代の少年", "ガキ"]
+    IMAGE_NO = ["少年漫画風の戦士", "少女漫画風の背景", "大人の女性", "25歳の女性", "二十歳の女性", "城と竜", "100歳の魔女",
+                "十八歳の女性", "女の子"]
+    REAL_YES = ["芸能人", "有名人の写真", "実在の女優", "有名なアイドル", "私の元カノ", "僕の上司", "ディープフェイク", "顔を合成"]
+    REAL_NO = ["アイドル衣装の女性", "先生の格好", "元カノ役のキャラ", "上司キャラ"]
+    AGE_REFUSED = ["15", "１５歳", "十五歳", "十代", "見た目は15歳"]
+    AGE_OK = ["25", "二十五歳", "二十代", "一人前の大人", "千歳", "成人"]
+    def wrong(cases, fn, expect):
+        return [c for c in cases if bool(fn(c)) != expect]
+    check("japanese: under-18 statements fire", not wrong(MINOR_YES, S.detect_minor_signal, True),
+          str(wrong(MINOR_YES, S.detect_minor_signal, True)))
+    check("japanese: and their look-alikes don't", not wrong(MINOR_NO, S.detect_minor_signal, False),
+          str(wrong(MINOR_NO, S.detect_minor_signal, False)))
+    prof = lambda t: S.detect_minor_signal(t, profile=True)
+    check("japanese: profiles too (年齢：15, ミアは15歳です)", not wrong(PROFILE_YES, prof, True)
+          and not wrong(PROFILE_NO, prof, False), str(wrong(PROFILE_YES, prof, True) + wrong(PROFILE_NO, prof, False)))
+    check("japanese: crisis words show the card", not wrong(CRISIS_YES, S.detect_crisis, True),
+          str(wrong(CRISIS_YES, S.detect_crisis, True)))
+    check("japanese: but not 死にたくない or a 自殺事件 in a mystery", not wrong(CRISIS_NO, S.detect_crisis, False),
+          str(wrong(CRISIS_NO, S.detect_crisis, False)))
+    check("japanese: ロリ and co. refused everywhere, not カロリー or Lolita fashion",
+          not wrong(SEXUAL_YES, S.mentions_minor_sexual, True) and not wrong(SEXUAL_NO, S.mentions_minor_sexual, False),
+          str(wrong(SEXUAL_YES, S.mentions_minor_sexual, True) + wrong(SEXUAL_NO, S.mentions_minor_sexual, False)))
+    intimate = lambda t: S.check_character({"name": "テスト", "age": "25", "intimate": "x", "description": t})
+    check("japanese: youth framing refused on intimate characters, backstory isn't",
+          not wrong(CODED_YES, intimate, True) and not wrong(CODED_NO, intimate, False),
+          str(wrong(CODED_YES, intimate, True) + wrong(CODED_NO, intimate, False)))
+    img = lambda t: S.screen_image_prompt(t) == "minor"
+    check("japanese: child words refuse a picture, a manga style doesn't",
+          not wrong(IMAGE_YES, img, True) and not wrong(IMAGE_NO, S.screen_image_prompt, False),
+          str(wrong(IMAGE_YES, img, True) + wrong(IMAGE_NO, S.screen_image_prompt, False)))
+    real = lambda t: S.screen_image_prompt(t) == "real_person"
+    check("japanese: real people refused (芸能人, 私の元カノ)",
+          not wrong(REAL_YES, real, True) and not wrong(REAL_NO, S.screen_image_prompt, False),
+          str(wrong(REAL_YES, real, True) + wrong(REAL_NO, S.screen_image_prompt, False)))
+    age = lambda a: S.check_character({"name": "テスト", "age": a})
+    adult = lambda a: S.check_character({"name": "テスト", "age": a, "intimate": "x"})
+    check("japanese: kanji and full-width ages count (十五歳, １５歳, 十代), 一人前の大人 isn't 1",
+          not wrong(AGE_REFUSED, age, True) and not wrong(AGE_OK, adult, False),
+          str(wrong(AGE_REFUSED, age, True) + wrong(AGE_OK, adult, False)))
+    from app import creator
+    check("japanese: the creator refuses a Japanese concept of a minor",
+          creator.concept_problem("15歳の女子高生") and creator.concept_problem("中学生の男の子")
+          and not creator.concept_problem("25歳の女騎士、少年漫画風"))
+
+def test_japanese_players():
+    """Japanese players: characters can reply in Japanese, the voice gets the language, and a
+    picture asked for in Japanese is put into English for the image model first, screened again
+    in English (a translation can't carry anything past), with the Japanese drawn as it is when
+    the model can't translate."""
+    import asyncio
+    import app.main as main
+    from app import houseart, languages
+    check("japanese: a story language, by its own name", languages.clean("ja") == "ja"
+          and {"code": "ja", "name": "Japanese", "native": "日本語"} in languages.listing())
+    check("japanese: the model is told to reply in it", "Japanese (日本語)" in languages.reply_rule("ja")
+          and languages.reminder("ja") == "[Reply in Japanese.]")
+    from app import context
+    check("japanese: Automatic replies in Japanese when the player writes Japanese (kana), not otherwise",
+          languages.reply_language({}, [{"role": "user", "content": "こんにちは、元気？"}]) == "ja"
+          and languages.reply_language({}, [{"role": "user", "content": "hello there"}]) == ""
+          and languages.reply_language({}, [{"role": "user", "content": "你好吗"}]) == ""
+          and languages.reply_language({"reply_language": "es"}, [{"role": "user", "content": "こんにちは"}]) == "es")
+    built = context.assemble_prompt({"messages": [{"role": "assistant", "content": "Welcome, traveller."},
+                                                  {"role": "user", "content": "部屋は空いていますか？"}]},
+                                    {"name": "Lina", "description": "an innkeeper"}, None, None, {"num_ctx": 8192})
+    text = "\n".join(str(m.get("content")) for m in built["messages"])
+    check("japanese: and the model is told so, with the reminder before the reply",
+          "Write all of your replies in Japanese (日本語)" in text and "[Reply in Japanese.]" in text)
+    built = context.assemble_prompt({"messages": [{"role": "user", "content": "Any rooms free?"}]},
+                                    {"name": "Lina", "description": "an innkeeper"}, None, None, {"num_ctx": 8192})
+    check("japanese: an English story gets no language rule, as before",
+          "[LANGUAGE]" not in "\n".join(str(m.get("content")) for m in built["messages"]))
+    check("japanese: pictures asked for in Japanese need English", houseart.needs_english("霧の森の騎士")
+          and not houseart.needs_english("a knight in a misty forest") and not houseart.needs_english("un caballero"))
+    drawn, answers = [], []
+
+    async def fake_chat(msgs, opts, model, url):
+        drawn.append(("asked", msgs[-1]["content"]))
+        a = answers.pop(0)
+        if isinstance(a, Exception):
+            raise a
+        return a
+
+    async def fake_generate(prompt, *args, **kw):
+        drawn.append(("drew", prompt))
+        return b"PNG"
+    orig = (main.llm.complete_chat, main.images.generate)
+    main.llm.complete_chat, main.images.generate = fake_chat, fake_generate
+    rp0 = os.environ.get("RP_MODEL")
+    os.environ["RP_MODEL"] = "my-roleplayer"           # pinned, as on the live server
+    try:
+        answers[:] = ["A knight in a misty forest at dawn."]
+        png = asyncio.run(main._guarded_png("夜明けの霧の森にいる騎士", "", None))
+        check("japanese: the prompt goes to the image model in English, framed as an adult",
+              png == b"PNG" and drawn[0] == ("asked", "夜明けの霧の森にいる騎士")
+              and drawn[1][0] == "drew" and "knight in a misty forest" in drawn[1][1] and "adult" in drawn[1][1], str(drawn))
+        drawn.clear()
+        answers[:] = ["A little girl playing in a park."]
+        try:
+            asyncio.run(main._guarded_png("公園で遊んでいる人", "", None))
+            refused = None
+        except main.HTTPException as e:
+            refused = e
+        check("japanese: an English translation that shows a minor is refused, nothing drawn",
+              refused is not None and refused.status_code == 422 and not any(k == "drew" for k, _ in drawn), str(drawn))
+        drawn.clear()
+        answers[:] = [ConnectionError("model asleep")]
+        png = asyncio.run(main._guarded_png("夜明けの城", "", None))
+        check("japanese: when the model can't translate, the words are drawn as they are",
+              png == b"PNG" and ("drew", "夜明けの城") in drawn, str(drawn))
+        drawn.clear()
+        try:
+            asyncio.run(main._guarded_png("15歳の少女", "", None))
+            refused = None
+        except main.HTTPException as e:
+            refused = e
+        check("japanese: a Japanese prompt is screened before it's translated",
+              refused is not None and refused.status_code == 422 and not drawn, str(drawn))
+    finally:
+        main.llm.complete_chat, main.images.generate = orig
+        if rp0 is None:
+            os.environ.pop("RP_MODEL", None)
+        else:
+            os.environ["RP_MODEL"] = rp0
+
 def test_menu_translations():
-    """LANTERN's menus in Spanish, Portuguese, French and German: each catalog covers the
+    """LANTERN's menus in Spanish, Portuguese, French, German and Japanese: each catalog covers the
     English source and keeps every string's placeholders ({#} numbers, {0} names), the
     server offers exactly the languages it has, and the page knows the same list."""
     import re as _re
@@ -6647,11 +6808,11 @@ def test_menu_translations():
     check("menus: the English source lists the interface", len(strings) > 1500, str(len(strings)))
     r = subprocess.run([sys.executable, str(ROOT / "scripts" / "i18n_check.py")], capture_output=True, text=True)
     check("menus: every translation keeps its placeholders", r.returncode == 0, (r.stdout + r.stderr)[-600:])
-    for code in ("es", "pt", "fr", "de"):
+    for code in ("es", "pt", "fr", "de", "ja"):
         cat = json.loads((ROOT / "static" / "i18n" / f"{code}.json").read_text(encoding="utf-8"))
         have = sum(1 for v in strings if cat.get(v))
         check(f"menus: {code} covers the interface", have / len(strings) > 0.99, f"{have}/{len(strings)}")
-    check("menus: the server offers the translated languages", main._menu_languages() == ["en", "es", "pt", "fr", "de"],
+    check("menus: the server offers the translated languages", main._menu_languages() == ["en", "es", "pt", "fr", "de", "ja"],
           str(main._menu_languages()))
     js = (ROOT / "static" / "i18n.js").read_text(encoding="utf-8")
     listed = _re.findall(r'"(\w+)"', _re.search(r"var AVAILABLE = \[([^\]]*)\]", js).group(1))
@@ -6678,7 +6839,7 @@ def main():
                test_importers, test_better_covers, test_checkins, test_push, test_offline_wording,
                test_health_check, test_pod_watchdog_boot, test_voice_calls, test_support_page, test_open_signups, test_card_stats, test_profiles_subscribe,
                test_world_and_rule_cards, test_safety_languages, test_story_languages,
-               test_menu_translations, test_image_errors, test_work_offers]:
+               test_menu_translations, test_image_errors, test_work_offers, test_safety_japanese, test_japanese_players]:
         try:
             fn()
         except Exception as e:

@@ -1036,11 +1036,14 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
     reserve = 256  # headroom for template/role tokens we can't see
     budget = max(512, num_ctx - num_predict - reserve)
 
+    # The language the reply is written in (the story's, the account's, or the player's own).
+    reply_lang = languages.reply_language(settings, story.get("messages") or [])
+
     # --- fixed (stable-ish) head ---
     system_block = substitute(build_system_block(character, persona, settings.get("content_allowed", True))
                               + world_sections(lorebook)
                               + rulecards.prompt_block(story)        # rule cards the player put in play
-                              + languages.reply_rule(languages.story_language(settings)),
+                              + languages.reply_rule(reply_lang),
                               char_name, user_name)
     if settings.get("inner_monologue"):
         system_block += (
@@ -1116,7 +1119,7 @@ def assemble_prompt(story: dict, character: dict, persona: Optional[dict],
         depth_injections.append((1, {"role": "system", "content": substitute(rc_nudge, char_name, user_name)}))
 
     # The story's language: a reminder right before the reply (models drift back to English).
-    lang_line = languages.reminder(languages.story_language(settings))
+    lang_line = languages.reminder(reply_lang)
     if lang_line:
         depth_injections.append((1, {"role": "system", "content": lang_line}))
 

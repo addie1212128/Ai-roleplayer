@@ -2482,6 +2482,22 @@ async def _generate_safe_image(req: ImgGenReq, uid: str, user: Optional[dict],
     return await _guarded_png(req.prompt, req.negative, user, width, height, req.steps, req.seed)
 
 
+async def _english_prompt(prompt: str) -> str:
+    """The prompt in English for the image model, or "" when the model can't say."""
+    model = locked_model() or _recent_model()
+    if not model:
+        return ""
+    try:
+        out = await asyncio.wait_for(
+            llm.complete_chat(houseart.prompt_en_messages(prompt),
+                              {"temperature": 0.2, "num_predict": 160, "num_ctx": 4096}, model, OLLAMA_URL),
+            MOMENT_TIMEOUT)
+    except Exception:
+        return ""
+    english = houseart.clean_moment_line(context.strip_think(out))
+    return "" if houseart.needs_english(english) else english
+
+
 async def _guarded_png(prompt: str, negative: str, user: Optional[dict], width=None, height=None,
                        steps=None, seed=None, kind: str = "image") -> bytes:
     """The guardrails every generated image passes (user-made or painted on its own):
@@ -2493,8 +2509,16 @@ async def _guarded_png(prompt: str, negative: str, user: Optional[dict], width=N
     if why:
         safety.log_event("image_prompt_blocked", why if kind == "image" else f"{why} ({kind})", prompt, user)
         raise HTTPException(422, safety.REFUSALS[why])
+    draw = prompt
+    if houseart.needs_english(prompt):         # a Japanese prompt: the image model reads English
+        english = await _english_prompt(prompt)
+        why = safety.screen_image_prompt(english) if english else None
+        if why:
+            safety.log_event("image_prompt_blocked", f"{why} (in English)", f"{prompt} → {english}", user)
+            raise HTTPException(422, safety.REFUSALS[why])
+        draw = english or prompt
     try:
-        png = await images.generate(safety.frame_adults(prompt),
+        png = await images.generate(safety.frame_adults(draw),
                                     safety.with_safety_negative(negative),
                                     steps, width, height, seed)
     except images.SafetyBlocked:
@@ -2899,7 +2923,7 @@ _IMPORT_REFUSED = ("This has content LANTERN doesn't allow (sexual content invol
 
 def _import_text_problem(texts) -> Optional[str]:
     joined = "\n".join(t for t in texts if isinstance(t, str) and t)
-    return _IMPORT_REFUSED if joined and safety._MINOR_SEXUAL_RX.search(joined) else None
+    return _IMPORT_REFUSED if joined and safety.mentions_minor_sexual(joined) else None
 
 
 def _chat_texts(it: dict):

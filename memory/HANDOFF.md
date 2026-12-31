@@ -4,6 +4,40 @@ LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod, reac
 Tailscale (pod node `lantern-pod` = 100.109.84.121; /etc/lantern.env OLLAMA_URL / RP_TTS_URL / RP_IMG_URL
 point at :11434 / :5005 / :5006 there), built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## 2026-12-31 — JAPANESE PLAYERS (language 1 of the one-at-a-time plan) (deploy: VPS pull + restart)
+Owner: "build everything one language at a time and one country at a time; don't care about Russia, China or
+Iran; make the languages for the large player groups". Japanese first. Owner was told LANTERN won't be set up
+to evade country blocks (those countries' adult-content laws; liability for the owner and players).
+- SAFETY (app/safety.py), the gate for any new language: Japanese has no spaces, so its lists (_JA_*) run on
+  their own, only on text containing Japanese, after _norm() (NFKC: full-width digits/letters, half-width
+  katakana). Ages in kanji too (_JA_NB keeps 二十歳 = 20 from reading as 10). Crisis words (死にたい, 消えたい,
+  自殺したい, リスカ...; not 死にたくない / 死にたいとは思わない), under-18 statements (first person or sentence
+  start, present tense only: 15歳です, まだ14歳, 中学生です, 高1, 現役JK, 未成年です, 来月18歳になる, 2010年生まれ,
+  平成22年生まれ; not 15歳の時, 15歳で家を出た, 高校生だった, 中学生の弟, 中二病, 二十歳, 高3), profiles (年齢：15,
+  ミアは15歳です), minor-sexual (ロリ but not カロリー/ポロリ/ゴスロリ/甘ロリ/ロリータ服, ショタ, ペド not ペドロ,
+  児童ポルノ), youth framing (女子高生, JK/JC/JS/DK/DC capitals only + Japanese present, 童顔, 幼い顔, ランドセル,
+  スク水...), child words in images (子供, 小学生, 高校生, 少女/少年 but not 少女漫画/少年漫画 styles, 十代, ages),
+  real-person cues (芸能人, 実在の女優, 私の元カノ). Character age fields read kanji (十五歳, 二十代; 一人前の大人 isn't 1).
+  Public helpers: mentions_minor_sexual() (import + creator), describes_minor_ja() (creator concepts).
+  selftest test_safety_japanese (173 phrases). English JK = "just kidding" never fires (Japanese-gated, case-sens.).
+- REPLIES: languages.py "ja" (日本語). Automatic ("the language you write in") now adds the Japanese rule +
+  reminder when the player's latest message has kana (languages.reply_language; kana = only Japanese, so Chinese
+  doesn't trip it); nothing changes for other languages. Voice: textLang() in app.js picks ja for kana text
+  (pod Chatterbox multilingual "ja" needs pykakasi, a dependency of chatterbox-tts 0.1.7; old pods: pip install -U
+  chatterbox-tts); browser voices ja-JP. STT: Whisper.
+- PICTURES: a prompt with Japanese is put into English by the story model (main._english_prompt, houseart
+  PROMPT_EN_SYSTEM) before drawing; screened in Japanese first and again in English; drawn as written if the
+  model can't translate. (SDXL's text encoder can't read Japanese.)
+- CRISIS CARD: players in Japan (time zone Asia/Tokyo, or Japanese menus/story) see Japan's lines instead of US:
+  よりそいホットライン 0120-279-338 (free, 24h), いのちの電話 0120-783-556 (free, 16–21h), TELL Lifeline (English)
+  0800-300-8355. Verified 2026-12-31 on MHLW まもろうよこころ + TELL. (#いのちSOS left out: hours changed Dec 2026.)
+  safety.html lists the Japan line too.
+- MENUS: static/i18n/ja.json (2,226 strings), translated in 8 parts with a glossary (story ストーリー, lines
+  NGライン, veils ぼかし, check-ins 声かけ, off the record オフレコ, rule card ルールカード...), polite です/ます.
+  AVAILABLE in i18n.js + _menu_languages get "ja"; a Japanese device gets Japanese menus by itself. CSS
+  :root:lang(ja) adds Hiragino / Yu Gothic / Yu Mincho / Noto JP to the font stacks, no fake italics.
+- Next languages (owner's plan): one at a time for big player groups; see the reply for the proposed order.
+
 ## 2026-12-31 — WORK OFFERS: contact-form pitches get their own folder (deploy: VPS pull + restart)
 Freelancers who saw the owner's Upwork job post (UX/UI review) pitched through the contact form instead.
 Owner asked "turn off all emails from non members", then "or add a filter for people emailing me for UI and UX

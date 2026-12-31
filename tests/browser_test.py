@@ -874,11 +874,12 @@ def main():
         # what's checked (visible, and filled), not just for the first option to exist.
         try:
             page.wait_for_function("(() => { const s = document.querySelector('#prefs-reply-lang');"
-                                   " return !!(s && s.offsetParent && s.options.length === 7); })()", timeout=5000)
+                                   " return !!(s && s.offsetParent && s.options.length === 8); })()", timeout=5000)
         except Exception:
             pass
-        check("UI: Preferences › Language offers Automatic and six story languages",
-              page.locator("#prefs-reply-lang option").count() == 7 and page.is_visible("#prefs-reply-lang"),
+        check("UI: Preferences › Language offers Automatic and seven story languages, Japanese among them",
+              page.locator("#prefs-reply-lang option").count() == 8 and page.is_visible("#prefs-reply-lang")
+              and page.locator('#prefs-reply-lang option[value="ja"]').count() == 1,
               f"options={page.locator('#prefs-reply-lang option').count()} visible={page.is_visible('#prefs-reply-lang')}")
         page.select_option("#prefs-reply-lang", "it")
         page.wait_for_function("state.uprefs && state.uprefs.reply_language === 'it'", timeout=4000)
@@ -1277,7 +1278,7 @@ def main():
         check("UI: the app's yes/no questions are translated too", es_dialogs[-1:] == [es["Delete this place?"]], str(es_dialogs))
         pes.evaluate("navigate('#/preferences/language')")
         pes.wait_for_selector("#prefs-ui-lang-row:not(.hidden) #prefs-ui-lang", timeout=4000)
-        check("UI: Preferences offers the menu languages", pes.locator("#prefs-ui-lang option").count() == 6)
+        check("UI: Preferences offers the menu languages", pes.locator("#prefs-ui-lang option").count() == 7)
         with pes.expect_navigation(timeout=8000):
             pes.select_option("#prefs-ui-lang", "en")
         pes.wait_for_function("window.LANTERN_I18N && LANTERN_I18N.lang === 'en'", timeout=8000)
@@ -1286,6 +1287,35 @@ def main():
         check("UI: no page errors in Spanish", not es_errors, str(es_errors[:3]))
         pes.evaluate("savePrefsPatch({ ui_language: '' })")      # leave the shared preferences as they were
         ctx_es.close()
+
+        # ---- Japanese: a phone in Japan gets Japanese menus, Japanese fonts, Japan's help lines ----
+        ja = json.loads((ROOT / "static" / "i18n" / "ja.json").read_text(encoding="utf-8"))
+        ctx_ja = browser.new_context(locale="ja-JP", timezone_id="Asia/Tokyo", viewport={"width": 390, "height": 844},
+                                     is_mobile=True, has_touch=True)
+        pja = ctx_ja.new_page()
+        ja_errors = []
+        pja.on("pageerror", lambda e: ja_errors.append(str(e)))
+        pja.goto(base + "/#/home")
+        pja.wait_for_function("window.LANTERN_I18N && LANTERN_I18N.ready && LANTERN_I18N.lang === 'ja'", timeout=8000)
+        try:
+            pja.wait_for_selector("#welcome-modal:not(.hidden)", timeout=3000); pja.click("#welcome-close")
+        except Exception:
+            pass
+        check("UI: a Japanese phone gets Japanese menus",
+              pja.evaluate("document.documentElement.lang") == "ja"
+              and pja.evaluate("(s) => LANTERN_I18N.tr(s)", "Stories") == ja["Stories"]
+              and pja.evaluate("(s) => LANTERN_I18N.tr(s)", "Companion AI may not be suitable for minors")
+              == ja["Companion AI may not be suitable for minors"])
+        font = pja.evaluate("getComputedStyle(document.body).fontFamily")
+        check("UI: Japanese menus use Japanese fonts", "Hiragino Sans" in font and "Noto Sans JP" in font, font)
+        pja.evaluate("showCrisisCard()")
+        jp_line = pja.evaluate("document.querySelector('#sc-lines-jp').textContent")
+        check("UI: a player in Japan sees Japan's help lines, in Japanese, not the US ones",
+              pja.evaluate("!document.querySelector('#sc-lines-jp').classList.contains('hidden')"
+                           " && document.querySelector('#sc-lines-us').classList.contains('hidden')")
+              and "0120-279-338" in jp_line and "よりそいホットライン" in jp_line, jp_line)
+        check("UI: no page errors in Japanese", not ja_errors, str(ja_errors[:3]))
+        ctx_ja.close()
 
         page.screenshot(path=str(TMP / "ui.png"), full_page=True)
         page.close()      # signed-in pages next: the single-user page's polls would start failing

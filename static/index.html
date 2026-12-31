@@ -622,7 +622,7 @@
         <!-- Safety floor: the crisis card (shown when the user's own words suggest
              real distress) and the periodic "this is an AI" reminder. -->
         <div id="safety-card" class="safety-card hidden" role="status" aria-live="polite">
-          <div class="sc-body"><b>Stepping out of the story for a moment.</b> If something real is weighing on you, you can call or text <b>988</b> (US), text <b>HOME</b> to <b>741741</b>, or find a free, confidential line near you at <a href="https://findahelpline.com" target="_blank" rel="noopener">findahelpline.com</a>.</div>
+          <div class="sc-body"><b>Stepping out of the story for a moment.</b> <span id="sc-lines-us">If something real is weighing on you, you can call or text <b>988</b> (US), text <b>HOME</b> to <b>741741</b>, or find a free, confidential line near you at <a href="https://findahelpline.com" target="_blank" rel="noopener">findahelpline.com</a>.</span><span id="sc-lines-jp" class="hidden">If something real is weighing on you, you can call the Yorisoi Hotline at 0120-279-338 (free, 24 hours) or Inochi no Denwa at 0120-783-556 (free, 4–9 pm). In English: TELL Lifeline, 0800-300-8355.</span></div>
           <div class="sc-acts">
             <a class="sc-help" href="https://findahelpline.com" target="_blank" rel="noopener">Find support now</a>
             <button id="safety-card-ok" type="button" class="ghost">I’m okay — back to the story</button>
@@ -1161,7 +1161,7 @@
     <div class="modal-card wide">
       <h3 id="lore-modal-title">New World</h3>
       <label class="field"><span>Name</span><input id="l-name" type="text" placeholder="e.g. The Reach" /></label>
-      <p class="hint">A <b>World</b> holds the setting your characters share. Its <b>setting, rules &amp; NPCs</b> go to the AI for every scene in this world; <b>lore entries</b> below surface only when their keyword comes up. Use <code>{{char}}</code> / <code>{{user}}</code> anywhere.</p>
+      <p class="hint"><b>A World</b> holds the setting your characters share. Its <b>setting, rules &amp; NPCs</b> go to the AI for every scene in this world; <b>lore entries</b> below surface only when their keyword comes up. Use <code>{{char}}</code> / <code>{{user}}</code> anywhere.</p>
       <label class="field"><span>Setting <em>(time period, world type, genre, tone)</em></span><textarea id="l-setting" rows="3"></textarea></label>
       <label class="field"><span>Rules <em>(GM constraints — e.g. “no modern tech”, “magic has a cost”)</em></span><textarea id="l-rules" rows="3"></textarea></label>
       <label class="field"><span>NPCs <em>(recurring characters the bot can bring in)</em></span><textarea id="l-npcs" rows="2"></textarea></label>

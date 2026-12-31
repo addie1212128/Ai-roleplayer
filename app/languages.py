@@ -8,6 +8,8 @@ slip past them by writing in another language.
 """
 from __future__ import annotations
 
+import re
+
 # code: (English name, its own name)
 LANGUAGES = {
     "en": ("English", "English"),
@@ -16,6 +18,7 @@ LANGUAGES = {
     "fr": ("French", "Français"),
     "de": ("German", "Deutsch"),
     "it": ("Italian", "Italiano"),
+    "ja": ("Japanese", "日本語"),
 }
 
 
@@ -38,6 +41,28 @@ def story_language(settings: dict) -> str:
     """The language a story replies in: its own setting, else the account's, else ""."""
     settings = settings or {}
     return clean(settings.get("reply_language")) or clean((settings.get("account_prefs") or {}).get("reply_language"))
+
+
+_KANA = re.compile(r"[\u3040-\u309f\u30a0-\u30ff]")      # hiragana, katakana: only Japanese uses them
+
+
+def written_language(text: str) -> str:
+    """The language a message is plainly written in, where that's certain: Japanese (kana).
+    "" otherwise, and the model follows the words as before."""
+    return "ja" if _KANA.search(text or "") else ""
+
+
+def reply_language(settings: dict, messages: list) -> str:
+    """The language the next reply is written in: the story's or the account's choice; else
+    (Automatic, "the language you write in") Japanese when the player's latest message is in
+    Japanese, since a model tuned on English stories can drift back to English; else ""."""
+    code = story_language(settings)
+    if code:
+        return code
+    for m in reversed(messages or []):
+        if m.get("role") == "user" and str(m.get("content") or "").strip():
+            return written_language(m.get("content"))
+    return ""
 
 
 def reply_rule(code: str) -> str:

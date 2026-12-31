@@ -307,7 +307,7 @@ function speak(text, btnEl, charId) {
 // The browser's voice for the story's language: your chosen voice if it speaks it,
 // else the first voice that does (an English voice reading Spanish sounds wrong).
 function _voiceForLang(u, chosen) {
-  const lang = storyLang();
+  const lang = textLang(u.text);
   if (!lang || lang === "en") { if (chosen) u.voice = chosen; return; }
   u.lang = _LANG_TAG[lang] || lang;
   if (chosen && String(chosen.lang || "").toLowerCase().startsWith(lang)) { u.voice = chosen; return; }
@@ -341,7 +341,7 @@ async function _speakServer(clean, btnEl, charId) {
       const res = await fetch("/api/tts", {
         method: "POST",
         headers: authH({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ text: clean, character_id: charId || null, language: storyLang() || null }),
+        body: JSON.stringify({ text: clean, character_id: charId || null, language: textLang(clean) || null }),
         signal: _ttsAbort.signal,
       });
       _ttsAbort = null;
@@ -919,7 +919,7 @@ async function pictureThisMoment() {
   showToast("🖼 Picturing this moment…");
   announce("Picturing this moment.");
   try {
-    const lang = storyLang();
+    const lang = textLang(last.content);
     if (lang && lang !== "en") {               // the image model reads English: say the moment in English first
       try {
         const r = await api.momentLine(cleanForTTS(last.content).slice(0, 1200), state.story.model);
@@ -1490,7 +1490,20 @@ function _ss(k, v) {
 const AI_REMIND_MS = 3 * 60 * 60 * 1000;     // remind at least every 3 hours of chatting
 const AI_IDLE_RESET_MS = 30 * 60 * 1000;     // a 30-minute break starts a fresh stretch
 function crisisQuiet() { return _ss("rp-crisis-quiet") === "1"; }
-function showCrisisCard() { const c = $("#safety-card"); if (c) c.classList.remove("hidden"); }
+// Players in Japan (by time zone, or playing in Japanese) see Japan's help lines instead of the US ones.
+function _inJapan() {
+  try { if (Intl.DateTimeFormat().resolvedOptions().timeZone === "Asia/Tokyo") return true; } catch (e) {}
+  const I = window.LANTERN_I18N;
+  return (I && I.lang === "ja") || storyLang() === "ja";
+}
+function showCrisisCard() {
+  const c = $("#safety-card"); if (!c) return;
+  const jp = _inJapan();
+  const us = $("#sc-lines-us"), ja = $("#sc-lines-jp");
+  if (us) us.classList.toggle("hidden", jp);
+  if (ja) ja.classList.toggle("hidden", !jp);
+  c.classList.remove("hidden");
+}
 function hideCrisisCard(quiet) {
   const c = $("#safety-card"); if (c) c.classList.add("hidden");
   if (quiet) _ss("rp-crisis-quiet", "1");
@@ -1978,7 +1991,7 @@ async function _callFetchVoice(text) {
   try {
     const res = await fetch("/api/tts", {
       method: "POST", headers: authH({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ text, character_id: CALL.char ? CALL.char.id : null, language: storyLang() || null }), signal: ac.signal });
+      body: JSON.stringify({ text, character_id: CALL.char ? CALL.char.id : null, language: textLang(text) || null }), signal: ac.signal });
     if (!res.ok) throw new Error("tts " + res.status);
     return { text, buf: await CALL.ctx.decodeAudioData(await res.arrayBuffer()) };
   } catch (e) {
@@ -5693,9 +5706,14 @@ function syncAppearancePrefs() {
 }
 
 // ---------- languages: what stories are told in (and, where translated, the menus) ----------
-const _LANG_TAG = { en: "en-US", es: "es-ES", pt: "pt-BR", fr: "fr-FR", de: "de-DE", it: "it-IT" };
+const _LANG_TAG = { en: "en-US", es: "es-ES", pt: "pt-BR", fr: "fr-FR", de: "de-DE", it: "it-IT", ja: "ja-JP" };
 function langName(code) { const l = (state.languages || []).find((x) => x.code === code); return l ? l.native : code; }
 // The open story's language: its own setting, else the account's; "" = automatic.
+// The language some story text is in: the story's choice, else Japanese when it's written in
+// Japanese (Automatic follows what you write; kana is only Japanese), else "".
+function textLang(text, st) {
+  return storyLang(st) || (/[\u3040-\u30ff]/.test(String(text || "")) ? "ja" : "");
+}
 function storyLang(st) {
   st = st || state.story;
   return ((st && st.settings && st.settings.reply_language) || (state.uprefs && state.uprefs.reply_language) || "");

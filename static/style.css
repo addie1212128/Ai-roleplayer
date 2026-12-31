@@ -916,6 +916,16 @@ body.dragging-item .item-folder-new { display: block; }
 @media (prefers-color-scheme: light) {
   :root:not([data-theme="dark"]):not([data-theme="light"]) { --ink-3: #6e6788; }
 }
+/* Japanese menus (<html lang="ja">): the house fonts have no Japanese, so each stack ends in the
+   device's own Japanese faces (Hiragino on Apple, Yu Gothic / Yu Mincho on Windows, Noto on
+   Android), and Japanese is never slanted into a fake italic (Japanese has no italics). */
+:root:lang(ja) {
+  --font-ui: "Inter", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", Meiryo,
+    "Noto Sans JP", "Noto Sans CJK JP", system-ui, sans-serif;
+  --font-display: "Cormorant Garamond", "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", "Noto Serif CJK JP", serif;
+  --font-story: "EB Garamond", "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", "Noto Serif CJK JP", serif;
+}
+:root:lang(ja) body { font-synthesis: weight; }
 html, body { font-family: var(--font-ui); }
 body { -webkit-font-smoothing: antialiased; }
 .ic { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7;
