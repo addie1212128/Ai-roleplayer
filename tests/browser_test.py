@@ -1333,6 +1333,11 @@ def _admin_reply_checks(browser, base):
     storage.account_save("contacts", cid, {"id": cid, "name": "Tess Reader", "email": "tess@example.com",
                                            "topic": "Bug report", "message": "The Worlds box won't scroll.",
                                            "created": time.time(), "read": False})
+    oid = storage.new_id()       # a pitch for design work: it goes to Work offers, not Messages
+    storage.account_save("contacts", oid, {"id": oid, "name": "Pixel Studio", "email": "hello@pixel.example",
+                                           "topic": "Something else",
+                                           "message": "Saw your Upwork post. Our studio is happy to deliver a $400 UX/UI audit.",
+                                           "created": time.time() - 60, "read": False})
     os.environ["LANTERN_ACCOUNTS"] = "1"
     ctx = browser.new_context(viewport={"width": 1280, "height": 900})
     pg = ctx.new_page()
@@ -1390,6 +1395,17 @@ def _admin_reply_checks(browser, base):
         pg.wait_for_selector("#admin-messages .admin-reply", timeout=5000)
         check("UI: admin: the message shows the reply you sent",
               "Fixed it, thanks for telling us!" in pg.inner_text("#admin-messages"))
+        msgs_text = pg.inner_text("#admin-messages")
+        check("UI: admin: a work offer stays out of Messages, behind a Show link",
+              "Upwork" not in msgs_text and "1 work offer kept out of the way" in msgs_text, msgs_text[:300])
+        pg.click("#admin-offers-toggle")
+        offer_row = pg.locator("#admin-messages .admin-row", has_text="Upwork")
+        offer_row.wait_for(timeout=3000)
+        check("UI: admin: Show lists the work offers alone", "Worlds box" not in pg.inner_text("#admin-messages"))
+        offer_row.locator('button[title^="Not a work offer"]').click()
+        pg.wait_for_function("document.querySelector('#admin-messages').innerText.includes('Worlds box')"
+                             " && !document.querySelector('#admin-offers-toggle')", timeout=5000)
+        check("UI: admin: ↩ moves it back among the messages", "Upwork" in pg.inner_text("#admin-messages"))
 
         pg.goto(base + "/inbox")
         card = pg.locator(".msg", has_text="Worlds box")
@@ -1401,6 +1417,21 @@ def _admin_reply_checks(browser, base):
         pg.wait_for_function("document.querySelectorAll('.reply-sent').length >= 2", timeout=8000)
         check("UI: inbox page: Reply sends from there too, and shows both replies",
               len(sent) == 2 and "it's live now." in sent[1].get_content())
+        pg.locator(".msg", has_text="Upwork").locator("button.move").click()
+        pg.wait_for_function("document.querySelector('#c-offers').textContent === '1'", timeout=5000)
+        check("UI: inbox page: 💼 files a message under Work offers, out of All",
+              "Upwork" not in pg.inner_text("#list") and pg.inner_text("#c-all") == "1", pg.inner_text("#filters"))
+        pg.click('#filters button[data-f="offers"]')
+        check("UI: inbox page: the Work offers tab lists it, and only it",
+              "Upwork" in pg.inner_text("#list") and "Worlds box" not in pg.inner_text("#list"))
+        pg.goto(base + "/contact")
+        pg.wait_for_selector("#offer-note", timeout=5000)
+        note_up = pg.is_visible("#offer-note") and "Upwork" in pg.inner_text("#offer-note")
+        pg.fill("#cf-message", "Hi! Our agency is happy to deliver a UX audit for $300, see my portfolio.")
+        pg.click("#cf-send")
+        pg.wait_for_selector("#cf-status.show", timeout=5000)
+        check("UI: contact page: it points design and dev offers to Upwork, and tells a pitch so",
+              note_up and "Upwork" in pg.inner_text("#cf-status"), pg.inner_text("#cf-status"))
         check("UI: admin pages: no page errors", not page_errors, str(page_errors[:3]))
     finally:
         smtplib.SMTP = real_smtp

@@ -60,6 +60,8 @@
     .count{font-size:12px; background:var(--panel-2); color:var(--muted); border-radius:999px; padding:1px 8px; min-width:20px; text-align:center}
     .filters button.active .count{background:var(--accent); color:#fff}
     .filters button.active[data-f="design"] .count{background:var(--gold); color:#1c1324}
+    .filters button.active[data-f="offers"]{border-color:var(--muted)}
+    .filters button.active[data-f="offers"] .count{background:var(--muted); color:#1c1324}
     .toolbar{display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:10px}
     .toolbar .refresh{cursor:pointer; background:none; border:1px solid var(--border); color:var(--muted);
       border-radius:9px; padding:6px 11px; font-size:13px; font-family:inherit}
@@ -70,11 +72,13 @@
     .msg{background:var(--panel); border:1px solid var(--border); border-left:4px solid var(--accent);
       border-radius:12px; padding:13px 15px}
     .msg.cat-design{border-left-color:var(--gold)}
+    .msg.cat-offer{border-left-color:var(--muted); opacity:.92}
     .msg.unread{box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 35%,transparent)}
     .msg-top{display:flex; align-items:center; gap:8px; flex-wrap:wrap}
     .chip{font-size:12px; font-weight:600; padding:2px 9px; border-radius:999px;
       background:color-mix(in srgb,var(--accent) 16%,var(--panel-2)); color:var(--accent)}
     .chip.design{background:color-mix(in srgb,var(--gold) 20%,var(--panel-2)); color:var(--gold)}
+    .chip.offer{background:var(--panel-2); color:var(--muted)}
     .tag-new{font-size:10px; text-transform:uppercase; letter-spacing:.06em; font-weight:700;
       background:color-mix(in srgb,var(--danger) 85%,#000); color:#fff; padding:2px 7px; border-radius:6px}
     .msg-sub{color:var(--muted); font-size:13px; margin:5px 0 8px}
@@ -118,7 +122,8 @@
 
   <div class="wrap">
     <h1>📨 Messages</h1>
-    <p class="lede">Contact-form messages, with design pitches split out from real help requests. Operator-only.</p>
+    <p class="lede">Contact-form messages. Pitches for design or development work wait in Work offers,
+      out of the way, and their senders are told to apply through Upwork. Operator-only.</p>
 
     <div id="auth-notice" class="notice hidden">
       <h2>🔒 Sign in as the admin first</h2>
@@ -133,6 +138,7 @@
         <button data-f="help">🙋 Help requests <span class="count" id="c-help">0</span></button>
         <button data-f="design">🎨 UX / UI / design <span class="count" id="c-design">0</span></button>
         <button data-f="unread">✉️ Unread <span class="count" id="c-unread">0</span></button>
+        <button data-f="offers">💼 Work offers <span class="count" id="c-offers">0</span></button>
       </div>
       <div class="toolbar">
         <span class="lede" id="result-line" style="margin:0"></span>
@@ -160,8 +166,13 @@
         });
       }
       function isDesign(m) { return (m.topic || "") === DESIGN_TOPIC; }
+      // Pitches for design or development work (sorted by the server, app/pitches.py, or
+      // moved here by hand) have a folder of their own and stay out of the other views.
+      function isOffer(m) { return m.folder === "offers"; }
 
       function matches(m, f) {
+        if (f === "offers") return isOffer(m);
+        if (isOffer(m)) return false;
         if (f === "all") return true;
         if (f === "design") return isDesign(m);
         if (f === "help") return !isDesign(m);
@@ -194,8 +205,10 @@
       }
 
       function counts() {
-        var c = { all: state.msgs.length, help: 0, design: 0, unread: 0 };
+        var c = { all: 0, help: 0, design: 0, unread: 0, offers: 0 };
         state.msgs.forEach(function (m) {
+          if (isOffer(m)) { c.offers++; return; }
+          c.all++;
           if (isDesign(m)) c.design++; else c.help++;
           if (!m.read) c.unread++;
         });
@@ -208,9 +221,11 @@
         $("#c-help").textContent = c.help;
         $("#c-design").textContent = c.design;
         $("#c-unread").textContent = c.unread;
+        $("#c-offers").textContent = c.offers;
 
         var shown = state.msgs.filter(function (m) { return matches(m, state.filter); });
-        var label = { all: "all messages", help: "help requests", design: "UX / UI / design", unread: "unread" }[state.filter];
+        var label = { all: "all messages", help: "help requests", design: "UX / UI / design", unread: "unread",
+                      offers: "work offers (the senders were told to apply through Upwork)" }[state.filter];
         $("#result-line").textContent = shown.length + " " + (shown.length === 1 ? "message" : "messages") + " · " + label;
 
         var list = $("#list");
@@ -226,9 +241,9 @@
       }
 
       function card(m) {
-        var design = isDesign(m);
+        var design = isDesign(m), offer = isOffer(m);
         var el = document.createElement("div");
-        el.className = "msg " + (design ? "cat-design" : "cat-help") + (m.read ? "" : " unread");
+        el.className = "msg " + (offer ? "cat-offer" : design ? "cat-design" : "cat-help") + (m.read ? "" : " unread");
 
         var when = m.created ? new Date(m.created * 1000).toLocaleString() : "";
         var who = [m.name, m.email].filter(Boolean).map(esc).join(" · ")
@@ -237,7 +252,8 @@
         var top = document.createElement("div");
         top.className = "msg-top";
         top.innerHTML =
-          '<span class="chip' + (design ? " design" : "") + '">' + esc(m.topic || "Message") + "</span>" +
+          '<span class="chip' + (design && !offer ? " design" : "") + '">' + esc(m.topic || "Message") + "</span>" +
+          (offer ? '<span class="chip offer">💼 Work offer</span>' : "") +
           (m.read ? "" : '<span class="tag-new">new</span>');
         el.appendChild(top);
 
@@ -279,6 +295,14 @@
           rep.onclick = function () { openReply(el, m); };
           acts.appendChild(rep);
         }
+        var mv = document.createElement("button");
+        mv.className = "move";
+        mv.textContent = offer ? "↩ Not a work offer" : "💼 Work offer";
+        mv.title = offer ? "Move it back to the inbox" : "Move it to Work offers";
+        mv.onclick = function () {
+          act("/api/admin/contacts/" + encodeURIComponent(m.id) + "/folder", "POST", { folder: offer ? "inbox" : "offers" });
+        };
+        acts.appendChild(mv);
         var del = document.createElement("button");
         del.className = "del";
         del.innerHTML = "🗑 Delete";
@@ -375,9 +399,11 @@
         ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
       }
 
-      async function act(url, method) {
+      async function act(url, method, body) {
         try {
-          var r = await fetch(url, { method: method, headers: { "Accept": "application/json" } });
+          var opts = { method: method, headers: { "Accept": "application/json" } };
+          if (body) { opts.headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(body); }
+          var r = await fetch(url, opts);
           if (!r.ok) throw new Error("Action failed (" + r.status + ").");
           await load();
         } catch (e) { alert("⚠️ " + e.message); }

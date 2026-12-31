@@ -49,6 +49,7 @@
     .wrap{max-width:640px; margin:0 auto; padding:28px 16px 64px}
     h1{font-family:var(--brand-font); letter-spacing:.05em; font-size:28px; margin:.2em 0 .1em}
     .lede{color:var(--muted); font-size:16.5px; margin:0 0 22px}
+    .offer-note{color:var(--muted); font-size:14px; margin:-10px 0 22px}
     form{background:var(--panel); border:1px solid var(--border); border-radius:var(--radius); padding:18px 18px 20px}
     label{display:block; font-size:14px; color:var(--muted); margin:14px 0 5px}
     label:first-child{margin-top:0}
@@ -80,6 +81,8 @@
     <h1>Get in touch</h1>
     <p class="lede">Found a bug, have an idea, or need a hand? Send a note straight to the person who
       makes LANTERN. Leave an email if you'd like a reply.</p>
+    <p class="offer-note" id="offer-note">💼 Offering design or development work? LANTERN hires through Upwork, so please
+      send a proposal on the job post there instead.</p>
 
     <form id="contact-form" autocomplete="off" novalidate>
       <label for="cf-topic">What's this about?</label>
@@ -154,8 +157,16 @@
             btn.disabled = false; btn.textContent = "Send message";
             return;
           }
+          var sent = {};
+          try { sent = await r.json(); } catch (e4) {}
           form.querySelectorAll("input, select, textarea, .btn, .hint").forEach(function (el) { el.style.display = "none"; });
-          setStatus("ok", "Thanks — your message is on its way. 🏮 If you left an email, I'll get back to you when I can.");
+          if (sent && sent.work_offer) {
+            // A pitch for design or development work (the server's filter, app/pitches.py).
+            setStatus("ok", "Thanks! This form is for LANTERN players. If you're offering design or development work, " +
+                            "please send a proposal on LANTERN's job post on Upwork: that's where offers are reviewed.");
+          } else {
+            setStatus("ok", "Thanks — your message is on its way. 🏮 If you left an email, I'll get back to you when I can.");
+          }
         } catch (e3) {
           setStatus("err", "Couldn't reach the server. Please check your connection and try again.");
           btn.disabled = false; btn.textContent = "Send message";

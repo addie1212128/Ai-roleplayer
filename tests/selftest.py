@@ -2358,6 +2358,40 @@ def test_accounts():
         check("contact: inbox empty after delete",
               len(admin.get("/api/admin/contacts").json().get("messages", [])) == 0)
 
+        # --- contact form: pitches for design or development work go to Work offers ---
+        pitch = anon.post("/api/contact", json={"topic": "Something else", "email": "desk@studio.example",
+                          "message": "Saw your Upwork brief. Happy to deliver a $500 UX/UI audit within 48 hours."})
+        check("work offers: a pitch is accepted, and the sender is told it's a work offer",
+              pitch.status_code == 200 and pitch.json().get("work_offer") is True, pitch.text[:160])
+        fb = anon.post("/api/contact", json={"topic": "UX / UI / design",
+                       "message": "The sidebar UI is cluttered on my phone, could you make the buttons bigger?"})
+        check("work offers: a player's design feedback isn't one",
+              fb.status_code == 200 and fb.json().get("work_offer") is False, fb.text[:160])
+        clist = admin.get("/api/admin/contacts").json()
+        folders = {m["message"][:9]: m.get("folder") for m in clist.get("messages", [])}
+        check("work offers: the pitch has a folder of its own, the feedback stays in the inbox",
+              folders == {"Saw your ": "offers", "The sideb": "inbox"}, str(folders))
+        check("work offers: the unread count is the inbox's alone",
+              clist.get("unread") == 1 and clist.get("offers") == 1, f"{clist.get('unread')} {clist.get('offers')}")
+        pid = next(m["id"] for m in clist["messages"] if m["folder"] == "offers")
+        fid = next(m["id"] for m in clist["messages"] if m["folder"] == "inbox")
+        check("work offers: a non-admin can't move messages",
+              acli.post(f"/api/admin/contacts/{pid}/folder", json={"folder": "inbox"}).status_code == 403)
+        check("work offers: an unknown folder is refused",
+              admin.post(f"/api/admin/contacts/{pid}/folder", json={"folder": "spam"}).status_code == 400)
+        check("work offers: moving a message that isn't there is a 404",
+              admin.post("/api/admin/contacts/nope/folder", json={"folder": "inbox"}).status_code == 404)
+        moved = [admin.post(f"/api/admin/contacts/{pid}/folder", json={"folder": "inbox"}).status_code,
+                 admin.post(f"/api/admin/contacts/{fid}/folder", json={"folder": "offers"}).status_code]
+        clist = admin.get("/api/admin/contacts").json()
+        folders = {m["message"][:9]: m.get("folder") for m in clist.get("messages", [])}
+        check("work offers: the admin's choice beats the filter, both ways",
+              moved == [200, 200] and folders == {"Saw your ": "inbox", "The sideb": "offers"}, f"{moved} {folders}")
+        check("work offers: the counts follow the move",
+              clist.get("unread") == 1 and clist.get("offers") == 1, f"{clist.get('unread')} {clist.get('offers')}")
+        for m in clist.get("messages", []):
+            admin.delete(f"/api/admin/contacts/{m['id']}")
+
         # --- M3: per-user media isolation ------------------------------------
         alice = TestClient(main.app)   # M2 suspend/unsuspend killed her old session
         alice.post("/api/login", json={"username": "alice", "password": "wonderland"})
@@ -6559,6 +6593,47 @@ def _story_languages_checks(main, c, context, houseart, languages, userprefs, il
     check("languages: the pod's health says whether it can speak other languages",
           "multilingual_loaded" in pod.get("/health").json())
 
+def test_work_offers():
+    """Pitches for design or development work sent through the contact form are spotted
+    (app/pitches.py), with or without an Upwork mention, and players' messages aren't,
+    even ones about the design, with a price, or from someone who is a designer."""
+    from app import pitches
+    offers = [
+        "Hi! Saw your Upwork UX/UI sidebar & layout review brief for LANTERN (our 0-connects account prevented "
+        "bidding on-platform). Happy to deliver the complete $500 UX/UI audit within 48 hours.",
+        "I lead VISION Studios. Happy to deliver the complete $500 UX/UI audit (annotated Figma/wireframe specs).",
+        "I came across your website and see potential to improve the UX. I'm a senior product designer with 8 years "
+        "of experience. Here's my portfolio: behance.net/x. Would love to hop on a quick call.",
+        "Need a UI/UX designer? Check out my portfolio: dribbble.com/someone",
+        "I'm a senior full-stack developer. I can rebuild your app in React. My rate is $25/hr.",
+        "I'm a freelance web developer, I charge 30 USD per hour, my portfolio is online",
+        "We're a digital marketing agency. We grow apps with SEO. Our pricing starts at $299/month. Book a call: calendly.com/x",
+        "hello sir i make website on fiverr, very cheap",
+    ]
+    players = [
+        "The sidebar UI is cluttered on my phone, could you make the buttons bigger? Love the design though!",
+        "Images fail with error 500 when I click generate on the new design page",
+        "I'm a designer myself and I love LANTERN's look. Do you have a Discord?",
+        "I'd pay $5 to lift my rate limit, the UI should show how many messages per hour I have left",
+        "Would you change the pricing? A $10 tier with better UI would be nice",
+        "I hit 20 messages per hour and the UI froze. I'd pay $5 more for no limits",
+        "Your website looks great! I work as a web developer, and I'd love a dark theme option",
+        "I'm a professional writer and I use LANTERN for my novel; the UI for chapters is great",
+        "As a UX designer, I think the sidebar could be simplified: group Home, Stories and Characters together",
+        "The website feels slow tonight. My team and I play together, any plans for group stories?",
+        "Would you add a $10 tier with more image credits? The character design tools are great",
+        "I love this quote from Lucia, a UI for saving quotes would be cool",
+    ]
+    missed = [o[:50] for o in offers if not pitches.looks_like_work_offer(o)]
+    check("work offers: pitches are spotted, with or without Upwork named", not missed, str(missed))
+    caught = [p[:50] for p in players if pitches.looks_like_work_offer(p)]
+    check("work offers: players' messages aren't, about the design or not", not caught, str(caught))
+    check("work offers: the admin's folder wins over the filter",
+          pitches.folder({"message": offers[4], "folder": "inbox"}) == "inbox"
+          and pitches.folder({"message": players[0], "folder": "offers"}) == "offers"
+          and pitches.folder({"message": offers[4], "folder": "junk"}) == "offers"
+          and pitches.folder({"message": players[0]}) == "inbox")
+
 def test_menu_translations():
     """LANTERN's menus in Spanish, Portuguese, French and German: each catalog covers the
     English source and keeps every string's placeholders ({#} numbers, {0} names), the
@@ -6603,7 +6678,7 @@ def main():
                test_importers, test_better_covers, test_checkins, test_push, test_offline_wording,
                test_health_check, test_pod_watchdog_boot, test_voice_calls, test_support_page, test_open_signups, test_card_stats, test_profiles_subscribe,
                test_world_and_rule_cards, test_safety_languages, test_story_languages,
-               test_menu_translations, test_image_errors]:
+               test_menu_translations, test_image_errors, test_work_offers]:
         try:
             fn()
         except Exception as e:

@@ -4,6 +4,25 @@ LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod, reac
 Tailscale (pod node `lantern-pod` = 100.109.84.121; /etc/lantern.env OLLAMA_URL / RP_TTS_URL / RP_IMG_URL
 point at :11434 / :5005 / :5006 there), built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## 2026-12-31 — WORK OFFERS: contact-form pitches get their own folder (deploy: VPS pull + restart)
+Freelancers who saw the owner's Upwork job post (UX/UI review) pitched through the contact form instead.
+Owner asked "turn off all emails from non members", then "or add a filter for people emailing me for UI and UX
+instead of using Upwork". Built the filter. Members-only was written but NOT shipped: it would also shut out
+members who forgot their password (no self-service reset) and people stuck at sign-up during the 20-slot test.
+(Its version let non-members send only a new "Safety or legal report" topic; owner was offered it.)
+- app/pitches.py: looks_like_work_offer(message) = a freelance marketplace named (Upwork, Fiverr, ...), or a
+  design/dev/marketing word plus 2+ kinds of selling (a price; rate terms; who's selling: my portfolio / our
+  studio / I'm a senior...; a pitch close: book a call, happy to deliver, deliverables; a portfolio site).
+  folder(msg) = the admin's stored choice ("inbox"/"offers"), else the filter's, worked out when read (so old
+  messages are sorted too). Nothing is deleted.
+- /api/contact returns work_offer; contact.html says design/dev offers go through Upwork (a note up front and a
+  different thank-you). /api/admin/contacts: each message has "folder", "unread" counts the inbox only, "offers"
+  = how many. POST /api/admin/contacts/{mid}/folder {folder}.
+- Admin › Messages hides offers behind "💼 N work offers kept out of the way · Show" (↩ / 💼 buttons move one).
+  /inbox has a "💼 Work offers" tab, kept out of All and Unread, with "↩ Not a work offer" / "💼 Work offer".
+- Tests: test_work_offers (8 pitches, 12 player messages that must not match), endpoint checks in
+  test_accounts, 7 browser checks.
+
 ## 2026-12-30 — DEV LOG #3 + the AI notice fully translated (deploy: VPS pull + restart)
 - docs/devlogs/devlog-03.md/.pdf ("Your rules, your language", 3 pages): rule cards, world cards, profiles &
   following, six languages, the new painter, also-new (image self-repair, email replies, page-jump fix), next =

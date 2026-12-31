@@ -96,6 +96,7 @@ const api = {
   markContactRead: (id) => jsend(`/api/admin/contacts/${encodeURIComponent(id)}/read`, "POST"),
   deleteContact: (id) => jsend(`/api/admin/contacts/${encodeURIComponent(id)}`, "DELETE"),
   replyContact: (id, body) => jsend(`/api/admin/contacts/${encodeURIComponent(id)}/reply`, "POST", body),
+  moveContact: (id, folder) => jsend(`/api/admin/contacts/${encodeURIComponent(id)}/folder`, "POST", { folder }),
   replyTakedown: (id, body) => jsend(`/api/admin/takedowns/${encodeURIComponent(id)}/reply`, "POST", body),
   adminShare: () => jget("/api/admin/share"),
   adminShareHide: (id) => jsend(`/api/admin/share/${encodeURIComponent(id)}/hide`, "POST"),
@@ -9037,15 +9038,37 @@ function openAdminReply(after, o) {
   ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
 }
 
+// Pitches for design or development work (sorted by the server, app/pitches.py, or moved
+// by hand) wait in their own folder: out of the list and the unread count until shown.
+let adminShowOffers = false;
+
 async function renderAdminContacts() {
   const box = $("#admin-messages"); const head = $("#admin-messages-head");
   box.textContent = "Loading…";
   try {
     const res = await api.adminContacts();
-    const msgs = res.messages || [];
+    const all = res.messages || [];
+    const offers = all.filter((m) => m.folder === "offers");
+    if (!offers.length) adminShowOffers = false;
+    const msgs = adminShowOffers ? offers : all.filter((m) => m.folder !== "offers");
     if (head) head.textContent = "Messages" + (res.unread ? ` · ${res.unread} new` : "");
-    box.innerHTML = msgs.length ? "" : "No messages yet.";
+    box.innerHTML = "";
+    if (offers.length) {
+      const bar = document.createElement("div");
+      bar.className = "admin-row-sub admin-offers-bar";
+      bar.textContent = adminShowOffers
+        ? "💼 Work offers: pitches for design or development work. Their senders were told to apply through Upwork. "
+        : `💼 ${offers.length} work offer${offers.length === 1 ? "" : "s"} kept out of the way · `;
+      const tog = document.createElement("button");
+      tog.className = "link-btn"; tog.id = "admin-offers-toggle";
+      tog.textContent = adminShowOffers ? "Back to messages" : "Show";
+      tog.onclick = () => { adminShowOffers = !adminShowOffers; renderAdminContacts(); };
+      bar.appendChild(tog);
+      box.appendChild(bar);
+    }
+    if (!msgs.length) box.appendChild(document.createTextNode(all.length ? "No other messages." : "No messages yet."));
     msgs.forEach((m) => {
+      const offer = m.folder === "offers";
       const row = document.createElement("div");
       row.className = "admin-row msg" + (m.read ? "" : " unread");
       const when = m.created ? new Date(m.created * 1000).toLocaleString() : "";
@@ -9056,6 +9079,7 @@ async function renderAdminContacts() {
         `<div class="admin-msg-body">${escapeHtml(r.message || "")}</div></div>`).join("");
       row.innerHTML =
         `<div class="admin-row-main"><b>${escapeHtml(m.topic || "Message")}</b>` +
+        (offer ? ' <span class="tag">work offer</span>' : "") +
         (m.read ? "" : ' <span class="tag warn">new</span>') +
         ((m.replies || []).length ? ' <span class="tag">replied</span>' : "") +
         `<div class="admin-row-sub">${who}${when ? " · " + escapeHtml(when) : ""}</div>` +
@@ -9077,6 +9101,13 @@ async function renderAdminContacts() {
         });
         acts.appendChild(rep);
       }
+      const mv = document.createElement("button");
+      mv.className = "mini"; mv.textContent = offer ? "↩" : "💼";
+      mv.title = offer ? "Not a work offer: back to messages" : "Work offer: move it out of the way";
+      mv.onclick = async () => {
+        try { await api.moveContact(m.id, offer ? "inbox" : "offers"); await renderAdminContacts(); } catch (e) { showToast("⚠️ " + e.message); }
+      };
+      acts.appendChild(mv);
       const del = document.createElement("button");
       del.className = "mini"; del.textContent = "🗑"; del.title = "Delete";
       del.onclick = async () => { try { await api.deleteContact(m.id); await renderAdminContacts(); } catch (e) { showToast("⚠️ " + e.message); } };

@@ -36,7 +36,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 
-from . import auth, cardstats, cards, chapters, checkins, context, creator, houseart, images, importers, languages, llm, mailer, memory, objectives, rag, recall, relationship, rulecards, safety, sharing, social, starters, storage, tts, userprefs, vault, webpush, worldvault
+from . import auth, cardstats, cards, chapters, checkins, context, creator, houseart, images, importers, languages, llm, mailer, memory, objectives, pitches, rag, recall, relationship, rulecards, safety, sharing, social, starters, storage, tts, userprefs, vault, webpush, worldvault
 from .samplers import DEFAULTS, build_options, pick_sampler_fields, preset_for
 
 # If the server ever freezes, `kill -USR1 <pid>` writes every thread's stack to the
@@ -1123,7 +1123,9 @@ async def api_logout(request: Request, response: Response):
 async def api_contact(req: ContactReq, request: Request):
     """Public contact form — open to anyone (even logged out), rate-limited per
     IP, with a honeypot. Messages land in the global store for the operator to
-    read in the admin dashboard."""
+    read in the admin dashboard. A pitch for design or development work (app/pitches.py)
+    is kept in the inbox's Work offers folder, and the sender is told to apply through
+    Upwork (work_offer)."""
     # Honeypot: bots fill the hidden field. Pretend success so they don't retry.
     if (req.hp or "").strip():
         return {"ok": True}
@@ -1146,7 +1148,7 @@ async def api_contact(req: ContactReq, request: Request):
         "created": time.time(),
         "read": False,
     })
-    return {"ok": True}
+    return {"ok": True, "work_offer": pitches.looks_like_work_offer(message)}
 
 
 @app.post("/api/takedown")
@@ -1302,11 +1304,36 @@ async def api_admin_peek(uid: str, request: Request):
 
 @app.get("/api/admin/contacts")
 async def api_admin_contacts(request: Request):
-    """Contact-form messages, newest first, with an unread count (admin only)."""
+    """Contact-form messages, newest first, each with its folder (inbox, or offers for a
+    pitch for design or development work), the unread count of the inbox and the number
+    of work offers (admin only)."""
     _require_admin(request)
     msgs = sorted(storage.account_list("contacts"),
                   key=lambda m: m.get("created", 0), reverse=True)
-    return {"messages": msgs, "unread": sum(1 for m in msgs if not m.get("read")), "mail": mailer.status()}
+    for m in msgs:
+        m["folder"] = pitches.folder(m)
+    inbox = [m for m in msgs if m["folder"] == pitches.INBOX]
+    return {"messages": msgs, "unread": sum(1 for m in inbox if not m.get("read")),
+            "offers": len(msgs) - len(inbox), "mail": mailer.status()}
+
+
+class ContactFolderReq(BaseModel):
+    folder: str
+
+
+@app.post("/api/admin/contacts/{mid}/folder")
+async def api_admin_contact_folder(mid: str, req: ContactFolderReq, request: Request):
+    """Move a message between the inbox and Work offers. The admin's choice sticks: the
+    filter doesn't sort that message again."""
+    _require_admin(request)
+    if req.folder not in pitches.FOLDERS:
+        raise HTTPException(400, "Unknown folder.")
+    m = storage.account_get("contacts", mid)
+    if not m:
+        raise HTTPException(404, "Message not found.")
+    m["folder"] = req.folder
+    storage.account_save("contacts", mid, m)
+    return {"ok": True, "folder": req.folder}
 
 
 @app.post("/api/admin/contacts/{mid}/read")
@@ -5992,7 +6019,7 @@ async def content_policy_page():
 
 @app.get("/inbox")
 async def inbox_page():
-    # Operator-only triage inbox for contact messages (separates UX/UI-design
-    # pitches from help requests). The page shell is public; its data comes from
+    # Operator-only triage inbox for contact messages (pitches for design or
+    # development work go to their own Work offers folder). The page shell is public; its data comes from
     # /api/admin/contacts, which is admin-session gated, so non-admins see nothing.
     return FileResponse(STATIC / "inbox.html")
