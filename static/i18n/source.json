@@ -1344,7 +1344,6 @@
  "6867e600": "Relic",
  "f341ad9a": "Remember it",
  "e9ca0092": "Remembered — tap to see what",
- "f1a2d352": "Remembered{0}",
  "42faa5d3": "Reminder: {t0}, not a person. You've been chatting for a while — a break is always a good idea.",
  "308d0458": "Removal requests (TAKE IT DOWN Act · {#}-hour clock)",
  "e963907d": "Remove",
@@ -2225,5 +2224,8 @@
  "390f5731": "off the record",
  "e41fd1a3": "Non-sexual (account under review)",
  "cde792a0": "A World",
- "97ece31d": "If something real is weighing on you, you can call the Yorisoi Hotline at 0120-279-338 (free, 24 hours) or Inochi no Denwa at 0120-783-556 (free, 4–9 pm). In English: TELL Lifeline, 0800-300-8355."
+ "97ece31d": "If something real is weighing on you, you can call the Yorisoi Hotline at 0120-279-338 (free, 24 hours) or Inochi no Denwa at 0120-783-556 (free, 4–9 pm). In English: TELL Lifeline, 0800-300-8355.",
+ "4d3ebfca": "Remembered",
+ "e80a7db3": "Remembered and pinned",
+ "d910dc7d": "If something real is weighing on you, call 109, the suicide prevention line (free, 24 hours), or 1577-0199 for a mental health crisis (24 hours). In English: the Danuri helpline, 1577-1366 (24 hours)."
 }

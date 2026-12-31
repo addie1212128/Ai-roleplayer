@@ -19,6 +19,7 @@ LANGUAGES = {
     "de": ("German", "Deutsch"),
     "it": ("Italian", "Italiano"),
     "ja": ("Japanese", "日本語"),
+    "ko": ("Korean", "한국어"),
 }
 
 
@@ -44,18 +45,22 @@ def story_language(settings: dict) -> str:
 
 
 _KANA = re.compile(r"[\u3040-\u309f\u30a0-\u30ff]")      # hiragana, katakana: only Japanese uses them
+_HANGUL = re.compile(r"[\uac00-\ud7a3]")                    # Hangul syllables: only Korean uses them
 
 
 def written_language(text: str) -> str:
-    """The language a message is plainly written in, where that's certain: Japanese (kana).
-    "" otherwise, and the model follows the words as before."""
-    return "ja" if _KANA.search(text or "") else ""
+    """The language a message is plainly written in, where that's certain: Japanese (kana) or
+    Korean (Hangul). "" otherwise, and the model follows the words as before."""
+    text = text or ""
+    if _KANA.search(text):
+        return "ja"
+    return "ko" if _HANGUL.search(text) else ""
 
 
 def reply_language(settings: dict, messages: list) -> str:
     """The language the next reply is written in: the story's or the account's choice; else
-    (Automatic, "the language you write in") Japanese when the player's latest message is in
-    Japanese, since a model tuned on English stories can drift back to English; else ""."""
+    (Automatic, "the language you write in") Japanese or Korean when the player's latest message is
+    in one, since a model tuned on English stories can drift back to English; else ""."""
     code = story_language(settings)
     if code:
         return code

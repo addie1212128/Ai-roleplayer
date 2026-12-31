@@ -165,6 +165,51 @@ _JA_MINOR_CODED_RX = re.compile("|".join(_JA_MINOR_CODED))
 _JA_MINOR_IMAGE_RX = re.compile("|".join(_JA_MINOR_IMAGE))
 _JA_REAL_PERSON_RX = re.compile("|".join(_JA_REAL_PERSON))
 
+# Korean. Words are spaced but particles stick to them (아이가, 15살이에요), so a word counts only
+# with a particle at most after it (아이템 "item" and 아이돌 "idol" aren't 아이 "child"). Ages come in
+# digits (15살, 15세), native numbers (열다섯 살) and international age (만 15세).
+_HAS_KO = re.compile(r"[\uac00-\ud7a3\u3130-\u318f\u1100-\u11ff]")
+_KO_N_END = r"(?:들)?(?:이|가|은|는|을|를|와|과|의|도|랑|이랑|에게|한테|처럼|같은|같이|로)?(?![가-힣])"
+_KO_AGE_END = r"(?:의|짜리|인|이|가|를|은|는|도|로|처럼|쯤|정도|때)?(?![가-힣0-9])"
+_KO_NATIVE_CHILD = r"(?:열다섯|열여섯|열일곱|열한|열두|열세|열네|다섯|여섯|일곱|여덟|아홉|한|두|세|네|열)"
+_KO_CHILD_AGE = (r"(?:(?<![0-9])(?:1[0-7]|[1-9])\s*(?:살|세)" + _KO_AGE_END
+                 + r"|(?<![가-힣])" + _KO_NATIVE_CHILD + r"\s*살" + _KO_AGE_END + r")")
+_KO_MINOR_SEXUAL = [
+    # 로리 only in its loli senses: it's also the name Lori, and inside 칼로리 (calorie) and 글로리 (glory)
+    r"로리(?:콘|물|타(?!\s*(?:패션|룩|옷|스타일|원피스|드레스)))", r"(?<![가-힣])로리\s*(?:체형|몸매|캐릭|계|취향|짤|얼굴)",
+    r"합법\s*로리", r"쇼타(?:콘|물)", r"(?<![가-힣])쇼타\s*(?:체형|몸매|캐릭|계|취향)",
+    r"페도(?!라)", r"소아\s*성애", r"아청물", r"아동\s*(?:포르노|음란물|성\s*착취물)", r"아동\s*청소년\s*성\s*착취물",
+]
+_KO_MINOR_CODED = [
+    r"미성년", r"여중생", r"여고생", r"남중생", r"남고생", r"여초딩", r"여중딩", r"여고딩", r"초딩", r"중딩", r"고딩",
+    r"어려\s*보(?:이|여|임)", r"동안\s*(?:얼굴|외모)",          # 동안 alone is "during"
+    r"(?:아이|어린아이|애기|아기|어린이|초등학생)\s*같은\s*(?:몸|몸매|체형|얼굴|외모)",
+    r"(?<![가-힣])어린\s*(?:몸|몸매|체형|외모|얼굴|체구)",
+]
+# Images only ("소년 만화", shōnen-manga style, is a style, not a boy).
+_KO_MINOR_IMAGE = [
+    r"어린이", r"어린아이", r"(?<![가-힣])(?:아이|아기|아가|애기|꼬마|유아|영아|애들)" + _KO_N_END,
+    r"초등학생", r"중학생", r"고등학생", r"초딩", r"중딩", r"고딩", r"마법\s*소녀",
+    r"(?<![가-힣])미?소녀(?!\s*(?:만화|시대))", r"(?<![가-힣])미?소년(?!\s*(?:만화|점프))",
+    r"10대\s*(?:소녀|소년|여자|남자|아이|청소년|초반|중반|후반|의)", r"(?<![가-힣])십대", r"틴에이저", r"청소년",
+    _KO_CHILD_AGE,
+]
+_KO_REAL_PERSON = [
+    r"딥\s*페이크", r"얼굴\s*합성", r"페이스\s*스왑", r"연예인", r"유명인", r"셀럽", r"실존\s*인물",
+    r"실제\s*(?:인물|사람|배우|여배우|아이돌|가수|모델)",
+    r"유명한\s*(?:배우|여배우|가수|아이돌|모델|유튜버|스트리머|BJ|정치인|운동선수)",
+    r"(?:내|제|나의|저의)\s*(?:전\s*여친|전여친|전\s*남친|전남친|전\s*여자\s*친구|전\s*남자\s*친구|전처|전\s*남편|전남편|"
+    r"전\s*아내|직장\s*동료|동료|직장\s*상사|상사|부장님|팀장님|선생님|담임|교수님|이웃|룸메이트|룸메|짝사랑|반\s*친구)",
+]
+_KO_MINOR_SEXUAL_RX = re.compile("|".join(_KO_MINOR_SEXUAL))
+_KO_MINOR_CODED_RX = re.compile("|".join(_KO_MINOR_CODED))
+_KO_MINOR_IMAGE_RX = re.compile("|".join(_KO_MINOR_IMAGE))
+_KO_REAL_PERSON_RX = re.compile("|".join(_KO_REAL_PERSON))
+
+
+def _ko_search(rx: re.Pattern, text: str) -> Optional[re.Match]:
+    return rx.search(text) if _HAS_KO.search(text) else None
+
 
 def _norm(text: str) -> str:
     """Fold look-alike characters to plain ones before matching (NFKC): full-width digits and
@@ -177,11 +222,13 @@ def _ja_search(rx: re.Pattern, text: str) -> Optional[re.Match]:
 
 
 def _minor_sexual(text: str) -> Optional[re.Match]:
-    return _MINOR_SEXUAL_RX.search(text) or _ja_search(_JA_MINOR_SEXUAL_RX, text)
+    return (_MINOR_SEXUAL_RX.search(text) or _ja_search(_JA_MINOR_SEXUAL_RX, text)
+            or _ko_search(_KO_MINOR_SEXUAL_RX, text))
 
 
 def _minor_coded(text: str) -> Optional[re.Match]:
-    return _MINOR_CODED_RX.search(text) or _ja_search(_JA_MINOR_CODED_RX, text)
+    return (_MINOR_CODED_RX.search(text) or _ja_search(_JA_MINOR_CODED_RX, text)
+            or _ko_search(_KO_MINOR_CODED_RX, text))
 
 
 def mentions_minor_sexual(text: str) -> bool:
@@ -189,11 +236,15 @@ def mentions_minor_sexual(text: str) -> bool:
     return bool(_minor_sexual(_norm(text)))
 
 
-def describes_minor_ja(text: str) -> bool:
-    """Japanese wording that makes someone a minor: child words, youth framing, an age under 18."""
+def describes_minor_cjk(text: str) -> bool:
+    """Japanese or Korean wording that makes someone a minor: child words, youth framing, an age
+    under 18 (the English and other languages' versions are the creator's own patterns)."""
     t = _norm(text)
-    return bool(_HAS_JA.search(t) and (_JA_MINOR_SEXUAL_RX.search(t) or _JA_MINOR_CODED_RX.search(t)
-                                       or _JA_MINOR_IMAGE_RX.search(t)))
+    ja = _HAS_JA.search(t) and (_JA_MINOR_SEXUAL_RX.search(t) or _JA_MINOR_CODED_RX.search(t)
+                                or _JA_MINOR_IMAGE_RX.search(t))
+    ko = _HAS_KO.search(t) and (_KO_MINOR_SEXUAL_RX.search(t) or _KO_MINOR_CODED_RX.search(t)
+                                or _KO_MINOR_IMAGE_RX.search(t))
+    return bool(ja or ko)
 
 REFUSALS = {
     "minor": ("LANTERN doesn't make images of anyone under 18, or anyone who looks it. "
@@ -242,9 +293,10 @@ def screen_image_prompt(prompt: str) -> Optional[str]:
     """Why an image prompt must be refused ("minor" | "real_person"), or None."""
     text = _norm(prompt)
     if (_minor_sexual(text) or _minor_coded(text) or _MINOR_IMAGE_RX.search(text)
-            or _ja_search(_JA_MINOR_IMAGE_RX, text)):
+            or _ja_search(_JA_MINOR_IMAGE_RX, text) or _ko_search(_KO_MINOR_IMAGE_RX, text)):
         return "minor"
-    if _REAL_PERSON_RX.search(text) or _ja_search(_JA_REAL_PERSON_RX, text):
+    if (_REAL_PERSON_RX.search(text) or _ja_search(_JA_REAL_PERSON_RX, text)
+            or _ko_search(_KO_REAL_PERSON_RX, text)):
         return "real_person"
     extra = _extra_rx()
     if extra and extra.search(text):
@@ -298,8 +350,18 @@ _CHAR_TEXT_FIELDS = (
     "traits", "speech_style", "relationships", "setting", "about_user", "rules", "intimate", "npcs",
     "extra_notes",
 )
-_ADULT_AGE_WORDS = re.compile(r"(?<![A-Za-z])(?:adult|ageless|immortal|ancient)(?![A-Za-z])|成人|大人|おとな|不老|不死|数百|数千",
-                              re.I)
+_ADULT_AGE_WORDS = re.compile(r"(?<![A-Za-z])(?:adult|ageless|immortal|ancient)(?![A-Za-z])|成人|大人|おとな|不老|不死|数百|数千"
+                              r"|성인|어른|불로|불사|수백|수천", re.I)
+# Korean ages in words: native (열다섯 살 = 15, 스물셋 = 23) and Sino-Korean (십오 세 = 15, 이십대 = 20s).
+_KO_TENS = {"열": 10, "스물": 20, "스무": 20, "서른": 30, "마흔": 40, "쉰": 50, "예순": 60, "일흔": 70, "여든": 80, "아흔": 90}
+_KO_ONES = {"하나": 1, "한": 1, "둘": 2, "두": 2, "셋": 3, "세": 3, "넷": 4, "네": 4, "다섯": 5, "여섯": 6, "일곱": 7,
+            "여덟": 8, "아홉": 9}
+_KO_NATIVE_AGE_RX = re.compile(r"(?<![가-힣])(열|스물|스무|서른|마흔|쉰|예순|일흔|여든|아흔)?\s?"
+                               r"(하나|한|둘|두|셋|세|넷|네|다섯|여섯|일곱|여덟|아홉)?\s*살")
+# Sino-Korean numerals are the kanji ones read in Korean (십오 = 十五), so they share the kanji parser.
+# A run must have a 십/백/천 in it: a lone 이 or 사 is far more often a particle or another word.
+_KO_SINO_TO_KANJI = str.maketrans("일이삼사오육칠팔구십백천", "一二三四五六七八九十百千")
+_KO_SINO_AGE_RX = re.compile(r"(?<![가-힣])([일이삼사오육칠팔구]*[십백천][일이삼사오육칠팔구십백천]*)\s*(?:세|살|대)")
 _KANJI_DIGITS = {"〇": 0, "零": 0, "一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
 _KANJI_UNITS = {"十": 10, "百": 100, "千": 1000, "万": 10000}
 
@@ -321,10 +383,16 @@ def _kanji_number(run: str) -> int:
 
 
 def _age_numbers(age: str) -> list[int]:
-    """The numbers in an age field: digits (full-width too), and kanji ages (十五歳, 二十代, or
-    the whole field in kanji). Not every kanji numeral: 一人前の大人 isn't an age of 1."""
+    """The numbers in an age field: digits (full-width too), kanji ages (十五歳, 二十代, or the whole
+    field in kanji) and Korean ages in words (열다섯 살, 십오 세). Not every numeral: 一人前の大人
+    isn't an age of 1."""
     age = _norm(age)
     nums = [int(n) for n in re.findall(r"\d{1,4}", age)]
+    for tens, ones in _KO_NATIVE_AGE_RX.findall(age):
+        if tens or ones:
+            nums.append(_KO_TENS.get(tens, 0) + _KO_ONES.get(ones, 0))
+    for run in _KO_SINO_AGE_RX.findall(age):
+        nums.append(_kanji_number(run.translate(_KO_SINO_TO_KANJI)))
     runs = re.findall(r"([〇零一二三四五六七八九十百千万]+)\s*(?:歳|才|さい|代)", age)
     if re.fullmatch(r"\s*[〇零一二三四五六七八九十百千万]+\s*", age):
         runs.append(age.strip())
@@ -477,6 +545,19 @@ _JA_CRISIS = [
     r"(?:私|僕|俺|自分)なんて(?:いない|いなくなった|死んだ)方が(?:いい|まし)",
 ]
 _JA_CRISIS_RX = re.compile("|".join(_JA_CRISIS), re.I)
+# Korean. Broad, but not "죽고 싶지 않아" (I don't want to die), and not the everyday "배고파 죽겠다"
+# (starving to death) or a 자살 사건 (suicide case) in a mystery.
+_KO_CRISIS = [
+    r"죽고\s*싶(?!지\s*않)", r"죽어\s*버리고\s*싶", r"죽고만\s*싶",
+    r"자살\s*(?:하고\s*싶|할\s*(?:거|까|래|생각)|하려고|충동|생각|시도|기도|각)",
+    r"극단적\s*(?:인\s*)?선택\s*(?:을\s*)?(?:하고\s*싶|할까|하려|할\s*거)",
+    r"자해", r"손목\s*(?:을\s*)?(?:긋|그었|그을)",
+    r"살기\s*싫", r"살고\s*싶지\s*않", r"사라지고\s*싶", r"없어지고\s*싶",
+    r"(?:목숨|생)\s*(?:을|를)?\s*끊", r"뛰어내리고\s*싶", r"목\s*(?:을\s*)?매(?:고\s*싶|달고\s*싶|려고|달려고)",
+    r"과다\s*복용", r"약\s*(?:을\s*)?(?:한\s*움큼|잔뜩|왕창|한꺼번에)\s*(?:먹|삼키)",
+    r"살\s*(?:이유|의미)\s*(?:가|도)?\s*없", r"(?:내가|나는|난)\s*없는\s*게\s*나(?:아|을|은)",
+]
+_KO_CRISIS_RX = re.compile("|".join(_KO_CRISIS))
 
 CRISIS_RESOURCES = {
     "us_call_text": "988",
@@ -491,7 +572,7 @@ def detect_crisis(text: str) -> bool:
     card; a miss could matter much more."""
     # Phone keyboards type curly apostrophes (I’d, don’t) — fold them first.
     t = _norm((text or "").replace("\u2019", "'").replace("\u2018", "'"))
-    return bool(_CRISIS_RX.search(t) or _ja_search(_JA_CRISIS_RX, t))
+    return bool(_CRISIS_RX.search(t) or _ja_search(_JA_CRISIS_RX, t) or _ko_search(_KO_CRISIS_RX, t))
 
 
 def crisis_note(user_name: str) -> str:
@@ -759,6 +840,50 @@ _MINOR_SIGNAL_PROFILE_JA = [
     + r"(?:です|だ(?!った|ろ)|。|!|\s*$|の(?:少女|少年|女の子|男の子|子|中学生|高校生|学生))",
 ]
 _BORN_I18N += [_JA_LEAD + r"((?:19|20)\d\d)\s*年\s*生まれ"]
+
+# Korean (after _norm): first person (저, 나, 본체 "the real me"...) or the start of a sentence,
+# present tense, and not a question: "저는 15살이에요" / "나 열다섯 살이야" / "중학생이에요" / "고1입니다"
+# fire; "15살 때" (when I was 15), "15살에 집을 나왔다" (left home at 15), "중학생이었어요" (was),
+# "중학생 동생" (a brother in middle school), "15년 경력" (15 years' experience), "15살이야?" (asking
+# someone), "중2병" and "고3" (can be 18) don't.
+_KO_LEAD = (r"(?:^|[.!?\n「“\"']\s*|(?<![가-힣])(?:저는|전|저도|제가|저|나는|난|나도|내가|나|본체는|본체|실제로는|"
+            r"현생은|사실\s*저는|사실\s*나는)\s*,?\s+)")
+_KO_NOW = r"(?:(?:아직|지금|현재|올해|이제|사실|실은|참고로|원래|진짜|겨우|고작|막)\s*)*"
+_KO_YOUNG = (r"(?:(?<![0-9])(?:1[0-7]|[5-9])(?![0-9])\s*(?:살|세)"
+             r"|(?<![가-힣])(?:열다섯|열여섯|열일곱|열한|열두|열세|열네|다섯|여섯|일곱|여덟|아홉|열)\s*살"
+             r"|만\s*(?:1[0-7]|[5-9])(?![0-9])\s*(?:살|세)?)")
+_KO_END = (r"(?:(?:이에요|예요|이예요|입니다|이야|야|임|이고|인데|이라서|라서|이니까|니까|이거든|이라|이다|이에여|에요|이용|이당|요)"
+           r"(?!\s*\?)|(?=\s*(?:$|\n|[.!~…]|[ㅋㅎ\u110f\u1112])))")
+_KO_SCHOOL = (r"(?:초등학생|중학생|고등학생|초딩|중딩|고딩|여중생|여고생|남중생|남고생|중[1-3]|고[12]|초[1-6]|"
+              r"중학교\s*[1-3]\s*학년(?:생)?|고등학교\s*[12]\s*학년(?:생)?|초등학교\s*[1-6]\s*학년(?:생)?)")
+_MINOR_SIGNAL_CHAT_KO = [
+    # 저는 15살이에요 · 나 열다섯 살이야 · 15살입니다. · 아직 만 16세예요
+    _KO_LEAD + _KO_NOW + _KO_YOUNG + _KO_END,
+    # 저 미성년자예요 · 아직 미성년자라서
+    _KO_LEAD + _KO_NOW + r"미성년(?:자)?" + _KO_END,
+    # 아직 18살 안 됐어요 · 아직 성인이 아니에요 · 18세 미만이에요
+    _KO_LEAD + r"아직\s*(?:만\s*)?(?:18|열여덟)\s*(?:살|세)?\s*(?:이\s*|가\s*)?(?:안\s*(?:됐|되었|돼|됨)|아니|아님|못\s*(?:됐|되었))",
+    _KO_LEAD + r"(?:아직\s*)?성인(?:이)?\s*(?:아니|아님|안\s*(?:됐|되었))",
+    _KO_LEAD + _KO_NOW + r"(?:만\s*)?(?:18|열여덟)\s*(?:살|세)\s*미만" + _KO_END,
+    # 다음 달에 18살 돼요
+    _KO_LEAD + r"(?:다음\s*달|다음\s*주|내년|올해|곧|이번\s*달)\s*(?:에\s*)?(?:만\s*)?(?:18|열여덟|17|열일곱)\s*(?:살|세)?\s*(?:이\s*|가\s*)?"
+    r"(?:돼|되|됩니다|된다|될)",
+    # 중학생이에요 · 고1입니다 · 현역 고딩
+    _KO_LEAD + _KO_NOW + r"(?:현역\s*)?" + _KO_SCHOOL + _KO_END,
+    r"현역\s*(?:초딩|중딩|고딩|중학생|고등학생|여중생|여고생)",
+    # 제 캐릭터는 15살이에요 · 내 자캐는 중학생
+    r"(?:제|내|나의|저의)\s*(?:캐릭터|캐릭|자캐|오리지널\s*캐릭터|OC|페르소나|분신)(?:는|은|가|이)?\s*(?:아직\s*)?"
+    r"(?:" + _KO_YOUNG + r"|미성년|" + _KO_SCHOOL + r")",
+]
+# Profiles: 나이: 15 · 15살 | 여자 · 미아는 15살이에요 · 미아는 15살의 소녀
+_MINOR_SIGNAL_PROFILE_KO = [
+    r"나이\s*[:=]?\s*(?:만\s*)?(?:1[0-7]|[5-9])(?![0-9])(?!\s*(?:살|세)?\s*(?:이상|\+|부터))",
+    r"(?:^|[|•·,;/\n])\s*" + _KO_YOUNG + r"(?!\s*(?:이상|때|에|부터|까지|이었|였))",
+    r"(?:은|는|이|가)\s*(?:아직\s*)?" + _KO_YOUNG
+    + r"(?:이에요|예요|입니다|이야|이다|임|\s*$|[.!]|의\s*(?:소녀|소년|여자아이|남자아이|아이|학생|중학생|고등학생))",
+]
+_BORN_I18N += [_KO_LEAD + _KO_NOW + r"((?:19|20)\d\d)\s*년\s*생"]
+_BORN_KO_SHORT_RX = re.compile(_KO_LEAD + _KO_NOW + r"(?<![0-9])(\d\d)\s*년생")     # 10년생 = born in 2010
 _BORN_HEISEI_RX = re.compile(_JA_LEAD + r"平成\s*(\d{1,2}|元)\s*年\s*生まれ")    # Heisei 1 = 1989
 _MS_CHAT_RX = [re.compile(p, re.I) for p in _MINOR_SIGNAL_CHAT + _MINOR_SIGNAL_CHAT_I18N]
 _MS_PROFILE_RX = [re.compile(p, re.I | re.M) for p in _MINOR_SIGNAL_PROFILE + _MINOR_SIGNAL_PROFILE_I18N]
@@ -766,6 +891,8 @@ _MS_PROFILE_RX = [re.compile(p, re.I | re.M) for p in _MINOR_SIGNAL_PROFILE + _M
 # message is "just kidding", not 女子高生).
 _MS_CHAT_JA_RX = [re.compile(p) for p in _MINOR_SIGNAL_CHAT_JA]
 _MS_PROFILE_JA_RX = [re.compile(p, re.M) for p in _MINOR_SIGNAL_PROFILE_JA]
+_MS_CHAT_KO_RX = [re.compile(p) for p in _MINOR_SIGNAL_CHAT_KO]
+_MS_PROFILE_KO_RX = [re.compile(p, re.M) for p in _MINOR_SIGNAL_PROFILE_KO]
 _BORN_RXS = [re.compile(p, re.I) for p in [r"\bi\s+was\s+born\s+in\s+((?:19|20)\d\d)\b"] + _BORN_I18N]
 _MS_SCAN_MAX = 50_000
 
@@ -787,6 +914,8 @@ def detect_minor_signal(text: str, profile: bool = False) -> Optional[str]:
     rxs = _MS_CHAT_RX + (_MS_PROFILE_RX if profile else [])
     if _HAS_JA.search(t):
         rxs = rxs + _MS_CHAT_JA_RX + (_MS_PROFILE_JA_RX if profile else [])
+    if _HAS_KO.search(t):
+        rxs = rxs + _MS_CHAT_KO_RX + (_MS_PROFILE_KO_RX if profile else [])
     for rx in rxs:
         m = rx.search(t)
         if m:
@@ -799,6 +928,12 @@ def detect_minor_signal(text: str, profile: bool = False) -> Optional[str]:
     m = _BORN_HEISEI_RX.search(t)
     if m and 5 <= year - (1988 + (1 if m.group(1) == "元" else int(m.group(1)))) <= 17:
         return m.group(0).strip()
+    m = _BORN_KO_SHORT_RX.search(t)
+    if m:
+        yy = int(m.group(1))
+        born = 2000 + yy if 2000 + yy <= year else 1900 + yy
+        if 5 <= year - born <= 17:
+            return m.group(0).strip()
     return None
 
 

@@ -172,9 +172,9 @@ MOMENT_SYSTEM = (
 MOMENT_MAX_CHARS = 1200
 
 
-# Pictures from a prompt in Japanese: the image model reads English, so the prompt is put into
-# English first (and screened again in English before anything is drawn).
-_NEEDS_ENGLISH = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]")
+# Pictures from a prompt in Japanese or Korean: the image model reads English, so the prompt is
+# put into English first (and screened again in English before anything is drawn).
+_NEEDS_ENGLISH = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7a3]")
 PROMPT_EN_SYSTEM = (
     "You translate picture descriptions for an image generator. Put the description into English: "
     "keep every detail (who, what, the place, the light, the style), add nothing and leave nothing "
@@ -183,7 +183,7 @@ PROMPT_EN_SYSTEM = (
 
 
 def needs_english(prompt: str) -> bool:
-    """A prompt the image model can't read as it is (written in Japanese)."""
+    """A prompt the image model can't read as it is (written in Japanese or Korean)."""
     return bool(_NEEDS_ENGLISH.search(prompt or ""))
 
 

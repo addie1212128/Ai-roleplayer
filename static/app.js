@@ -1490,18 +1490,22 @@ function _ss(k, v) {
 const AI_REMIND_MS = 3 * 60 * 60 * 1000;     // remind at least every 3 hours of chatting
 const AI_IDLE_RESET_MS = 30 * 60 * 1000;     // a 30-minute break starts a fresh stretch
 function crisisQuiet() { return _ss("rp-crisis-quiet") === "1"; }
-// Players in Japan (by time zone, or playing in Japanese) see Japan's help lines instead of the US ones.
-function _inJapan() {
-  try { if (Intl.DateTimeFormat().resolvedOptions().timeZone === "Asia/Tokyo") return true; } catch (e) {}
-  const I = window.LANTERN_I18N;
-  return (I && I.lang === "ja") || storyLang() === "ja";
+// Players in Japan or Korea (by time zone, else by the language they play in) see that country's
+// help lines instead of the US ones.
+function _helpRegion() {
+  let tz = "";
+  try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e) {}
+  if (tz === "Asia/Tokyo") return "jp";
+  if (tz === "Asia/Seoul") return "kr";
+  const I = window.LANTERN_I18N, menus = (I && I.lang) || "", story = storyLang();
+  if (menus === "ja" || story === "ja") return "jp";
+  if (menus === "ko" || story === "ko") return "kr";
+  return "us";
 }
 function showCrisisCard() {
   const c = $("#safety-card"); if (!c) return;
-  const jp = _inJapan();
-  const us = $("#sc-lines-us"), ja = $("#sc-lines-jp");
-  if (us) us.classList.toggle("hidden", jp);
-  if (ja) ja.classList.toggle("hidden", !jp);
+  const region = _helpRegion();
+  ["us", "jp", "kr"].forEach((r) => { const el = $("#sc-lines-" + r); if (el) el.classList.toggle("hidden", r !== region); });
   c.classList.remove("hidden");
 }
 function hideCrisisCard(quiet) {
@@ -4069,7 +4073,7 @@ async function saveMemAdd() {
     await api.addCharFact(cid, { text, story_id: where || null, pinned });
     _memAdding = false;
     if (!pinned && _memTab === "pinned") _memTab = "facts";
-    showToast(`Remembered${pinned ? " and pinned" : ""}`); announce("Memory added.");
+    showToast(pinned ? "Remembered and pinned" : "Remembered"); announce("Memory added.");
     await renderMemoryPage(cid, true);
   } catch (e) { showToast("⚠️ " + e.message); }
 }
@@ -5706,13 +5710,14 @@ function syncAppearancePrefs() {
 }
 
 // ---------- languages: what stories are told in (and, where translated, the menus) ----------
-const _LANG_TAG = { en: "en-US", es: "es-ES", pt: "pt-BR", fr: "fr-FR", de: "de-DE", it: "it-IT", ja: "ja-JP" };
+const _LANG_TAG = { en: "en-US", es: "es-ES", pt: "pt-BR", fr: "fr-FR", de: "de-DE", it: "it-IT", ja: "ja-JP", ko: "ko-KR" };
 function langName(code) { const l = (state.languages || []).find((x) => x.code === code); return l ? l.native : code; }
 // The open story's language: its own setting, else the account's; "" = automatic.
-// The language some story text is in: the story's choice, else Japanese when it's written in
-// Japanese (Automatic follows what you write; kana is only Japanese), else "".
+// The language some story text is in: the story's choice, else Japanese or Korean when it's written
+// in one (Automatic follows what you write; kana is only Japanese, Hangul only Korean), else "".
 function textLang(text, st) {
-  return storyLang(st) || (/[\u3040-\u30ff]/.test(String(text || "")) ? "ja" : "");
+  const t = String(text || "");
+  return storyLang(st) || (/[\u3040-\u30ff]/.test(t) ? "ja" : /[\uac00-\ud7a3]/.test(t) ? "ko" : "");
 }
 function storyLang(st) {
   st = st || state.story;

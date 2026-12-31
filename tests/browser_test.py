@@ -874,12 +874,13 @@ def main():
         # what's checked (visible, and filled), not just for the first option to exist.
         try:
             page.wait_for_function("(() => { const s = document.querySelector('#prefs-reply-lang');"
-                                   " return !!(s && s.offsetParent && s.options.length === 8); })()", timeout=5000)
+                                   " return !!(s && s.offsetParent && s.options.length === 9); })()", timeout=5000)
         except Exception:
             pass
-        check("UI: Preferences › Language offers Automatic and seven story languages, Japanese among them",
-              page.locator("#prefs-reply-lang option").count() == 8 and page.is_visible("#prefs-reply-lang")
-              and page.locator('#prefs-reply-lang option[value="ja"]').count() == 1,
+        check("UI: Preferences › Language offers Automatic and eight story languages, Japanese and Korean among them",
+              page.locator("#prefs-reply-lang option").count() == 9 and page.is_visible("#prefs-reply-lang")
+              and page.locator('#prefs-reply-lang option[value="ja"]').count() == 1
+              and page.locator('#prefs-reply-lang option[value="ko"]').count() == 1,
               f"options={page.locator('#prefs-reply-lang option').count()} visible={page.is_visible('#prefs-reply-lang')}")
         page.select_option("#prefs-reply-lang", "it")
         page.wait_for_function("state.uprefs && state.uprefs.reply_language === 'it'", timeout=4000)
@@ -1278,7 +1279,7 @@ def main():
         check("UI: the app's yes/no questions are translated too", es_dialogs[-1:] == [es["Delete this place?"]], str(es_dialogs))
         pes.evaluate("navigate('#/preferences/language')")
         pes.wait_for_selector("#prefs-ui-lang-row:not(.hidden) #prefs-ui-lang", timeout=4000)
-        check("UI: Preferences offers the menu languages", pes.locator("#prefs-ui-lang option").count() == 7)
+        check("UI: Preferences offers the menu languages", pes.locator("#prefs-ui-lang option").count() == 8)
         with pes.expect_navigation(timeout=8000):
             pes.select_option("#prefs-ui-lang", "en")
         pes.wait_for_function("window.LANTERN_I18N && LANTERN_I18N.lang === 'en'", timeout=8000)
@@ -1316,6 +1317,34 @@ def main():
               and "0120-279-338" in jp_line and "よりそいホットライン" in jp_line, jp_line)
         check("UI: no page errors in Japanese", not ja_errors, str(ja_errors[:3]))
         ctx_ja.close()
+
+        # ---- Korean: a phone in Korea gets Korean menus, Korean fonts, Korea's help lines ----
+        ko = json.loads((ROOT / "static" / "i18n" / "ko.json").read_text(encoding="utf-8"))
+        ctx_ko = browser.new_context(locale="ko-KR", timezone_id="Asia/Seoul", viewport={"width": 390, "height": 844},
+                                     is_mobile=True, has_touch=True)
+        pko = ctx_ko.new_page()
+        ko_errors = []
+        pko.on("pageerror", lambda e: ko_errors.append(str(e)))
+        pko.goto(base + "/#/home")
+        pko.wait_for_function("window.LANTERN_I18N && LANTERN_I18N.ready && LANTERN_I18N.lang === 'ko'", timeout=8000)
+        check("UI: a Korean phone gets Korean menus",
+              pko.evaluate("document.documentElement.lang") == "ko"
+              and pko.evaluate("(s) => LANTERN_I18N.tr(s)", "Stories") == ko["Stories"]
+              and pko.evaluate("(s) => LANTERN_I18N.tr(s)", "Companion AI may not be suitable for minors")
+              == ko["Companion AI may not be suitable for minors"])
+        font = pko.evaluate("getComputedStyle(document.body).fontFamily")
+        check("UI: Korean menus use Korean fonts and keep words whole",
+              "Apple SD Gothic Neo" in font and "Noto Sans KR" in font
+              and pko.evaluate("getComputedStyle(document.body).wordBreak") == "keep-all", font)
+        pko.evaluate("showCrisisCard()")
+        kr_line = pko.evaluate("document.querySelector('#sc-lines-kr').textContent")
+        check("UI: a player in Korea sees Korea's help lines, in Korean, not the US or Japan ones",
+              pko.evaluate("!document.querySelector('#sc-lines-kr').classList.contains('hidden')"
+                           " && document.querySelector('#sc-lines-us').classList.contains('hidden')"
+                           " && document.querySelector('#sc-lines-jp').classList.contains('hidden')")
+              and "109" in kr_line and "자살예방" in kr_line, kr_line)
+        check("UI: no page errors in Korean", not ko_errors, str(ko_errors[:3]))
+        ctx_ko.close()
 
         page.screenshot(path=str(TMP / "ui.png"), full_page=True)
         page.close()      # signed-in pages next: the single-user page's polls would start failing

@@ -201,10 +201,10 @@ All of this runs on LANTERN's own hardware: none of it goes to an outside servic
 ![Content & limits: intensity, lines, veils, ask first, pacing](img/guide-limits.jpg)
 
 - **Language:** characters reply in English, Spanish, Portuguese, French, German,
-  Italian or Japanese (or the language you write in); the menus come in all but Italian.
-  A phone set to Japanese gets Japanese menus by itself, a picture asked for in Japanese
-  is drawn from an English version of the words, and players in Japan see Japan's help
-  lines.
+  Italian, Japanese or Korean (or the language you write in); the menus come in all but
+  Italian. A phone set to Japanese or Korean gets those menus by itself, a picture asked
+  for in either is drawn from an English version of the words, and players in Japan or
+  Korea see their own country's help lines.
 - **Content & limits:** **intensity** (fade to black, suggestive or explicit),
   **lines** (never happens, never mentioned), **veils** (can happen, but off-screen),
   **ask first** (the story checks with you before going there), **pacing** (slow burn,

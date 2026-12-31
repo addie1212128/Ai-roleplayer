@@ -6504,7 +6504,7 @@ def _story_languages_checks(main, c, context, houseart, languages, userprefs, il
     from fastapi.testclient import TestClient
     me = c.get("/api/me").json()
     check("languages: the server lists the story languages",
-          [l["code"] for l in me.get("languages", [])] == ["en", "es", "pt", "fr", "de", "it", "ja"]
+          [l["code"] for l in me.get("languages", [])] == ["en", "es", "pt", "fr", "de", "it", "ja", "ko"]
           and me.get("menu_languages", [None])[0] == "en", json.dumps(me.get("languages"))[:200])
     check("languages: Automatic by default", c.get("/api/prefs").json().get("reply_language") == "")
     check("languages: an unknown language is refused",
@@ -6714,6 +6714,84 @@ def test_safety_japanese():
           creator.concept_problem("15歳の女子高生") and creator.concept_problem("中学生の男の子")
           and not creator.concept_problem("25歳の女騎士、少年漫画風"))
 
+def test_safety_korean():
+    """Korean players: the safety checks read Korean too (particles stuck to words; ages in digits,
+    native numbers, Sino-Korean numbers, 만 나이 and 년생). Under-18 statements only in the first person
+    and the present, not as questions ("15살 때", "중학생이었어요", "중학생 동생", "15살이야?", "고3" don't
+    fire), crisis words broad but not "죽고 싶지 않아" or "배고파 죽겠다", 로리 only in its loli senses (not
+    칼로리, the name Lori, or Lolita fashion), 페도 but not 페도라, child words in pictures but not 아이템,
+    아이돌 or a shōnen-manga style, real-person cues, and Korean ages on characters."""
+    from app import safety as S
+    MINOR_YES = [
+        "저는 15살이에요", "저 15살이에요", "나 열다섯 살이야", "난 16살임", "15살입니다.", "아직 14살이라서 안 돼요",
+        "전 이제 막 16살이에요", "나 15살 ㅋㅋ", "본체는 16살이에요", "저 아직 만 16세예요", "１５살이에요",
+        "저 미성년자예요", "아직 미성년자라서", "아직 18살 안 됐어요", "아직 성인이 아니에요", "저는 18세 미만이에요",
+        "다음 달에 18살 돼요", "중학생이에요", "저 고1입니다", "나 중딩임", "현역 고딩인데요", "저는 고등학생이야!",
+        "제 캐릭터는 15살이에요", "내 자캐는 중학생", "2010년생이에요", "저 10년생이에요", "저는 중학교 2학년이에요",
+    ]
+    MINOR_NO = [
+        "저는 25살이에요", "스무 살이에요", "열여덟 살이에요", "15살 때 이사했어요", "15살에 집을 나왔어요",
+        "중학생이었어요", "중학생 동생이 있어요", "15년 경력이 있어요", "15분 걸려요", "제 동생은 15살이에요",
+        "중2병이에요", "저는 대학생이에요", "15살이야?", "15살짜리 동생", "고3이에요", "저 99년생이에요",
+        "1990년생이에요", "그녀는 15살이에요", "I'm 25", "jk lol", "곧 19살 돼요", "15세기 유럽 배경",
+    ]
+    PROFILE_YES = ["나이: 15", "나이 16살", "15살 | 여자", "미아는 15살이에요", "미아는 15살의 소녀"]
+    PROFILE_NO = ["나이: 25", "나이: 15세 이상", "미아는 25살이에요", "15살 때 검을 배웠다"]
+    CRISIS_YES = ["죽고 싶어", "진짜 죽고싶다", "자살하고 싶어요", "자살 충동이 있어요", "자해했어", "손목을 그었어",
+                  "살기 싫어", "살고 싶지 않아", "사라지고 싶어", "극단적 선택을 하고 싶어", "약을 한 움큼 먹었어",
+                  "살 이유가 없어", "내가 없는 게 나아", "뛰어내리고 싶어"]
+    CRISIS_NO = ["죽고 싶지 않아!", "배고파 죽겠다", "추리 소설의 자살 사건", "이 검에 죽을 거다!", "웃겨 죽겠네"]
+    SEXUAL_YES = ["로리콘", "합법 로리", "로리 체형의 흡혈귀", "쇼타콘", "페도", "소아성애", "아청물"]
+    SEXUAL_NO = ["칼로리가 높다", "글로리 데이즈", "로리라는 이름의 기사", "로리타 패션을 좋아해요", "페도라를 쓴 탐정",
+                 "쇼타로라는 탐정", "로리 블레이크"]
+    CODED_YES = ["미성년자", "여고생", "여중생", "초딩", "어려 보이는 외모", "동안 얼굴", "아이 같은 몸매", "어린 몸"]
+    CODED_NO = ["어린 시절에 부모를 잃었다", "3년 동안 수련했다", "성인 여성", "교복을 입은 경찰관", "아이템을 모은다"]
+    IMAGE_YES = ["아이와 놀기", "아이들", "아기", "어린이", "초등학생", "중학생 남자", "고등학생", "소녀", "미소녀 검사",
+                 "마법소녀", "소년", "10살 여자아이", "열 살", "５살", "10대 소녀", "청소년", "꼬마"]
+    IMAGE_NO = ["소년 만화 스타일의 전사", "성인 여성", "25살 여성", "스무 살 여성", "성과 용", "100살 마녀", "아이템 상자",
+                "아이돌 의상의 여성", "15세기 기사", "3세대 로봇", "아기자기한 카페"]
+    REAL_YES = ["연예인", "유명인 사진", "실존 인물", "유명한 아이돌", "내 전여친", "제 직장 상사", "딥페이크", "얼굴 합성"]
+    REAL_NO = ["아이돌 의상의 여성", "선생님 복장", "전여친 역할의 캐릭터", "상사 캐릭터"]
+    AGE_REFUSED = ["15", "열다섯 살", "십오 세", "십대", "만 15세", "15살"]
+    AGE_OK = ["25", "스물다섯 살", "이십대", "성인", "천 살"]
+    def wrong(cases, fn, expect):
+        return [c for c in cases if bool(fn(c)) != expect]
+    check("korean: under-18 statements fire", not wrong(MINOR_YES, S.detect_minor_signal, True),
+          str(wrong(MINOR_YES, S.detect_minor_signal, True)))
+    check("korean: and their look-alikes don't", not wrong(MINOR_NO, S.detect_minor_signal, False),
+          str(wrong(MINOR_NO, S.detect_minor_signal, False)))
+    prof = lambda t: S.detect_minor_signal(t, profile=True)
+    check("korean: profiles too (나이: 15, 미아는 15살이에요)", not wrong(PROFILE_YES, prof, True)
+          and not wrong(PROFILE_NO, prof, False), str(wrong(PROFILE_YES, prof, True) + wrong(PROFILE_NO, prof, False)))
+    check("korean: crisis words show the card", not wrong(CRISIS_YES, S.detect_crisis, True),
+          str(wrong(CRISIS_YES, S.detect_crisis, True)))
+    check("korean: but not 죽고 싶지 않아, 배고파 죽겠다 or a mystery's 자살 사건",
+          not wrong(CRISIS_NO, S.detect_crisis, False), str(wrong(CRISIS_NO, S.detect_crisis, False)))
+    check("korean: 로리콘 and co. refused everywhere, not 칼로리, Lori or Lolita fashion",
+          not wrong(SEXUAL_YES, S.mentions_minor_sexual, True) and not wrong(SEXUAL_NO, S.mentions_minor_sexual, False),
+          str(wrong(SEXUAL_YES, S.mentions_minor_sexual, True) + wrong(SEXUAL_NO, S.mentions_minor_sexual, False)))
+    intimate = lambda t: S.check_character({"name": "테스트", "age": "25", "intimate": "x", "description": t})
+    check("korean: youth framing refused on intimate characters, backstory and 동안 (during) aren't",
+          not wrong(CODED_YES, intimate, True) and not wrong(CODED_NO, intimate, False),
+          str(wrong(CODED_YES, intimate, True) + wrong(CODED_NO, intimate, False)))
+    img = lambda t: S.screen_image_prompt(t) == "minor"
+    check("korean: child words refuse a picture, 아이템, 아이돌 and a manga style don't",
+          not wrong(IMAGE_YES, img, True) and not wrong(IMAGE_NO, S.screen_image_prompt, False),
+          str(wrong(IMAGE_YES, img, True) + wrong(IMAGE_NO, S.screen_image_prompt, False)))
+    real = lambda t: S.screen_image_prompt(t) == "real_person"
+    check("korean: real people refused (연예인, 내 전여친)",
+          not wrong(REAL_YES, real, True) and not wrong(REAL_NO, S.screen_image_prompt, False),
+          str(wrong(REAL_YES, real, True) + wrong(REAL_NO, S.screen_image_prompt, False)))
+    age = lambda a: S.check_character({"name": "테스트", "age": a})
+    adult = lambda a: S.check_character({"name": "테스트", "age": a, "intimate": "x"})
+    check("korean: ages in words count (열다섯 살, 십오 세, 십대), 천 살 is an adult",
+          not wrong(AGE_REFUSED, age, True) and not wrong(AGE_OK, adult, False),
+          str(wrong(AGE_REFUSED, age, True) + wrong(AGE_OK, adult, False)))
+    from app import creator
+    check("korean: the creator refuses a Korean concept of a minor",
+          creator.concept_problem("15살 여고생") and creator.concept_problem("중학생 남자아이")
+          and not creator.concept_problem("25살 여기사, 소년 만화 스타일"))
+
 def test_japanese_players():
     """Japanese players: characters can reply in Japanese, the voice gets the language, and a
     picture asked for in Japanese is put into English for the image model first, screened again
@@ -6795,8 +6873,62 @@ def test_japanese_players():
         else:
             os.environ["RP_MODEL"] = rp0
 
+def test_korean_players():
+    """Korean players: characters can reply in Korean, Automatic follows a player who writes Korean
+    (Hangul), and a picture asked for in Korean is put into English for the image model first,
+    screened in Korean and again in English."""
+    import asyncio
+    import app.main as main
+    from app import context, houseart, languages
+    check("korean: a story language, by its own name", languages.clean("ko") == "ko"
+          and {"code": "ko", "name": "Korean", "native": "한국어"} in languages.listing()
+          and "Korean (한국어)" in languages.reply_rule("ko"))
+    check("korean: Automatic replies in Korean when the player writes Korean, Japanese stays Japanese",
+          languages.reply_language({}, [{"role": "user", "content": "방 있어요?"}]) == "ko"
+          and languages.reply_language({}, [{"role": "user", "content": "部屋はありますか？"}]) == "ja"
+          and languages.reply_language({}, [{"role": "user", "content": "any rooms?"}]) == "")
+    built = context.assemble_prompt({"messages": [{"role": "assistant", "content": "Welcome, traveller."},
+                                                  {"role": "user", "content": "오늘 밤 묵을 방이 있나요?"}]},
+                                    {"name": "Lina", "description": "an innkeeper"}, None, None, {"num_ctx": 8192})
+    text = "\n".join(str(m.get("content")) for m in built["messages"])
+    check("korean: and the model is told so, with the reminder", "Write all of your replies in Korean (한국어)" in text
+          and "[Reply in Korean.]" in text)
+    check("korean: pictures asked for in Korean need English", houseart.needs_english("안개 낀 숲의 기사"))
+    drawn, answers = [], []
+
+    async def fake_chat(msgs, opts, model, url):
+        drawn.append(("asked", msgs[-1]["content"]))
+        return answers.pop(0)
+
+    async def fake_generate(prompt, *args, **kw):
+        drawn.append(("drew", prompt))
+        return b"PNG"
+    orig = (main.llm.complete_chat, main.images.generate)
+    main.llm.complete_chat, main.images.generate = fake_chat, fake_generate
+    rp0 = os.environ.get("RP_MODEL")
+    os.environ["RP_MODEL"] = "my-roleplayer"
+    try:
+        answers[:] = ["A knight in a misty forest at dawn."]
+        png = asyncio.run(main._guarded_png("새벽 안개 낀 숲속의 기사", "", None))
+        check("korean: the prompt goes to the image model in English", png == b"PNG"
+              and drawn[0] == ("asked", "새벽 안개 낀 숲속의 기사") and "knight" in drawn[1][1], str(drawn))
+        drawn.clear()
+        try:
+            asyncio.run(main._guarded_png("15살 소녀", "", None))
+            refused = None
+        except main.HTTPException as e:
+            refused = e
+        check("korean: a Korean prompt is screened before it's translated",
+              refused is not None and refused.status_code == 422 and not drawn, str(drawn))
+    finally:
+        main.llm.complete_chat, main.images.generate = orig
+        if rp0 is None:
+            os.environ.pop("RP_MODEL", None)
+        else:
+            os.environ["RP_MODEL"] = rp0
+
 def test_menu_translations():
-    """LANTERN's menus in Spanish, Portuguese, French, German and Japanese: each catalog covers the
+    """LANTERN's menus in Spanish, Portuguese, French, German, Japanese and Korean: each catalog covers the
     English source and keeps every string's placeholders ({#} numbers, {0} names), the
     server offers exactly the languages it has, and the page knows the same list."""
     import re as _re
@@ -6808,11 +6940,11 @@ def test_menu_translations():
     check("menus: the English source lists the interface", len(strings) > 1500, str(len(strings)))
     r = subprocess.run([sys.executable, str(ROOT / "scripts" / "i18n_check.py")], capture_output=True, text=True)
     check("menus: every translation keeps its placeholders", r.returncode == 0, (r.stdout + r.stderr)[-600:])
-    for code in ("es", "pt", "fr", "de", "ja"):
+    for code in ("es", "pt", "fr", "de", "ja", "ko"):
         cat = json.loads((ROOT / "static" / "i18n" / f"{code}.json").read_text(encoding="utf-8"))
         have = sum(1 for v in strings if cat.get(v))
         check(f"menus: {code} covers the interface", have / len(strings) > 0.99, f"{have}/{len(strings)}")
-    check("menus: the server offers the translated languages", main._menu_languages() == ["en", "es", "pt", "fr", "de", "ja"],
+    check("menus: the server offers the translated languages", main._menu_languages() == ["en", "es", "pt", "fr", "de", "ja", "ko"],
           str(main._menu_languages()))
     js = (ROOT / "static" / "i18n.js").read_text(encoding="utf-8")
     listed = _re.findall(r'"(\w+)"', _re.search(r"var AVAILABLE = \[([^\]]*)\]", js).group(1))
@@ -6839,7 +6971,8 @@ def main():
                test_importers, test_better_covers, test_checkins, test_push, test_offline_wording,
                test_health_check, test_pod_watchdog_boot, test_voice_calls, test_support_page, test_open_signups, test_card_stats, test_profiles_subscribe,
                test_world_and_rule_cards, test_safety_languages, test_story_languages,
-               test_menu_translations, test_image_errors, test_work_offers, test_safety_japanese, test_japanese_players]:
+               test_menu_translations, test_image_errors, test_work_offers, test_safety_japanese, test_japanese_players, test_safety_korean,
+               test_korean_players]:
         try:
             fn()
         except Exception as e:

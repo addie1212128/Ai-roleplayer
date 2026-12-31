@@ -91,7 +91,7 @@ def concept_problem(text: str) -> Optional[str]:
     """Why a concept can't be drafted (it describes a minor), or None."""
     t = text or ""
     if (safety.mentions_minor_sexual(t) or _MINOR_AGE.search(t) or _MINOR_NOUN.search(t)
-            or safety.describes_minor_ja(t)):
+            or safety.describes_minor_cjk(t)):
         return MINOR_CONCEPT
     return None
 

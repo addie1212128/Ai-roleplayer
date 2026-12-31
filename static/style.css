@@ -926,6 +926,15 @@ body.dragging-item .item-folder-new { display: block; }
   --font-story: "EB Garamond", "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", "Noto Serif CJK JP", serif;
 }
 :root:lang(ja) body { font-synthesis: weight; }
+/* Korean menus (<html lang="ko">): the device's own Korean faces (Apple SD Gothic Neo / AppleMyungjo,
+   Malgun Gothic / Batang on Windows, Noto KR on Android), no fake italics, and words kept whole when
+   a line wraps (Korean breaks between words, not between syllables). */
+:root:lang(ko) {
+  --font-ui: "Inter", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", "Noto Sans CJK KR", system-ui, sans-serif;
+  --font-display: "Cormorant Garamond", "AppleMyungjo", "Nanum Myeongjo", "Noto Serif KR", "Noto Serif CJK KR", Batang, serif;
+  --font-story: "EB Garamond", "AppleMyungjo", "Nanum Myeongjo", "Noto Serif KR", "Noto Serif CJK KR", Batang, serif;
+}
+:root:lang(ko) body { font-synthesis: weight; word-break: keep-all; overflow-wrap: break-word; }
 html, body { font-family: var(--font-ui); }
 body { -webkit-font-smoothing: antialiased; }
 .ic { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7;

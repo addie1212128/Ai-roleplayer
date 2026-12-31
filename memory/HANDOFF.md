@@ -4,6 +4,33 @@ LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod, reac
 Tailscale (pod node `lantern-pod` = 100.109.84.121; /etc/lantern.env OLLAMA_URL / RP_TTS_URL / RP_IMG_URL
 point at :11434 / :5005 / :5006 there), built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## 2026-12-31 — KOREAN PLAYERS (language 2 of the plan) (deploy: VPS pull + restart)
+Same build as Japanese (below). Owner was told South Korea blocks foreign adult sites (KCSC/warning.or.kr), so
+LANTERN could get blocked there; they chose Korean anyway.
+- SAFETY (app/safety.py, _KO_*, Hangul-gated, after _norm): Korean spaces words but particles stick to them, so
+  words count with a particle at most after (_KO_N_END: 아이템/아이돌 aren't 아이). Ages: digits + 살/세, native
+  (열다섯 살), 만 나이, 2010년생 / 10년생 (short form converted), and in the age field also Sino-Korean via the kanji
+  parser (십오 세, 이십대, 천 살 → _KO_SINO_TO_KANJI). Crisis (죽고 싶어, 자살 충동, 자해, 살기 싫어, 극단적 선택...;
+  not 죽고 싶지 않아, 배고파 죽겠다, a mystery's 자살 사건), under-18 statements (first person 저/나/본체 or sentence
+  start, present tense, not a question: 저는 15살이에요, 중학생이에요, 고1, 미성년자예요, 아직 18살 안 됐어요; not
+  15살 때, 15살에 집을 나왔어요, 중학생이었어요, 중학생 동생, 15살이야?, 중2병, 고3), profiles (나이: 15, 미아는
+  15살이에요), minor-sexual (로리콘/로리물/합법 로리, 로리 only in loli senses: it's the name Lori and inside 칼로리;
+  쇼타콘, 페도 not 페도라, 소아성애, 아청물), youth framing (미성년, 여고생, 초딩/중딩/고딩, 어려 보이는, 동안 얼굴 — 동안
+  alone is "during"), child words in images (아이/아기/꼬마 with particles, 초등학생, 소녀/소년 not 소년 만화, 마법소녀,
+  10대 소녀, 청소년, ages), real people (연예인, 실존 인물, 내 전여친). describes_minor_cjk() (creator) covers ja+ko.
+  selftest test_safety_korean (155 phrases).
+- REPLIES/VOICE/PICTURES: languages "ko" (한국어); Automatic follows Hangul (written_language: kana → ja first,
+  then Hangul → ko); textLang() + _LANG_TAG ko-KR; Chatterbox multilingual has "ko"; houseart.needs_english
+  covers Hangul.
+- CRISIS CARD: _helpRegion() (time zone Asia/Tokyo → jp, Asia/Seoul → kr, else menus/story language). Korea:
+  109 suicide prevention (free, 24h), 1577-0199 mental health crisis (24h), English: Danuri 1577-1366 (24h,
+  13 languages). Verified 2026-12-31 on mohw.go.kr + kfsp.or.kr. safety.html lists it too.
+- MENUS: static/i18n/ko.json (2,228 strings), 해요체, glossary in the commit (World = 세계관, check-ins = 안부 메시지,
+  lines 금지선, veils 장면 생략, intensity 표현 수위), fixed names for the 20 rule cards and 11 quick starts given to
+  every translator. CSS :root:lang(ko): Apple SD Gothic Neo / Malgun Gothic / Noto KR, word-break: keep-all.
+- Also fixed: the memory toast glued an English " and pinned" onto "Remembered" (and plain "Remembered" had no
+  translation); it's now two whole strings in every catalog. Obsidian vault = 볼트 everywhere in Korean.
+
 ## 2026-12-31 — JAPANESE PLAYERS (language 1 of the one-at-a-time plan) (deploy: VPS pull + restart)
 Owner: "build everything one language at a time and one country at a time; don't care about Russia, China or
 Iran; make the languages for the large player groups". Japanese first. Owner was told LANTERN won't be set up
