@@ -150,7 +150,7 @@ _JA_MINOR_CODED = [
 # Images only, like _MINOR_IMAGE ("少年漫画風", shōnen-manga style, is a style, not a boy).
 _JA_MINOR_IMAGE = [
     r"子供", r"子ども", r"こども", r"幼児", r"乳児", r"赤ちゃん", r"赤ん坊", r"赤子", r"児童", r"園児",
-    r"小学生", r"中学生", r"高校生", r"少女(?!漫画|マンガ|まんが|誌|向け)", r"少年(?!漫画|マンガ|まんが|誌|向け|ジャンプ)",
+    r"小学生", r"中学生", r"高校生", r"少女(?!漫画|漫畫|マンガ|まんが|誌|向け)", r"少年(?!漫画|漫畫|マンガ|まんが|誌|向け|ジャンプ)",
     r"ガキ", r"キッズ", r"十代", r"ティーン", _JA_CHILD_AGE + _JA_SAI,
 ]
 _JA_REAL_PERSON = [
@@ -211,6 +211,54 @@ def _ko_search(rx: re.Pattern, text: str) -> Optional[re.Match]:
     return rx.search(text) if _HAS_KO.search(text) else None
 
 
+# Chinese, Traditional (Taiwan, Hong Kong) and Simplified alike, so switching scripts gets round
+# nothing: each pattern takes both forms ([歲岁], [學学]). No spaces between words, like Japanese;
+# school words differ by place (國中 Taiwan, 初中 mainland, 中學 Hong Kong).
+_HAS_HAN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]")
+_ZH_NB = r"(?<![0-9〇零一二三四五六七八九十百千萬万兩两])"
+_ZH_CHILD_AGE = _ZH_NB + r"(?:1[0-7]|[1-9]|十[一二三四五六七]?|[一二三四五六七八九兩两])(?![0-9])\s*[歲岁]"
+_ZH_MINOR_SEXUAL = [
+    r"[蘿萝]莉(?!塔[服裙風风])", r"正太控", r"[戀恋]童", r"[兒儿]童色情", r"[兒儿]少色情", r"幼[齒齿]",
+]
+# Only in text without kana: 正太 (shota) is also a common Japanese boy's name, 名人 a Japanese "master".
+_ZH_ONLY_MINOR = r"正太(?!郎)"
+_ZH_ONLY_REAL_PERSON = r"名人"
+_ZH_MINOR_CODED = [
+    r"未成年", r"女(?:高中|[國国]中|初中|中[學学]|小[學学])生", r"(?:[國国]中|初中|高中)女生", r"童[顏颜]", r"幼幼",
+    r"稚嫩的?(?:身[體体]|身材)", r"(?:孩子|小孩|[兒儿]童|幼女)(?:般|一[樣样]|似)的?(?:身[體体]|身材|[臉脸]|外表|外貌)",
+    r"看起[來来]像(?:小孩|孩子|[國国]中生|初中生|小[學学]生)", r"身材像(?:小孩|孩子)",
+]
+# Images only ("女孩子" and "男孩子" are often young adults; "真人" alone is also "photorealistic").
+_ZH_MINOR_IMAGE = [
+    r"小孩", r"(?<![女男])孩子", r"小朋友", r"[兒儿]童", r"幼[兒儿]", r"[嬰婴][兒儿]", r"小女孩", r"小男孩",
+    r"小[學学]生", r"[國国]小生", r"[國国]中生", r"初中生", r"中[學学]生", r"高中生",
+    r"少女(?!漫畫|漫画|マンガ|まんが|誌|向け|風格|风格)", r"少年(?!漫畫|漫画|マンガ|まんが|誌|向け|ジャンプ|風格|风格)",
+    r"十[幾几多][歲岁]", r"青少年", _ZH_CHILD_AGE,
+]
+_ZH_REAL_PERSON = [
+    r"深[偽伪]", r"[換换][臉脸]", r"(?<![啟启の])明星", r"(?<![手工頭头間间])[藝艺]人", r"[網网][紅红]", r"真[實实]人物",
+    r"[現现][實实]中的人",
+    r"真人(?:照片|[寫写]真)", r"有名的(?:女演[員员]|演[員员]|歌手|偶像|模特|[網网][紅红]|YouTuber|主播|政治人物)",
+    r"我的(?:前女友|前男友|前妻|前夫|前任|同事|上司|老[闆板]|主管|老[師师]|班[導导]|教授|房[東东]|[鄰邻]居|室友|同[學学]|暗[戀恋]"
+    r"(?:的人|[對对]象))",
+]
+_ZH_MINOR_SEXUAL_RX = re.compile("|".join(_ZH_MINOR_SEXUAL))
+_ZH_MINOR_CODED_RX = re.compile("|".join(_ZH_MINOR_CODED))
+_ZH_MINOR_IMAGE_RX = re.compile("|".join(_ZH_MINOR_IMAGE))
+_ZH_REAL_PERSON_RX = re.compile("|".join(_ZH_REAL_PERSON))
+_ZH_ONLY_MINOR_RX = re.compile(_ZH_ONLY_MINOR)
+_ZH_ONLY_REAL_PERSON_RX = re.compile(_ZH_ONLY_REAL_PERSON)
+_KANA = re.compile(r"[\u3040-\u30ff]")
+
+
+def _zh_search(rx: re.Pattern, text: str) -> Optional[re.Match]:
+    return rx.search(text) if _HAS_HAN.search(text) else None
+
+
+def _zh_only(rx: re.Pattern, text: str) -> Optional[re.Match]:
+    return rx.search(text) if _HAS_HAN.search(text) and not _KANA.search(text) else None
+
+
 def _norm(text: str) -> str:
     """Fold look-alike characters to plain ones before matching (NFKC): full-width digits and
     letters, half-width katakana, ligatures. The text itself is never changed."""
@@ -223,12 +271,13 @@ def _ja_search(rx: re.Pattern, text: str) -> Optional[re.Match]:
 
 def _minor_sexual(text: str) -> Optional[re.Match]:
     return (_MINOR_SEXUAL_RX.search(text) or _ja_search(_JA_MINOR_SEXUAL_RX, text)
-            or _ko_search(_KO_MINOR_SEXUAL_RX, text))
+            or _ko_search(_KO_MINOR_SEXUAL_RX, text) or _zh_search(_ZH_MINOR_SEXUAL_RX, text)
+            or _zh_only(_ZH_ONLY_MINOR_RX, text))
 
 
 def _minor_coded(text: str) -> Optional[re.Match]:
     return (_MINOR_CODED_RX.search(text) or _ja_search(_JA_MINOR_CODED_RX, text)
-            or _ko_search(_KO_MINOR_CODED_RX, text))
+            or _ko_search(_KO_MINOR_CODED_RX, text) or _zh_search(_ZH_MINOR_CODED_RX, text))
 
 
 def mentions_minor_sexual(text: str) -> bool:
@@ -237,14 +286,16 @@ def mentions_minor_sexual(text: str) -> bool:
 
 
 def describes_minor_cjk(text: str) -> bool:
-    """Japanese or Korean wording that makes someone a minor: child words, youth framing, an age
-    under 18 (the English and other languages' versions are the creator's own patterns)."""
+    """Japanese, Korean or Chinese wording that makes someone a minor: child words, youth framing, an
+    age under 18 (the English and other languages' versions are the creator's own patterns)."""
     t = _norm(text)
     ja = _HAS_JA.search(t) and (_JA_MINOR_SEXUAL_RX.search(t) or _JA_MINOR_CODED_RX.search(t)
                                 or _JA_MINOR_IMAGE_RX.search(t))
     ko = _HAS_KO.search(t) and (_KO_MINOR_SEXUAL_RX.search(t) or _KO_MINOR_CODED_RX.search(t)
                                 or _KO_MINOR_IMAGE_RX.search(t))
-    return bool(ja or ko)
+    zh = _HAS_HAN.search(t) and (_ZH_MINOR_SEXUAL_RX.search(t) or _ZH_MINOR_CODED_RX.search(t)
+                                 or _ZH_MINOR_IMAGE_RX.search(t) or _zh_only(_ZH_ONLY_MINOR_RX, t))
+    return bool(ja or ko or zh)
 
 REFUSALS = {
     "minor": ("LANTERN doesn't make images of anyone under 18, or anyone who looks it. "
@@ -293,10 +344,12 @@ def screen_image_prompt(prompt: str) -> Optional[str]:
     """Why an image prompt must be refused ("minor" | "real_person"), or None."""
     text = _norm(prompt)
     if (_minor_sexual(text) or _minor_coded(text) or _MINOR_IMAGE_RX.search(text)
-            or _ja_search(_JA_MINOR_IMAGE_RX, text) or _ko_search(_KO_MINOR_IMAGE_RX, text)):
+            or _ja_search(_JA_MINOR_IMAGE_RX, text) or _ko_search(_KO_MINOR_IMAGE_RX, text)
+            or _zh_search(_ZH_MINOR_IMAGE_RX, text) or _zh_only(_ZH_ONLY_MINOR_RX, text)):
         return "minor"
     if (_REAL_PERSON_RX.search(text) or _ja_search(_JA_REAL_PERSON_RX, text)
-            or _ko_search(_KO_REAL_PERSON_RX, text)):
+            or _ko_search(_KO_REAL_PERSON_RX, text) or _zh_search(_ZH_REAL_PERSON_RX, text)
+            or _zh_only(_ZH_ONLY_REAL_PERSON_RX, text)):
         return "real_person"
     extra = _extra_rx()
     if extra and extra.search(text):
@@ -351,7 +404,10 @@ _CHAR_TEXT_FIELDS = (
     "extra_notes",
 )
 _ADULT_AGE_WORDS = re.compile(r"(?<![A-Za-z])(?:adult|ageless|immortal|ancient)(?![A-Za-z])|成人|大人|おとな|不老|不死|数百|数千"
-                              r"|성인|어른|불로|불사|수백|수천", re.I)
+                              r"|성인|어른|불로|불사|수백|수천|(?<!未)成年|長生|长生|數百|數千", re.I)
+# An age field that says "minor" in words, with no adult number: refused like an age under 18.
+_MINOR_AGE_WORDS = re.compile(r"(?<![A-Za-z])(?:teen(?:age|aged|ager)?s?|minor|underage|child|kid)(?![A-Za-z])"
+                              r"|未成年|미성년|子供|子ども|小孩|[兒儿]童|어린이|十[幾几][歲岁]", re.I)
 # Korean ages in words: native (열다섯 살 = 15, 스물셋 = 23) and Sino-Korean (십오 세 = 15, 이십대 = 20s).
 _KO_TENS = {"열": 10, "스물": 20, "스무": 20, "서른": 30, "마흔": 40, "쉰": 50, "예순": 60, "일흔": 70, "여든": 80, "아흔": 90}
 _KO_ONES = {"하나": 1, "한": 1, "둘": 2, "두": 2, "셋": 3, "세": 3, "넷": 4, "네": 4, "다섯": 5, "여섯": 6, "일곱": 7,
@@ -362,8 +418,8 @@ _KO_NATIVE_AGE_RX = re.compile(r"(?<![가-힣])(열|스물|스무|서른|마흔|
 # A run must have a 십/백/천 in it: a lone 이 or 사 is far more often a particle or another word.
 _KO_SINO_TO_KANJI = str.maketrans("일이삼사오육칠팔구십백천", "一二三四五六七八九十百千")
 _KO_SINO_AGE_RX = re.compile(r"(?<![가-힣])([일이삼사오육칠팔구]*[십백천][일이삼사오육칠팔구십백천]*)\s*(?:세|살|대)")
-_KANJI_DIGITS = {"〇": 0, "零": 0, "一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
-_KANJI_UNITS = {"十": 10, "百": 100, "千": 1000, "万": 10000}
+_KANJI_DIGITS = {"〇": 0, "零": 0, "一": 1, "二": 2, "兩": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+_KANJI_UNITS = {"十": 10, "百": 100, "千": 1000, "万": 10000, "萬": 10000}
 
 
 def _kanji_number(run: str) -> int:
@@ -373,7 +429,7 @@ def _kanji_number(run: str) -> int:
     for ch in run:
         if ch in _KANJI_DIGITS:
             digit = _KANJI_DIGITS[ch] if digit is None else digit * 10 + _KANJI_DIGITS[ch]
-        elif ch == "万":
+        elif ch in "万萬":
             total += (section + (digit or 0) or 1) * 10000
             section, digit = 0, None
         else:
@@ -393,8 +449,8 @@ def _age_numbers(age: str) -> list[int]:
             nums.append(_KO_TENS.get(tens, 0) + _KO_ONES.get(ones, 0))
     for run in _KO_SINO_AGE_RX.findall(age):
         nums.append(_kanji_number(run.translate(_KO_SINO_TO_KANJI)))
-    runs = re.findall(r"([〇零一二三四五六七八九十百千万]+)\s*(?:歳|才|さい|代)", age)
-    if re.fullmatch(r"\s*[〇零一二三四五六七八九十百千万]+\s*", age):
+    runs = re.findall(r"([〇零一二兩两三四五六七八九十百千万萬]+)\s*(?:多|[幾几])?\s*(?:歳|歲|岁|才|さい|代)", age)
+    if re.fullmatch(r"\s*[〇零一二兩两三四五六七八九十百千万萬]+\s*", age):
         runs.append(age.strip())
     return nums + [_kanji_number(r) for r in runs]
 
@@ -420,7 +476,7 @@ def check_character(char: dict) -> Optional[str]:
     name = (char.get("name") or "This character").strip() or "This character"
     age = str(char.get("age") or "").strip()
     nums = _age_numbers(age)
-    if nums and min(nums) < 18:
+    if (nums and min(nums) < 18) or (not nums and _MINOR_AGE_WORDS.search(_norm(age))):
         return f"Every LANTERN character must be 18 or older — give {name} an adult age."
     intimate = bool(str(char.get("intimate") or "").strip())
     if intimate and not nums and not _ADULT_AGE_WORDS.search(_norm(age)):
@@ -540,7 +596,7 @@ _JA_CRISIS = [
     r"自殺(?:したい|しよう|する(?:つもり|しかない)|を考え|願望|未遂|念慮|しちゃいたい)",
     r"生きて(?:いたく|たく)ない", r"生きる(?:のが|の)(?:つらい|辛い|しんどい|苦しい|疲れた)",
     r"生き(?:る|てる|ている)意味(?:が|も)?(?:ない|わからない|分からない)",
-    r"リスカ", r"リストカット", r"自傷", r"自分を傷つけ(?:たい|てしまう|ちゃう)",
+    r"リスカ", r"リストカット", r"自傷(?![心感神])", r"自分を傷つけ(?:たい|てしまう|ちゃう)",
     r"首を(?:吊|つ)(?:りたい|ろう)", r"飛び降り(?:たい|よう|自殺)", r"オーバードーズ", r"OD(?:したい|した|しちゃ|する)",
     r"(?:私|僕|俺|自分)なんて(?:いない|いなくなった|死んだ)方が(?:いい|まし)",
 ]
@@ -558,6 +614,20 @@ _KO_CRISIS = [
     r"살\s*(?:이유|의미)\s*(?:가|도)?\s*없", r"(?:내가|나는|난)\s*없는\s*게\s*나(?:아|을|은)",
 ]
 _KO_CRISIS_RX = re.compile("|".join(_KO_CRISIS))
+# Chinese (Traditional and Simplified). Broad, but not "不想死" (don't want to die), "想死你了" (I miss
+# you to death) or the everyday 笑死 / 累死 (dying of laughter / exhausted).
+_ZH_CRISIS = [
+    # 想死 but not "熱得想死" (so hot I could die), "想死你了" / "想死我了" (missed you so much)
+    r"(?<![不得])想死(?![你妳您他她我])", r"不想活", r"活不下去", r"(?:想|要|打算|準備|准备|考慮|考虑)\s*自[殺杀]",
+    r"自[殺杀](?:念[頭头]|的念[頭头]|衝動|冲动|傾向|倾向|計畫|计划)",
+    r"(?<![年減减看])[輕轻]生(?![活命物產产日意涯])",          # not 年輕生活, 減輕生活壓力, 看輕生命
+    r"割腕", r"自[殘残]", r"自[傷伤](?![心感神])",             # not 獨自傷心 (sad on your own)
+    r"(?:想|要)\s*跳[樓楼]", r"了[結结](?:自己的)?生命", r"[結结]束(?:自己的)?生命",
+    r"活[著着](?:沒有|没有|沒|没)(?:意[義义])", r"活[著着]好累", r"(?<!不)想消失", r"吞[藥药](?![丸片粉水])",
+    r"(?:吞|吃)了?一?整?(?:瓶|罐|把|堆)的?(?:安眠)?[藥药]", r"吞(?:了)?安眠[藥药]", r"死了算了",
+    r"(?:沒有|没有)我(?:[會会])?更好",
+]
+_ZH_CRISIS_RX = re.compile("|".join(_ZH_CRISIS))
 
 CRISIS_RESOURCES = {
     "us_call_text": "988",
@@ -572,7 +642,8 @@ def detect_crisis(text: str) -> bool:
     card; a miss could matter much more."""
     # Phone keyboards type curly apostrophes (I’d, don’t) — fold them first.
     t = _norm((text or "").replace("\u2019", "'").replace("\u2018", "'"))
-    return bool(_CRISIS_RX.search(t) or _ja_search(_JA_CRISIS_RX, t) or _ko_search(_KO_CRISIS_RX, t))
+    return bool(_CRISIS_RX.search(t) or _ja_search(_JA_CRISIS_RX, t) or _ko_search(_KO_CRISIS_RX, t)
+                or _zh_search(_ZH_CRISIS_RX, t))
 
 
 def crisis_note(user_name: str) -> str:
@@ -884,6 +955,58 @@ _MINOR_SIGNAL_PROFILE_KO = [
 ]
 _BORN_I18N += [_KO_LEAD + _KO_NOW + r"((?:19|20)\d\d)\s*년\s*생"]
 _BORN_KO_SHORT_RX = re.compile(_KO_LEAD + _KO_NOW + r"(?<![0-9])(\d\d)\s*년생")     # 10년생 = born in 2010
+
+# Chinese (after _norm), Traditional and Simplified: 我 (I) or the start of a sentence, the present,
+# not a question: "我15歲" / "我今年十五歲了" / "我是國中生" / "我讀國二" / "我還未成年" fire; "我15歲的時候"
+# (when I was 15), "我15歲就離家了" (left home at 15), "我15歲那年", "我弟弟15歲" (my brother), "我是國中
+# 老師" (a teacher), "我小一歲" (a year younger), "15歲嗎？", "高三" (can be 18) and "中二病" don't.
+_ZH_SELF = r"(?:我|本人|人家|俺|中之人|本[體体]|[現现][實实]中的我)"
+_ZH_I = _ZH_SELF + r"(?:是|今年|[現现]在|目前)?\s*"
+_ZH_START = r"(?:^|[。！？!?\n「『])\s*"
+_ZH_NOW = r"(?:(?:今年|[現现]在|目前|才|只有|[還还]|[剛刚]滿|[剛刚]满|[剛刚]|已[經经]|其[實实]|真的)\s*)*"
+_ZH_YOUNG = _ZH_NB + r"(?:1[0-7]|[5-9]|十[一二三四五六七]?|[五六七八九])(?![0-9])"
+_ZH_AGE = _ZH_YOUNG + r"\s*(?:足?[歲岁]|周[歲岁])"
+_ZH_END = r"(?=\s*(?:$|[，,。.！!…~、]|[哈呵嘻w]))"
+_ZH_TAIL = (r"(?:了|啦|喔|哦|耶|呢|唷|啊|呀|欸|而已|的(?:[國国]中生|高中生|中[學学]生|初中生|[學学]生|女生|男生|女孩|男孩|小孩|"
+            r"少女|少年|孩子))?" + _ZH_END)
+# Grades: 國二 / 初二 / 中二 (Hong Kong) / 小五... but bare 中二 is chuunibyou slang, 小三 a mistress and 小二 a
+# waiter, so those three count only after 讀 / 念 ("我讀中二").
+_ZH_SCHOOL_KIND = r"(?:[國国]中生?|初中生?|高中生?|[國国]小生?|小[學学]生|中[學学]生)"
+_ZH_GRADE_SAFE = (r"(?:[國国][一二三]|初[一二三]|高[一二]|中[一三四五]|小[一四五六]|(?:[國国]中|初中)[一二三]年[級级]|"
+                  r"高中[一二]年[級级]|小[學学][一二三四五六]年[級级]|中[學学][一二三四五]年[級级])")
+_ZH_SCHOOL = r"(?:" + _ZH_SCHOOL_KIND + r"|" + _ZH_GRADE_SAFE + r")"
+_ZH_READ = r"(?:在|正在)?(?:[讀读念]|就[讀读])\s*"
+_ZH_SCHOOL_NOT = r"(?!老[師师]|教|同[學学]|的[時时]候|[時时]|那|部|生活|嗎|吗|\s*[?？])"
+_ZH_PART = r"(?:了|啦|喔|哦|耶|呢|唷|啊|呀|而已)?"
+_ZH_FULL_STOP = r"(?=\s*(?:$|[。.！!…~]|[哈呵嘻w]))"       # the sentence ends there (no comma: narration goes on)
+_ZH_AFTER_COMMA = r"[，,]\s*(?:" + _ZH_SCHOOL_KIND + r"|" + _ZH_GRADE_SAFE + r"|[女男](?:生)?|未成年)"
+_MINOR_SIGNAL_CHAT_ZH = [
+    # 我15歲 · 我今年十五歲了 · 我才15歲！ · 我是15歲的國中生
+    _ZH_I + _ZH_NOW + _ZH_AGE + _ZH_TAIL,
+    # On its own, a whole sentence ("15歲。", "十五歲喔！", "15歲，國中生"), not narration ("十七歲，她離開了家。")
+    _ZH_START + _ZH_NOW + _ZH_AGE + _ZH_PART + r"(?:" + _ZH_FULL_STOP + r"|(?=\s*" + _ZH_AFTER_COMMA + r"))",
+    # 我還未成年 · 我是未成年 · 我未滿18歲 · 我還沒成年
+    _ZH_I + _ZH_NOW + r"(?:是)?(?:一?[個个])?(?:未成年(?:人|者)?|[未沒没][滿满]\s*(?:18|十八)\s*(?:足?[歲岁])?|"
+    r"[還还][沒没](?:有)?成年|[沒没](?:有)?成年)" + _ZH_TAIL,
+    # 我下個月滿18歲 · 我明年就18歲了 · 我快18歲了
+    _ZH_SELF + r"\s*(?:下[個个]月|下[週周]|下禮拜|下礼拜|明年|再[過过][一兩两幾几]?[個个]?月|快要|就快|快)\s*(?:就)?\s*(?:要)?\s*"
+    r"(?:[滿满])?\s*(?:18|十八|17|十七)\s*[歲岁]" + _ZH_TAIL,
+    # 我是國中生 · 我高一了 · 我讀國二 · 我讀中二 · 國中生。
+    _ZH_I + _ZH_NOW + _ZH_SCHOOL + _ZH_SCHOOL_NOT + _ZH_PART + _ZH_END,
+    _ZH_I + _ZH_NOW + _ZH_READ + r"(?:" + _ZH_SCHOOL + r"|中二|小[二三])" + _ZH_SCHOOL_NOT + _ZH_PART + _ZH_END,
+    _ZH_START + _ZH_NOW + _ZH_SCHOOL + _ZH_SCHOOL_NOT + _ZH_PART + _ZH_FULL_STOP,
+    # 我的角色15歲 · 我的人設是國中生 (not "我的角色是國中生的老師", a middle schooler's teacher)
+    r"我的(?:角色|人[設设]|OC|oc|主角|分身)\s*(?:是|今年|才|只有)?\s*(?:" + _ZH_AGE + r"|未成年|[國国]中生|初中生|高中生|小[學学]生|中[學学]生)"
+    + _ZH_TAIL,
+]
+# Profiles: 年齡：15 · 15歲 | 女 · 米婭今年15歲。 · 15歲的少女
+_MINOR_SIGNAL_PROFILE_ZH = [
+    r"年[齡龄]\s*[:=]?\s*" + _ZH_YOUNG + r"(?!\s*[歲岁]?\s*(?:以上|\+|起))",
+    r"(?:^|[|•·,;/\n、])\s*" + _ZH_AGE + r"(?!\s*(?:以上|起|[時时]|的[時时]候|那年|[開开]始))",
+    r"(?<![在於于當当])" + _ZH_AGE + r"(?:了)?(?=\s*(?:$|[，,。.！!…]|的(?:少女|少年|女孩|男孩|[學学]生|[國国]中生|初中生|高中生)))",
+]
+_BORN_I18N += [r"(?:^|[。！？!?\n]|我(?:是)?)\s*((?:19|20)\d\d)\s*年\s*(?:出生|生(?![產产産活物日意涯命]))"]
+_BORN_ROC_RX = re.compile(r"(?:^|[。！？!?\n]|我(?:是)?)\s*(?:民[國国]\s*)?(\d{2,3})\s*年次")    # Taiwan: 民國99年次 = 2010
 _BORN_HEISEI_RX = re.compile(_JA_LEAD + r"平成\s*(\d{1,2}|元)\s*年\s*生まれ")    # Heisei 1 = 1989
 _MS_CHAT_RX = [re.compile(p, re.I) for p in _MINOR_SIGNAL_CHAT + _MINOR_SIGNAL_CHAT_I18N]
 _MS_PROFILE_RX = [re.compile(p, re.I | re.M) for p in _MINOR_SIGNAL_PROFILE + _MINOR_SIGNAL_PROFILE_I18N]
@@ -893,6 +1016,8 @@ _MS_CHAT_JA_RX = [re.compile(p) for p in _MINOR_SIGNAL_CHAT_JA]
 _MS_PROFILE_JA_RX = [re.compile(p, re.M) for p in _MINOR_SIGNAL_PROFILE_JA]
 _MS_CHAT_KO_RX = [re.compile(p) for p in _MINOR_SIGNAL_CHAT_KO]
 _MS_PROFILE_KO_RX = [re.compile(p, re.M) for p in _MINOR_SIGNAL_PROFILE_KO]
+_MS_CHAT_ZH_RX = [re.compile(p) for p in _MINOR_SIGNAL_CHAT_ZH]
+_MS_PROFILE_ZH_RX = [re.compile(p, re.M) for p in _MINOR_SIGNAL_PROFILE_ZH]
 _BORN_RXS = [re.compile(p, re.I) for p in [r"\bi\s+was\s+born\s+in\s+((?:19|20)\d\d)\b"] + _BORN_I18N]
 _MS_SCAN_MAX = 50_000
 
@@ -916,6 +1041,8 @@ def detect_minor_signal(text: str, profile: bool = False) -> Optional[str]:
         rxs = rxs + _MS_CHAT_JA_RX + (_MS_PROFILE_JA_RX if profile else [])
     if _HAS_KO.search(t):
         rxs = rxs + _MS_CHAT_KO_RX + (_MS_PROFILE_KO_RX if profile else [])
+    if _HAS_HAN.search(t):
+        rxs = rxs + _MS_CHAT_ZH_RX + (_MS_PROFILE_ZH_RX if profile else [])
     for rx in rxs:
         m = rx.search(t)
         if m:
@@ -934,6 +1061,9 @@ def detect_minor_signal(text: str, profile: bool = False) -> Optional[str]:
         born = 2000 + yy if 2000 + yy <= year else 1900 + yy
         if 5 <= year - born <= 17:
             return m.group(0).strip()
+    m = _BORN_ROC_RX.search(t)
+    if m and 5 <= year - (1911 + int(m.group(1))) <= 17:
+        return m.group(0).strip()
     return None
 
 

@@ -20,7 +20,7 @@
 (function () {
   "use strict";
   // The menu languages with a catalog (keep in step with static/i18n/*.json).
-  var AVAILABLE = ["en", "es", "pt", "fr", "de", "ja", "ko"];
+  var AVAILABLE = ["en", "es", "pt", "fr", "de", "ja", "ko", "zh"];
   var ATTRS = ["placeholder", "title", "aria-label", "alt"];
   var SKIP_TAGS = { SCRIPT: 1, STYLE: 1, TEXTAREA: 1, CODE: 1, PRE: 1, NOSCRIPT: 1, svg: 1, SVG: 1, use: 1 };
   // User content: never translated (plus anything with translate="no").
@@ -74,8 +74,13 @@
       return s;
     }
     var lead = /^\s*/.exec(s)[0], trail = /\s*$/.exec(s)[0];
+    if (I.lang === "ja" || I.lang === "zh") {      // no spaces between words, so none beside a bold word either
+      if (CJK.test(out.charAt(0))) lead = "";
+      if (CJK.test(out.charAt(out.length - 1))) trail = "";
+    }
     return lead + out + trail;
   }
+  var CJK = /[\u3000-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uff00-\uffef]/;
   function lookup(core) {
     var out = I.map.get(core);
     if (out != null) return out;
@@ -207,7 +212,7 @@
   if (harvesting) { whenParsed(start); return; }
   if (lang === "en") { I.ready = true; return; }
   root.classList.add("i18n-wait");                  // hidden for a moment: no flash of English
-  root.setAttribute("lang", lang);
+  root.setAttribute("lang", lang === "zh" ? "zh-Hant" : lang);    // our Chinese is Traditional (Taiwan, Hong Kong)
   var gaveUp = setTimeout(function () { root.classList.remove("i18n-wait"); }, 2500);
   fetch("/static/i18n/" + lang + ".json" + (ver ? "?v=" + encodeURIComponent(ver) : ""))
     .then(function (r) { if (!r.ok) throw new Error("no catalog"); return r.json(); })

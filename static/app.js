@@ -1490,22 +1490,23 @@ function _ss(k, v) {
 const AI_REMIND_MS = 3 * 60 * 60 * 1000;     // remind at least every 3 hours of chatting
 const AI_IDLE_RESET_MS = 30 * 60 * 1000;     // a 30-minute break starts a fresh stretch
 function crisisQuiet() { return _ss("rp-crisis-quiet") === "1"; }
-// Players in Japan or Korea (by time zone, else by the language they play in) see that country's
-// help lines instead of the US ones.
+// Players in Japan, Korea, Taiwan or Hong Kong (by time zone, else by the language they play in) see
+// that place's help lines instead of the US ones.
+const _HELP_ZONES = { "Asia/Tokyo": "jp", "Asia/Seoul": "kr", "Asia/Taipei": "tw", "Asia/Hong_Kong": "hk", "Asia/Macau": "hk" };
 function _helpRegion() {
   let tz = "";
   try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e) {}
-  if (tz === "Asia/Tokyo") return "jp";
-  if (tz === "Asia/Seoul") return "kr";
+  if (_HELP_ZONES[tz]) return _HELP_ZONES[tz];
   const I = window.LANTERN_I18N, menus = (I && I.lang) || "", story = storyLang();
   if (menus === "ja" || story === "ja") return "jp";
   if (menus === "ko" || story === "ko") return "kr";
+  if (menus === "zh" || story === "zh") return "tw";
   return "us";
 }
 function showCrisisCard() {
   const c = $("#safety-card"); if (!c) return;
   const region = _helpRegion();
-  ["us", "jp", "kr"].forEach((r) => { const el = $("#sc-lines-" + r); if (el) el.classList.toggle("hidden", r !== region); });
+  ["us", "jp", "kr", "tw", "hk"].forEach((r) => { const el = $("#sc-lines-" + r); if (el) el.classList.toggle("hidden", r !== region); });
   c.classList.remove("hidden");
 }
 function hideCrisisCard(quiet) {
@@ -5710,14 +5711,16 @@ function syncAppearancePrefs() {
 }
 
 // ---------- languages: what stories are told in (and, where translated, the menus) ----------
-const _LANG_TAG = { en: "en-US", es: "es-ES", pt: "pt-BR", fr: "fr-FR", de: "de-DE", it: "it-IT", ja: "ja-JP", ko: "ko-KR" };
+const _LANG_TAG = { en: "en-US", es: "es-ES", pt: "pt-BR", fr: "fr-FR", de: "de-DE", it: "it-IT", ja: "ja-JP", ko: "ko-KR", zh: "zh-TW" };
 function langName(code) { const l = (state.languages || []).find((x) => x.code === code); return l ? l.native : code; }
 // The open story's language: its own setting, else the account's; "" = automatic.
-// The language some story text is in: the story's choice, else Japanese or Korean when it's written
-// in one (Automatic follows what you write; kana is only Japanese, Hangul only Korean), else "".
+// The language some story text is in: the story's choice, else Japanese, Korean or Chinese when it's
+// written in one (Automatic follows what you write; kana is only Japanese, Hangul only Korean, and
+// Chinese characters without either are Chinese), else "".
 function textLang(text, st) {
   const t = String(text || "");
-  return storyLang(st) || (/[\u3040-\u30ff]/.test(t) ? "ja" : /[\uac00-\ud7a3]/.test(t) ? "ko" : "");
+  return storyLang(st) || (/[\u3040-\u30ff]/.test(t) ? "ja" : /[\uac00-\ud7a3]/.test(t) ? "ko"
+    : /[\u3400-\u4dbf\u4e00-\u9fff]/.test(t) ? "zh" : "");
 }
 function storyLang(st) {
   st = st || state.story;

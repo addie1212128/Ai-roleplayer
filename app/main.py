@@ -2510,13 +2510,15 @@ async def _guarded_png(prompt: str, negative: str, user: Optional[dict], width=N
         safety.log_event("image_prompt_blocked", why if kind == "image" else f"{why} ({kind})", prompt, user)
         raise HTTPException(422, safety.REFUSALS[why])
     draw = prompt
-    if houseart.needs_english(prompt):         # a Japanese prompt: the image model reads English
+    if houseart.needs_english(prompt):         # Japanese, Korean or Chinese: the image model reads English
         english = await _english_prompt(prompt)
         why = safety.screen_image_prompt(english) if english else None
         if why:
             safety.log_event("image_prompt_blocked", f"{why} (in English)", f"{prompt} → {english}", user)
             raise HTTPException(422, safety.REFUSALS[why])
         draw = english or prompt
+    if negative and houseart.needs_english(negative):     # the player's own "avoid" words, likewise
+        negative = await _english_prompt(negative) or negative
     try:
         png = await images.generate(safety.frame_adults(draw),
                                     safety.with_safety_negative(negative),

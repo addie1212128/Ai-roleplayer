@@ -935,6 +935,15 @@ body.dragging-item .item-folder-new { display: block; }
   --font-story: "EB Garamond", "AppleMyungjo", "Nanum Myeongjo", "Noto Serif KR", "Noto Serif CJK KR", Batang, serif;
 }
 :root:lang(ko) body { font-synthesis: weight; word-break: keep-all; overflow-wrap: break-word; }
+/* Traditional Chinese menus (<html lang="zh-Hant">): Taiwan's own faces (PingFang TC on Apple,
+   Microsoft JhengHei on Windows, Noto TC on Android) so characters take their Taiwanese forms, no
+   fake italics. */
+:root:lang(zh) {
+  --font-ui: "Inter", "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", "Noto Sans CJK TC", system-ui, sans-serif;
+  --font-display: "Cormorant Garamond", "Songti TC", "Noto Serif TC", "Noto Serif CJK TC", PMingLiU, serif;
+  --font-story: "EB Garamond", "Songti TC", "Noto Serif TC", "Noto Serif CJK TC", PMingLiU, serif;
+}
+:root:lang(zh) body { font-synthesis: weight; }
 html, body { font-family: var(--font-ui); }
 body { -webkit-font-smoothing: antialiased; }
 .ic { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7;

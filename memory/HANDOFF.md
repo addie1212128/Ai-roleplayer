@@ -4,6 +4,43 @@ LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod, reac
 Tailscale (pod node `lantern-pod` = 100.109.84.121; /etc/lantern.env OLLAMA_URL / RP_TTS_URL / RP_IMG_URL
 point at :11434 / :5005 / :5006 there), built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## 2027-01-01 — CHINESE PLAYERS, TAIWAN + HONG KONG (language 3 of the plan) (deploy: VPS pull + restart)
+Same build as Japanese and Korean. Code "zh" = Traditional Chinese as written in Taiwan ("Traditional Chinese
+(繁體中文)" in the reply rule); menus at static/i18n/zh.json, <html lang="zh-Hant">. Mainland China is out of scope
+(owner: "don't care about Russia or China or Iran"), so no Simplified menus; Simplified TEXT is still read by every
+safety check.
+- SAFETY (app/safety.py, _ZH_*, gated on Chinese characters, NOT excluded by kana so it can't be dodged): each
+  pattern takes both scripts ([歲岁], [學学], [國国]). Crisis (想死 but not 想死你了 / 熱得想死 / 不想死, 不想活, 活不下去,
+  想自殺, 輕生 but not 年輕生活 / 減輕生活, 割腕, 自殘, 自傷 but not 獨自傷心 (the Japanese 自傷 got the same fix),
+  想跳樓, 吞了一整瓶藥...). Under-18 statements: with 我 (我15歲, 我今年十五歲了, 我還未成年, 我未滿18歲, 我下個月滿18歲,
+  我是國中生, 我高一) or as a whole sentence on its own (15歲。, 國中生。, 15歲，女), never narration ("十七歲，她離開了家。"),
+  past or other people (我15歲的時候, 我弟弟15歲, 我是國中老師, 我小一歲, 15歲嗎？). Slang kept out: bare 中二
+  (chuunibyou), 小三 (mistress), 小二 (waiter) count only after 讀/念 ("我讀中二" = Hong Kong Form 2). Born: 2010年出生
+  and Taiwan's 民國 years (99年次 → 1911+99). Minor-sexual: 蘿莉 (not 蘿莉塔服), 正太控, 戀童, 兒童色情, 幼齒; bare 正太
+  only in text without kana (it's a Japanese boy's name). Youth framing: 未成年, 女高中生, 童顏, 幼幼, 看起來像小孩.
+  Images: 小孩, 孩子 (not 女孩子), 兒童, 小學生, 國中生/初中生/中學生, 高中生, 少女/少年 (not 漫畫/マンガ/ジャンプ styles),
+  青少年, ages. Real people: 明星 (not 啟明星 / 明けの明星), 藝人 (not 手藝人 / 街頭藝人), 網紅, 真實人物, 深偽, 換臉,
+  我的前女友...; 名人 only without kana (Japanese 名人 = a master). Age field: 歲/岁, 兩 = 2, 萬, 十幾歲 = teens
+  (refused), 二十多歲 ok; 未成年 is never read as 成年. NEW for every language: an age field that says
+  teen / minor / child / 未成年 / 미성년 in words (no number) is refused like a number under 18.
+  selftest test_safety_chinese (157 phrases + collision checks).
+- REPLIES: Automatic → zh for Chinese-character text without kana or Hangul, unless it's plainly Simplified
+  (_SIMPLIFIED vs _TRADITIONAL common characters; 后 left out, it's also 皇后) → "" (model follows). A kanji-only
+  line ("了解") in a conversation that had kana recently stays Japanese. Voice zh-TW (textLang: Han → zh after
+  kana/Hangul). Pictures already covered by houseart.needs_english.
+- CRISIS CARD: _HELP_ZONES: Asia/Taipei → tw, Asia/Hong_Kong + Asia/Macau → hk; zh menus/story → tw.
+  Taiwan: 1925 安心專線 (MOHW, free, 24h), 1995 生命線 (24h). Hong Kong: 18111 Mental Health Support Hotline (24h),
+  The Samaritans 2896 0000 (24h, multilingual incl. English). Verified 2027-01-01 (mohw.gov.tw, chp.gov.hk,
+  EDB 2026 list). safety.html lists both.
+- MENUS: zh.json via 8 translators, Taiwan usage (設定, 帳號, 訊息, 你 not 您), glossary: World 世界觀, check-ins 主動訊息,
+  lines 底線, veils 帶過, intensity 尺度, Off the record 不留紀錄; fixed names for the 20 rule cards + 11 quick starts.
+  CSS :root:lang(zh): PingFang TC / Microsoft JhengHei / Noto Sans TC.
+- ALSO FIXED: (1) Japanese and Chinese menus no longer keep the English spaces around bold words ("也一樣。 自動 模式"
+  → "也一樣。自動模式"): i18n.js tr() drops the surrounding whitespace next to CJK text for ja/zh (Korean keeps spaces).
+  (2) The image "avoid" box (negative prompt) typed in Japanese, Korean or Chinese is now put into English like the
+  main prompt (_guarded_png); before, the image model ignored it. The safety negatives were always English.
+  (3) docs/HOW_LANTERN_WORKS.pdf rebuilt (it hadn't been since Japanese).
+
 ## 2026-12-31 — KOREAN PLAYERS (language 2 of the plan) (deploy: VPS pull + restart)
 Same build as Japanese (below). Owner was told South Korea blocks foreign adult sites (KCSC/warning.or.kr), so
 LANTERN could get blocked there; they chose Korean anyway.

@@ -20,6 +20,7 @@ LANGUAGES = {
     "it": ("Italian", "Italiano"),
     "ja": ("Japanese", "日本語"),
     "ko": ("Korean", "한국어"),
+    "zh": ("Traditional Chinese", "繁體中文"),       # as written in Taiwan and Hong Kong
 }
 
 
@@ -46,28 +47,44 @@ def story_language(settings: dict) -> str:
 
 _KANA = re.compile(r"[\u3040-\u309f\u30a0-\u30ff]")      # hiragana, katakana: only Japanese uses them
 _HANGUL = re.compile(r"[\uac00-\ud7a3]")                    # Hangul syllables: only Korean uses them
+_HAN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]")           # Chinese characters (Japanese uses them too)
+# Common characters written one way in Simplified and another in Traditional Chinese (not 后: it's also
+# Traditional, as in 皇后).
+_SIMPLIFIED = set("们这说个来时为对国学没过会还让样么点见现开关问头体边长爱电话车东书门钱听觉应发经实种动机当从网号线给认识讲读写吗记刚别两难轻气乐欢员办该")
+_TRADITIONAL = set("們這說個來時為對國學沒過會還讓樣麼點見現開關問頭體邊長愛電話車東書門錢聽覺應發經實種動機當從網號線給認識講讀寫嗎記剛別兩難輕氣樂歡員辦該")
 
 
 def written_language(text: str) -> str:
-    """The language a message is plainly written in, where that's certain: Japanese (kana) or
-    Korean (Hangul). "" otherwise, and the model follows the words as before."""
+    """The language a message is plainly written in, where that's certain: Japanese (kana), Korean
+    (Hangul) or Traditional Chinese (Chinese characters, unless it's plainly Simplified: then the
+    model follows the words, as it does for any language LANTERN doesn't list). "" otherwise."""
     text = text or ""
     if _KANA.search(text):
         return "ja"
-    return "ko" if _HANGUL.search(text) else ""
+    if _HANGUL.search(text):
+        return "ko"
+    if _HAN.search(text):
+        simp = sum(1 for ch in text if ch in _SIMPLIFIED)
+        trad = sum(1 for ch in text if ch in _TRADITIONAL)
+        return "" if simp > trad else "zh"
+    return ""
 
 
 def reply_language(settings: dict, messages: list) -> str:
     """The language the next reply is written in: the story's or the account's choice; else
-    (Automatic, "the language you write in") Japanese or Korean when the player's latest message is
-    in one, since a model tuned on English stories can drift back to English; else ""."""
+    (Automatic, "the language you write in") Japanese, Korean or Traditional Chinese when the player's
+    latest message is in one, since a model tuned on English stories can drift back to English; else ""."""
     code = story_language(settings)
     if code:
         return code
-    for m in reversed(messages or []):
-        if m.get("role") == "user" and str(m.get("content") or "").strip():
-            return written_language(m.get("content"))
-    return ""
+    said = [str(m.get("content") or "") for m in (messages or [])
+            if m.get("role") == "user" and str(m.get("content") or "").strip()]
+    if not said:
+        return ""
+    code = written_language(said[-1])
+    if code == "zh" and any(_KANA.search(t) for t in said[-8:-1]):
+        return "ja"        # a kanji-only line ("了解", "草") in a Japanese conversation is still Japanese
+    return code
 
 
 def reply_rule(code: str) -> str:

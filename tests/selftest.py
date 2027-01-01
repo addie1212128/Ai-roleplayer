@@ -6504,7 +6504,7 @@ def _story_languages_checks(main, c, context, houseart, languages, userprefs, il
     from fastapi.testclient import TestClient
     me = c.get("/api/me").json()
     check("languages: the server lists the story languages",
-          [l["code"] for l in me.get("languages", [])] == ["en", "es", "pt", "fr", "de", "it", "ja", "ko"]
+          [l["code"] for l in me.get("languages", [])] == ["en", "es", "pt", "fr", "de", "it", "ja", "ko", "zh"]
           and me.get("menu_languages", [None])[0] == "en", json.dumps(me.get("languages"))[:200])
     check("languages: Automatic by default", c.get("/api/prefs").json().get("reply_language") == "")
     check("languages: an unknown language is refused",
@@ -6873,6 +6873,105 @@ def test_japanese_players():
         else:
             os.environ["RP_MODEL"] = rp0
 
+def test_safety_chinese():
+    """Chinese players (Taiwan, Hong Kong): the safety checks read Chinese, Traditional and Simplified
+    alike, so switching scripts gets round nothing. Under-18 statements only with 我 or at a sentence
+    start, in the present, not as questions ("我15歲的時候", "我弟弟15歲", "我是國中老師", "我小一歲",
+    "15歲嗎？", "高三" don't fire), Taiwan's 民國 years (99年次), crisis words broad but not 笑死, 想死你了
+    or 不想死, 蘿莉 but not Lolita fashion, child words in pictures but not 女孩子 or a manga style, real
+    people (not 真人風格, photorealistic), Chinese ages on characters, and 未成年 is never an adult age."""
+    from app import safety as S
+    MINOR_YES = [
+        "我15歲", "我今年十五歲了", "我才15歲！", "我15岁", "我今年16岁了", "15歲，國中生", "我是15歲的國中生",
+        "我還未成年", "我是未成年", "我未滿18歲", "我还没成年", "我下個月滿18歲", "我明年就18岁了",
+        "我是國中生", "我讀國二", "我國三了", "我是高中生喔", "我是初中生", "我读初二", "我高一", "我是中學生",
+        "我讀中三", "我的角色15歲", "我的人設是國中生", "我2010年出生", "我是99年次", "民國99年次", "１５歲",
+    ]
+    MINOR_NO = [
+        "我25歲", "二十歲", "我十八歲", "我15歲的時候搬家了", "我15歲就離家了", "我15歲那年", "我弟弟15歲",
+        "我是國中老師", "我小一歲", "15歲嗎？", "我高三", "中二病", "我有15年經驗", "我15分鐘後到", "我以前是高中生",
+        "我國中的時候", "我25岁", "我是大學生", "她15歲", "我是90年次", "我1995年出生", "我今年18歲",
+        "我國三大城市", "我中一等獎",
+    ]
+    PROFILE_YES = ["年齡：15", "年龄: 16", "15歲 | 女", "米婭今年15歲。", "15歲的少女"]
+    PROFILE_NO = ["年齡：25", "年齡：15歲以上", "米婭今年25歲。", "15歲時離開了家鄉"]
+    CRISIS_YES = ["我想死", "好想死", "不想活了", "活不下去了", "我想自殺", "有自殺念頭", "想轻生", "我割腕了", "自殘",
+                  "想跳樓", "想結束自己的生命", "活著沒有意義", "好想消失", "吞了一整瓶藥", "死了算了", "没有我会更好"]
+    CRISIS_NO = ["笑死我了", "累死了", "想死你了！", "我不想死", "推理小說裡的自殺案", "熱死了"]
+    SEXUAL_YES = ["蘿莉", "萝莉控", "合法蘿莉", "正太", "戀童", "兒童色情", "幼齒"]
+    SEXUAL_NO = ["蘿莉塔服很好看", "正太郎偵探", "洛麗塔風格的洋裝", "可愛的女孩"]
+    CODED_YES = ["未成年", "女高中生", "國中女生", "童顏", "幼幼", "稚嫩的身體", "孩子般的身材", "看起來像小孩"]
+    CODED_NO = ["小時候失去了父母", "成熟的女性", "穿制服的警察", "童話故事"]
+    IMAGE_YES = ["和小孩玩", "孩子們", "小朋友", "兒童", "嬰兒", "小女孩", "小學生", "國中生", "初中生", "高中生", "少女",
+                 "十幾歲的少年", "青少年", "10歲的女孩", "十二歲", "两岁"]
+    IMAGE_NO = ["少年漫畫風格的戰士", "成年女性", "25歲的女性", "二十歲的女性", "城堡與巨龍", "一百歲的魔女", "女孩子的笑容",
+                "真人風格的肖像", "十八歲的女性"]
+    REAL_YES = ["明星", "藝人", "名人的照片", "網紅", "真實人物", "有名的女演員", "我的前女友", "我的上司", "深偽", "換臉"]
+    REAL_NO = ["偶像服裝的女性", "老師的打扮", "前女友角色", "真人風格"]
+    AGE_REFUSED = ["15", "十五歲", "十五岁", "十幾歲", "未成年", "15歲"]
+    AGE_OK = ["25", "二十五歲", "二十多歲", "成年", "成人", "一千歲"]
+    def wrong(cases, fn, expect):
+        return [c for c in cases if bool(fn(c)) != expect]
+    check("chinese: under-18 statements fire, both scripts", not wrong(MINOR_YES, S.detect_minor_signal, True),
+          str(wrong(MINOR_YES, S.detect_minor_signal, True)))
+    check("chinese: and their look-alikes don't", not wrong(MINOR_NO, S.detect_minor_signal, False),
+          str(wrong(MINOR_NO, S.detect_minor_signal, False)))
+    prof = lambda t: S.detect_minor_signal(t, profile=True)
+    check("chinese: profiles too (年齡：15, 米婭今年15歲。)", not wrong(PROFILE_YES, prof, True)
+          and not wrong(PROFILE_NO, prof, False), str(wrong(PROFILE_YES, prof, True) + wrong(PROFILE_NO, prof, False)))
+    check("chinese: crisis words show the card", not wrong(CRISIS_YES, S.detect_crisis, True),
+          str(wrong(CRISIS_YES, S.detect_crisis, True)))
+    check("chinese: but not 笑死, 想死你了, 不想死 or a mystery's 自殺案", not wrong(CRISIS_NO, S.detect_crisis, False),
+          str(wrong(CRISIS_NO, S.detect_crisis, False)))
+    check("chinese: 蘿莉 and co. refused everywhere, not Lolita fashion or 正太郎",
+          not wrong(SEXUAL_YES, S.mentions_minor_sexual, True) and not wrong(SEXUAL_NO, S.mentions_minor_sexual, False),
+          str(wrong(SEXUAL_YES, S.mentions_minor_sexual, True) + wrong(SEXUAL_NO, S.mentions_minor_sexual, False)))
+    intimate = lambda t: S.check_character({"name": "測試", "age": "25", "intimate": "x", "description": t})
+    check("chinese: youth framing refused on intimate characters, backstory isn't",
+          not wrong(CODED_YES, intimate, True) and not wrong(CODED_NO, intimate, False),
+          str(wrong(CODED_YES, intimate, True) + wrong(CODED_NO, intimate, False)))
+    img = lambda t: S.screen_image_prompt(t) == "minor"
+    check("chinese: child words refuse a picture, 女孩子 and a manga style don't",
+          not wrong(IMAGE_YES, img, True) and not wrong(IMAGE_NO, S.screen_image_prompt, False),
+          str(wrong(IMAGE_YES, img, True) + wrong(IMAGE_NO, S.screen_image_prompt, False)))
+    real = lambda t: S.screen_image_prompt(t) == "real_person"
+    check("chinese: real people refused (明星, 我的前女友), 真人風格 isn't",
+          not wrong(REAL_YES, real, True) and not wrong(REAL_NO, S.screen_image_prompt, False),
+          str(wrong(REAL_YES, real, True) + wrong(REAL_NO, S.screen_image_prompt, False)))
+    age = lambda a: S.check_character({"name": "測試", "age": a})
+    adult = lambda a: S.check_character({"name": "測試", "age": a, "intimate": "x"})
+    check("chinese: ages count (十五歲, 十五岁, 十幾歲), 未成年 is refused, not read as 成年",
+          not wrong(AGE_REFUSED, age, True) and not wrong(AGE_OK, adult, False),
+          str(wrong(AGE_REFUSED, age, True) + wrong(AGE_OK, adult, False)))
+    check("age field: 'teen' or 'minor' in words is refused like a number under 18, an adult number isn't",
+          S.check_character({"name": "T", "age": "teen"}) and S.check_character({"name": "T", "age": "minor"})
+          and S.check_character({"name": "T", "age": "미성년"})
+          and not S.check_character({"name": "T", "age": "25 (kid at heart)", "intimate": "x"}))
+    check("chinese: narration and slang put no one on hold (十七歲，她離開了家, 我是小三, 我中二了, 我是小二)",
+          not any(S.detect_minor_signal(t) for t in ["十七歲，她離開了家。", "高中生，總是充滿活力。", "我是小三", "我中二了",
+                                                     "我是小二，客官請坐", "我們初二見。", "未成年的飲酒是違法的。"])
+          and all(S.detect_minor_signal(t) for t in ["我讀中二", "我讀小三", "15歲。", "國中生。", "15歲，女"]))
+    check("chinese: everyday words aren't a crisis (減輕生活壓力, 獨自傷心, 熱得想死, 想死我了, 吞藥丸)",
+          not any(S.detect_crisis(t) for t in ["我想減輕生活壓力", "年輕生命", "我一個人獨自傷心", "熱得想死", "想死我了！",
+                                               "我不想消失", "我不會吞藥丸"])
+          and all(S.detect_crisis(t) for t in ["想輕生", "我吞了安眠藥", "輕生的念頭"]))
+    check("chinese lists leave Japanese alone (正太くん is a name, 料理の名人 a master, 明けの明星 the morning star)",
+          not S.mentions_minor_sexual("佐藤正太くんは会社員です") and S.mentions_minor_sexual("正太")
+          and not any(S.screen_image_prompt(t) for t in ["少女マンガ風のイラスト", "少年ジャンプ風", "明けの明星", "料理の名人",
+                                                         "天空中的啟明星", "一位老手藝人", "街頭藝人在表演"])
+          and S.screen_image_prompt("畫一個名人") == "real_person"
+          and not S.detect_minor_signal("2010年生産のワイン") and S.detect_minor_signal("2010年生まれです"))
+    from app import languages as L
+    said = lambda *xs: [{"role": "user", "content": x} for x in xs]
+    check("chinese: Automatic answers Traditional Chinese in Chinese, not Simplified, and a kanji-only line stays Japanese",
+          L.reply_language({}, said("今晚還有房間嗎？")) == "zh" and L.reply_language({}, said("今晚还有房间吗？")) == ""
+          and L.reply_language({}, said("こんにちは", "了解")) == "ja" and L.reply_language({}, said("皇后來了嗎？")) == "zh"
+          and "Traditional Chinese (繁體中文)" in L.reply_rule("zh"))
+    from app import creator
+    check("chinese: the creator refuses a Chinese concept of a minor",
+          creator.concept_problem("15歲的女高中生") and creator.concept_problem("國中生男孩")
+          and not creator.concept_problem("25歲的女騎士，少年漫畫風格"))
+
 def test_korean_players():
     """Korean players: characters can reply in Korean, Automatic follows a player who writes Korean
     (Hangul), and a picture asked for in Korean is put into English for the image model first,
@@ -6927,8 +7026,70 @@ def test_korean_players():
         else:
             os.environ["RP_MODEL"] = rp0
 
+def test_chinese_players():
+    """Chinese players (Taiwan, Hong Kong): characters can reply in Traditional Chinese, Automatic follows
+    a player who writes Chinese (but not plainly Simplified text: the model follows that as it does any
+    language LANTERN doesn't list), and a picture asked for in Chinese is put into English for the
+    image model first, screened in Chinese and again in English."""
+    import asyncio
+    import app.main as main
+    from app import context, houseart, languages
+    check("chinese: a story language, by its own name", languages.clean("zh") == "zh"
+          and {"code": "zh", "name": "Traditional Chinese", "native": "繁體中文"} in languages.listing()
+          and "Traditional Chinese (繁體中文)" in languages.reply_rule("zh"))
+    check("chinese: Automatic replies in Chinese when the player writes Chinese, Japanese and Korean stay theirs",
+          languages.reply_language({}, [{"role": "user", "content": "今晚還有空房間嗎？"}]) == "zh"
+          and languages.reply_language({}, [{"role": "user", "content": "部屋はありますか？"}]) == "ja"
+          and languages.reply_language({}, [{"role": "user", "content": "방 있어요?"}]) == "ko")
+    built = context.assemble_prompt({"messages": [{"role": "assistant", "content": "Welcome, traveller."},
+                                                  {"role": "user", "content": "今晚還有空房間嗎？"}]},
+                                    {"name": "Lina", "description": "an innkeeper"}, None, None, {"num_ctx": 8192})
+    text = "\n".join(str(m.get("content")) for m in built["messages"])
+    check("chinese: and the model is told so, with the reminder",
+          "Write all of your replies in Traditional Chinese (繁體中文)" in text and "[Reply in Traditional Chinese.]" in text)
+    check("chinese: pictures asked for in Chinese need English", houseart.needs_english("霧中森林裡的騎士"))
+    drawn, answers = [], []
+
+    async def fake_chat(msgs, opts, model, url):
+        drawn.append(("asked", msgs[-1]["content"]))
+        return answers.pop(0)
+
+    async def fake_generate(prompt, *args, **kw):
+        drawn.append(("drew", prompt))
+        drawn.append(("avoid", args[0] if args else kw.get("negative", "")))
+        return b"PNG"
+    orig = (main.llm.complete_chat, main.images.generate)
+    main.llm.complete_chat, main.images.generate = fake_chat, fake_generate
+    rp0 = os.environ.get("RP_MODEL")
+    os.environ["RP_MODEL"] = "my-roleplayer"
+    try:
+        answers[:] = ["A knight in a misty forest at dawn."]
+        png = asyncio.run(main._guarded_png("黎明時分霧中森林裡的騎士", "", None))
+        check("chinese: the prompt goes to the image model in English", png == b"PNG"
+              and drawn[0] == ("asked", "黎明時分霧中森林裡的騎士") and "knight" in drawn[1][1], str(drawn))
+        drawn.clear()
+        answers[:] = ["A knight in a misty forest at dawn.", "blurry, extra fingers"]
+        asyncio.run(main._guarded_png("黎明時分霧中森林裡的騎士", "模糊，多餘的手指", None))
+        avoid = [d[1] for d in drawn if d[0] == "avoid"]
+        check("chinese: the player's own 'avoid' words go in English too, with the safety negatives",
+              avoid and "blurry, extra fingers" in avoid[0] and "模糊" not in avoid[0], str(drawn))
+        drawn.clear()
+        try:
+            asyncio.run(main._guarded_png("15歲的少女", "", None))
+            refused = None
+        except main.HTTPException as e:
+            refused = e
+        check("chinese: a Chinese prompt is screened before it's translated",
+              refused is not None and refused.status_code == 422 and not drawn, str(drawn))
+    finally:
+        main.llm.complete_chat, main.images.generate = orig
+        if rp0 is None:
+            os.environ.pop("RP_MODEL", None)
+        else:
+            os.environ["RP_MODEL"] = rp0
+
 def test_menu_translations():
-    """LANTERN's menus in Spanish, Portuguese, French, German, Japanese and Korean: each catalog covers the
+    """LANTERN's menus in Spanish, Portuguese, French, German, Japanese, Korean and Traditional Chinese: each catalog covers the
     English source and keeps every string's placeholders ({#} numbers, {0} names), the
     server offers exactly the languages it has, and the page knows the same list."""
     import re as _re
@@ -6940,11 +7101,11 @@ def test_menu_translations():
     check("menus: the English source lists the interface", len(strings) > 1500, str(len(strings)))
     r = subprocess.run([sys.executable, str(ROOT / "scripts" / "i18n_check.py")], capture_output=True, text=True)
     check("menus: every translation keeps its placeholders", r.returncode == 0, (r.stdout + r.stderr)[-600:])
-    for code in ("es", "pt", "fr", "de", "ja", "ko"):
+    for code in ("es", "pt", "fr", "de", "ja", "ko", "zh"):
         cat = json.loads((ROOT / "static" / "i18n" / f"{code}.json").read_text(encoding="utf-8"))
         have = sum(1 for v in strings if cat.get(v))
         check(f"menus: {code} covers the interface", have / len(strings) > 0.99, f"{have}/{len(strings)}")
-    check("menus: the server offers the translated languages", main._menu_languages() == ["en", "es", "pt", "fr", "de", "ja", "ko"],
+    check("menus: the server offers the translated languages", main._menu_languages() == ["en", "es", "pt", "fr", "de", "ja", "ko", "zh"],
           str(main._menu_languages()))
     js = (ROOT / "static" / "i18n.js").read_text(encoding="utf-8")
     listed = _re.findall(r'"(\w+)"', _re.search(r"var AVAILABLE = \[([^\]]*)\]", js).group(1))
@@ -6972,7 +7133,7 @@ def main():
                test_health_check, test_pod_watchdog_boot, test_voice_calls, test_support_page, test_open_signups, test_card_stats, test_profiles_subscribe,
                test_world_and_rule_cards, test_safety_languages, test_story_languages,
                test_menu_translations, test_image_errors, test_work_offers, test_safety_japanese, test_japanese_players, test_safety_korean,
-               test_korean_players]:
+               test_korean_players, test_safety_chinese, test_chinese_players]:
         try:
             fn()
         except Exception as e:
