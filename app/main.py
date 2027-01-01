@@ -2392,14 +2392,16 @@ async def tts_speak(req: TtsReq):
     text = tts.clamp_text(req.text)
     if not text:
         raise HTTPException(400, "No text to speak.")
+    lang = languages.clean(req.language) or None
+    if not tts.pod_speaks(lang):        # e.g. Thai: the device's own voice reads it, no wait for the pod
+        raise HTTPException(422, "The voice server doesn't speak this language — using this device's voice.")
     char = storage.get_character(req.character_id) if req.character_id else None
     ref, ref_ext = _resolve_voice(char, req.voice_id or "")
     exag = None if req.exaggeration is None else max(0.0, min(2.0, req.exaggeration))
     cfg = None if req.cfg_weight is None else max(0.0, min(1.0, req.cfg_weight))
     try:
         audio = await tts.synthesize(text, ref_bytes=ref, ref_ext=ref_ext,
-                                     exaggeration=exag, cfg_weight=cfg,
-                                     language=languages.clean(req.language) or None)
+                                     exaggeration=exag, cfg_weight=cfg, language=lang)
     except Exception as e:
         # Pod asleep / unreachable / model error — let the client fall back.
         raise HTTPException(502, _pod_error("voice service", e))

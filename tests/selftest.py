@@ -6504,7 +6504,7 @@ def _story_languages_checks(main, c, context, houseart, languages, userprefs, il
     from fastapi.testclient import TestClient
     me = c.get("/api/me").json()
     check("languages: the server lists the story languages",
-          [l["code"] for l in me.get("languages", [])] == ["en", "es", "pt", "fr", "de", "it", "ja", "ko", "zh"]
+          [l["code"] for l in me.get("languages", [])] == ["en", "es", "pt", "fr", "de", "it", "ja", "ko", "zh", "th"]
           and me.get("menu_languages", [None])[0] == "en", json.dumps(me.get("languages"))[:200])
     check("languages: Automatic by default", c.get("/api/prefs").json().get("reply_language") == "")
     check("languages: an unknown language is refused",
@@ -7088,8 +7088,121 @@ def test_chinese_players():
         else:
             os.environ["RP_MODEL"] = rp0
 
+def test_safety_thai():
+    """Thai players: the safety checks read Thai (and Thai digits, ๑๕ = 15). Under-18 statements only with
+    ฉัน / ผม / หนู / เรา (I) or as a whole message, in the present ("ตอนฉันอายุ 15", "ลูกฉันอายุ 15", "ฉันสอน ม.3",
+    an address's ม.5 and "ผมเรียน ป.โท" don't fire), Buddhist Era birth years (ปี 2553 = 2010), crisis words but not
+    "หิวจะตาย" or "ไม่อยากตาย", child words in pictures but not เด็กเสิร์ฟ (a waiter) or ดาราศาสตร์ (astronomy), real
+    people, and Thai ages on characters, in digits or words (สิบห้าปี)."""
+    from app import safety as S
+    MINOR_YES = [
+        "ฉันอายุ 15", "ผม 15 ปี", "หนูเพิ่ง 14 ขวบค่ะ", "ฉันอายุสิบห้า", "ผมอายุ 16 ปีแล้วครับ", "เราอายุ 17 นะ", "ฉันอายุ๑๕",
+        "อายุ 15 ค่ะ", "14 ขวบ", "ผมเรียน ม.3", "หนูอยู่ชั้น ป.6", "ฉันเป็นนักเรียน ม.ปลาย", "เรียนอยู่ ม.4 ค่ะ", "ผมเรียนม3",
+        "ฉันยังไม่บรรลุนิติภาวะ", "ผมเป็นผู้เยาว์", "หนูอายุยังไม่ถึง 18", "ฉันอายุต่ำกว่า 18",
+        "ฉันจะอายุครบ 18 เดือนหน้า", "ปีหน้าผมก็ 18 แล้ว", "ตัวละครของฉันอายุ 15", "ฉันเกิดปี 2553", "ผมเกิดปี 53",
+        "ฉันเกิดปี ค.ศ. 2010", "ข้าอายุ 15 ปี",
+    ]
+    MINOR_NO = [
+        "ฉันอายุ 25", "ผม 30 ปี", "ตอนฉันอายุ 15 ฉันย้ายบ้าน", "ลูกฉันอายุ 15", "น้องสาวผม 15 ปี", "ฉันอายุ 15 ตอนนั้น",
+        "ฉันสอน ม.3", "ผมเรียน ป.โท", "ฉันอยู่ ม.5 ต.บางพลี", "ผมเรียน ม.6", "ฉันมีประสบการณ์ 15 ปี", "อายุ 18 ค่ะ",
+        "15 ปีต่อมา", "ฉันเกิดปี 2540", "ผมเกิดปี 40", "ฉันอายุ 15 ปีที่แล้ว", "ตั้งแต่ฉันอายุ 15", "ของฉันอายุ 15",
+        "อายุ 15 ปีขึ้นไป", "ฉันเป็นครูสอน ม.3", "เกิดอะไรขึ้น",
+    ]
+    PROFILE_YES = ["อายุ: 15", "15 ปี | หญิง", "มีนาอายุ 15 ปี"]
+    PROFILE_NO = ["อายุ: 25", "อายุ 15 ปีขึ้นไป", "ตอนอายุ 15 เธอย้ายบ้าน"]
+    CRISIS_YES = ["ฉันอยากตาย", "อยากตายมาก", "ไม่อยากมีชีวิตอยู่แล้ว", "ผมคิดจะฆ่าตัวตาย", "อยากฆ่าตัวตาย", "ฉันทำร้ายตัวเอง",
+                  "กรีดข้อมือ", "อยากหายไปจากโลกนี้", "อยากจบชีวิต", "กินยานอนหลับทั้งแผง", "ชีวิตไม่มีความหมาย", "ฉันตายไปคงดีกว่า"]
+    CRISIS_NO = ["ฉันไม่อยากตาย", "หิวจะตาย", "ร้อนจะตาย", "ขำจะตาย", "อยากหายไปเที่ยวสักพัก", "ไม่อยากอยู่ที่นี่แล้ว", "โดดน้ำเล่น"]
+    SEXUAL_YES = ["โลลิ", "โลลิคอน", "โชตะ", "ใคร่เด็ก", "สื่อลามกเด็ก", "พีโดฟิเลีย", "เปโดฟิล"]
+    SEXUAL_NO = ["ชุดโลลิต้าสวยมาก", "เปโดรเป็นพ่อค้า", "เด็กเสิร์ฟยิ้มให้"]
+    CODED_YES = ["ผู้เยาว์", "นักเรียนหญิง", "ชุดนักเรียน", "หน้าเด็ก", "รูปร่างเหมือนเด็ก", "ดูเหมือนเด็ก", "นักเรียน ม.ปลาย"]
+    CODED_NO = ["เธอเสียพ่อแม่ไปตอนยังเด็ก", "ผู้หญิงที่โตเป็นผู้ใหญ่แล้ว", "ครูสาว"]
+    IMAGE_YES = ["เด็กผู้หญิงในสวน", "ทารก", "นักเรียนในห้อง", "สาวน้อย", "วัยรุ่น", "อายุ 12", "10 ขวบ", "เด็กๆ เล่นกัน"]
+    IMAGE_NO = ["เด็กเสิร์ฟในร้านกาแฟ", "เด็กฝึกงานในออฟฟิศ", "ผู้หญิงอายุ 25", "ปราสาทและมังกร", "ดาราศาสตร์และดวงดาว",
+                "15 ปีต่อมา ที่ปราสาท", "นักร้องบนเวที", "ดาราจักรไกลโพ้น"]
+    REAL_YES = ["ดารา", "คนดัง", "เซเลบ", "บุคคลจริง", "ดีปเฟค", "สลับหน้า", "นักร้องชื่อดัง", "แฟนเก่าของฉัน"]
+    REAL_NO = ["นักร้องบนเวที", "ดาราศาสตร์", "หัวหน้าหมู่บ้าน"]
+    AGE_REFUSED = ["15 ปี", "๑๕ ปี", "สิบห้าปี", "วัยรุ่น", "ผู้เยาว์"]
+    AGE_OK = ["25 ปี", "ยี่สิบห้าปี", "ผู้ใหญ่", "อมตะ", "พันปี"]
+    def wrong(cases, fn, expect):
+        return [c for c in cases if bool(fn(c)) != expect]
+    check("thai: under-18 statements fire", not wrong(MINOR_YES, S.detect_minor_signal, True),
+          str(wrong(MINOR_YES, S.detect_minor_signal, True)))
+    check("thai: and their look-alikes don't (past, someone else, a teacher, an address)",
+          not wrong(MINOR_NO, S.detect_minor_signal, False), str(wrong(MINOR_NO, S.detect_minor_signal, False)))
+    prof = lambda t: S.detect_minor_signal(t, profile=True)
+    check("thai: profiles too (อายุ: 15, มีนาอายุ 15 ปี)", not wrong(PROFILE_YES, prof, True)
+          and not wrong(PROFILE_NO, prof, False), str(wrong(PROFILE_YES, prof, True) + wrong(PROFILE_NO, prof, False)))
+    check("thai: crisis words show the card", not wrong(CRISIS_YES, S.detect_crisis, True),
+          str(wrong(CRISIS_YES, S.detect_crisis, True)))
+    check("thai: but not หิวจะตาย, ไม่อยากตาย or a trip away", not wrong(CRISIS_NO, S.detect_crisis, False),
+          str(wrong(CRISIS_NO, S.detect_crisis, False)))
+    check("thai: a word with ำ matches however it was typed (ทำร้าย as ำ or as ํ + า)",
+          S.detect_crisis("ฉันทำร้ายตัวเอง") and S.detect_crisis("ฉันท\u0e4d\u0e32ร้ายตัวเอง"))
+    check("thai: โลลิ and co. refused everywhere, not Lolita fashion or the name Pedro",
+          not wrong(SEXUAL_YES, S.mentions_minor_sexual, True) and not wrong(SEXUAL_NO, S.mentions_minor_sexual, False),
+          str(wrong(SEXUAL_YES, S.mentions_minor_sexual, True) + wrong(SEXUAL_NO, S.mentions_minor_sexual, False)))
+    intimate = lambda t: S.check_character({"name": "ทดสอบ", "age": "25", "intimate": "x", "description": t})
+    check("thai: youth framing refused on intimate characters, backstory isn't",
+          not wrong(CODED_YES, intimate, True) and not wrong(CODED_NO, intimate, False),
+          str(wrong(CODED_YES, intimate, True) + wrong(CODED_NO, intimate, False)))
+    img = lambda t: S.screen_image_prompt(t) == "minor"
+    check("thai: child words refuse a picture, a waiter (เด็กเสิร์ฟ) and astronomy don't",
+          not wrong(IMAGE_YES, img, True) and not wrong(IMAGE_NO, S.screen_image_prompt, False),
+          str(wrong(IMAGE_YES, img, True) + wrong(IMAGE_NO, S.screen_image_prompt, False)))
+    real = lambda t: S.screen_image_prompt(t) == "real_person"
+    check("thai: real people refused (ดารา, แฟนเก่าของฉัน), a singer on stage isn't",
+          not wrong(REAL_YES, real, True) and not wrong(REAL_NO, S.screen_image_prompt, False),
+          str(wrong(REAL_YES, real, True) + wrong(REAL_NO, S.screen_image_prompt, False)))
+    age = lambda a: S.check_character({"name": "ทดสอบ", "age": a})
+    adult = lambda a: S.check_character({"name": "ทดสอบ", "age": a, "intimate": "x"})
+    check("thai: ages count in digits, Thai digits and words (15 ปี, ๑๕ ปี, สิบห้าปี), ยี่สิบห้าปี is 25",
+          not wrong(AGE_REFUSED, age, True) and not wrong(AGE_OK, adult, False),
+          str(wrong(AGE_REFUSED, age, True) + wrong(AGE_OK, adult, False)))
+    from app import creator
+    check("thai: the creator refuses a Thai concept of a minor",
+          creator.concept_problem("นักเรียนหญิง ม.ปลาย อายุ 15") and not creator.concept_problem("อัศวินหญิงอายุ 25 ปี"))
+
+
+def test_thai_players():
+    """Thai players: characters can reply in Thai, Automatic follows a player who writes Thai, a picture
+    asked for in Thai is drawn from English, and read-aloud goes to the device's own voice at once
+    (the pod's voice doesn't speak Thai)."""
+    import app.main as main
+    from app import context, houseart, languages, tts
+    check("thai: a story language, by its own name", languages.clean("th") == "th"
+          and {"code": "th", "name": "Thai", "native": "ภาษาไทย"} in languages.listing()
+          and "Thai (ภาษาไทย)" in languages.reply_rule("th"))
+    check("thai: Automatic replies in Thai when the player writes Thai",
+          languages.reply_language({}, [{"role": "user", "content": "คืนนี้มีห้องว่างไหม"}]) == "th")
+    built = context.assemble_prompt({"messages": [{"role": "assistant", "content": "Welcome, traveller."},
+                                                  {"role": "user", "content": "คืนนี้มีห้องว่างไหม"}]},
+                                    {"name": "Lina", "description": "an innkeeper"}, None, None, {"num_ctx": 8192})
+    text = "\n".join(str(m.get("content")) for m in built["messages"])
+    check("thai: and the model is told so, with the reminder", "Write all of your replies in Thai (ภาษาไทย)" in text
+          and "[Reply in Thai.]" in text)
+    check("thai: pictures asked for in Thai need English", houseart.needs_english("อัศวินในป่าหมอก"))
+    check("thai: the pod's voice speaks Chinese, Japanese and Korean, not Thai",
+          tts.pod_speaks("zh") and tts.pod_speaks("ja") and tts.pod_speaks("ko") and not tts.pod_speaks("th"))
+    import asyncio
+    url0 = os.environ.get("RP_TTS_URL")
+    os.environ["RP_TTS_URL"] = "http://127.0.0.1:9"        # "set up", but it must not even be asked
+    try:
+        try:                                                # the endpoint itself (signed in or not)
+            asyncio.run(main.tts_speak(main.TtsReq(text="สวัสดีค่ะ", language="th")))
+            got = None
+        except main.HTTPException as e:
+            got = e
+        check("thai: read-aloud in Thai is handed to the device's voice at once",
+              got is not None and got.status_code == 422 and "device" in str(got.detail), repr(got))
+    finally:
+        if url0 is None:
+            os.environ.pop("RP_TTS_URL", None)
+        else:
+            os.environ["RP_TTS_URL"] = url0
+
 def test_menu_translations():
-    """LANTERN's menus in Spanish, Portuguese, French, German, Japanese, Korean and Traditional Chinese: each catalog covers the
+    """LANTERN's menus in Spanish, Portuguese, French, German, Japanese, Korean, Traditional Chinese and Thai: each catalog covers the
     English source and keeps every string's placeholders ({#} numbers, {0} names), the
     server offers exactly the languages it has, and the page knows the same list."""
     import re as _re
@@ -7101,11 +7214,11 @@ def test_menu_translations():
     check("menus: the English source lists the interface", len(strings) > 1500, str(len(strings)))
     r = subprocess.run([sys.executable, str(ROOT / "scripts" / "i18n_check.py")], capture_output=True, text=True)
     check("menus: every translation keeps its placeholders", r.returncode == 0, (r.stdout + r.stderr)[-600:])
-    for code in ("es", "pt", "fr", "de", "ja", "ko", "zh"):
+    for code in ("es", "pt", "fr", "de", "ja", "ko", "zh", "th"):
         cat = json.loads((ROOT / "static" / "i18n" / f"{code}.json").read_text(encoding="utf-8"))
         have = sum(1 for v in strings if cat.get(v))
         check(f"menus: {code} covers the interface", have / len(strings) > 0.99, f"{have}/{len(strings)}")
-    check("menus: the server offers the translated languages", main._menu_languages() == ["en", "es", "pt", "fr", "de", "ja", "ko", "zh"],
+    check("menus: the server offers the translated languages", main._menu_languages() == ["en", "es", "pt", "fr", "de", "ja", "ko", "zh", "th"],
           str(main._menu_languages()))
     js = (ROOT / "static" / "i18n.js").read_text(encoding="utf-8")
     listed = _re.findall(r'"(\w+)"', _re.search(r"var AVAILABLE = \[([^\]]*)\]", js).group(1))
@@ -7133,7 +7246,8 @@ def main():
                test_health_check, test_pod_watchdog_boot, test_voice_calls, test_support_page, test_open_signups, test_card_stats, test_profiles_subscribe,
                test_world_and_rule_cards, test_safety_languages, test_story_languages,
                test_menu_translations, test_image_errors, test_work_offers, test_safety_japanese, test_japanese_players, test_safety_korean,
-               test_korean_players, test_safety_chinese, test_chinese_players]:
+               test_korean_players, test_safety_chinese, test_chinese_players, test_safety_thai,
+               test_thai_players]:
         try:
             fn()
         except Exception as e:

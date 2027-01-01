@@ -38,6 +38,16 @@ def _timeout() -> float:
         return 120.0
 
 
+# The languages the pod's multilingual voice (Chatterbox) speaks. Others (Thai, Vietnamese) are read by
+# the player's own device voice: the app asks, gets told no at once, and falls back.
+POD_LANGUAGES = frozenset({"ar", "da", "de", "el", "en", "es", "fi", "fr", "he", "hi", "it", "ja", "ko", "ms", "nl",
+                           "no", "pl", "pt", "ru", "sv", "sw", "tr", "zh"})
+
+
+def pod_speaks(language: Optional[str]) -> bool:
+    return not language or language in POD_LANGUAGES
+
+
 def clamp_text(text: str) -> str:
     text = (text or "").strip()
     return text[:MAX_TTS_CHARS] if len(text) > MAX_TTS_CHARS else text

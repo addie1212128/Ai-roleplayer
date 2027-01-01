@@ -944,6 +944,14 @@ body.dragging-item .item-folder-new { display: block; }
   --font-story: "EB Garamond", "Songti TC", "Noto Serif TC", "Noto Serif CJK TC", PMingLiU, serif;
 }
 :root:lang(zh) body { font-synthesis: weight; }
+/* Thai menus: Thai faces (Thonburi / Sukhumvit Set on Apple, Leelawadee UI on Windows, Noto Thai
+   elsewhere); the Latin display faces have no Thai letters. */
+:root:lang(th) {
+  --font-ui: "Inter", "Sukhumvit Set", "Thonburi", "Leelawadee UI", "Noto Sans Thai", "Noto Sans Thai UI", system-ui, sans-serif;
+  --font-display: "Cormorant Garamond", "Noto Serif Thai", "Thonburi", "Leelawadee UI", serif;
+  --font-story: "EB Garamond", "Noto Serif Thai", "Thonburi", "Leelawadee UI", serif;
+}
+:root:lang(th) body { font-synthesis: weight; }       /* Thai has no italics: no slanted fakes */
 html, body { font-family: var(--font-ui); }
 body { -webkit-font-smoothing: antialiased; }
 .ic { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7;

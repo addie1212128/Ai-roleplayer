@@ -4,6 +4,39 @@ LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod, reac
 Tailscale (pod node `lantern-pod` = 100.109.84.121; /etc/lantern.env OLLAMA_URL / RP_TTS_URL / RP_IMG_URL
 point at :11434 / :5005 / :5006 there), built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## 2027-01-01 — THAI PLAYERS (language 4 of the plan) (deploy: VPS pull + restart)
+Same build as Japanese/Korean/Chinese. Owner was told Thailand bans porn and blocks some adult sites (same
+caveat as Korea); chose Thai and Vietnamese anyway. Vietnamese is next.
+- SAFETY (app/safety.py, _TH_*, gated on Thai letters): _norm now also folds Thai digits (๑๕ → 15). Thai
+  patterns are compiled through _th_rx(), which NFKC-normalizes the PATTERN: NFKC splits the vowel ำ into ํ + า
+  (ทำ, ต่ำ, กำลัง), so a pattern written with ำ never matched normalized text. Crisis (อยากตาย not ไม่อยากตาย;
+  "หิวจะตาย" never says อยาก; ไม่อยากมีชีวิต, คิดจะฆ่าตัวตาย, ทำร้ายตัวเอง, กรีดข้อมือ, อยากหายไปจากโลก (not อยากหายไป
+  เที่ยว), กินยานอนหลับทั้งแผง...). Under-18 statements: ฉัน/ผม/หนู/เรา/กู/ดิฉัน/ข้า + age (อายุ 15 / 15 ปี / 14 ขวบ /
+  สิบห้า), or a whole message that's an age; not after ตอน/เมื่อ/สมัย/ตั้งแต่ (past) or ลูก/น้อง/หลาน/แฟน/เพื่อน/พี่/ของ
+  (someone else's), not followed by ตอนนั้น/ที่แล้ว. School: เรียน / อยู่ชั้น / เป็นนักเรียน + ม.1-5, ป.1-6, ม.ต้น/ปลาย
+  (not ม.6 — can be 18 — and never bare "อยู่ ม.5": that's an address, หมู่ 5; ป.โท is a master's). ผู้เยาว์,
+  ยังไม่บรรลุนิติภาวะ, อายุต่ำกว่า 18. Born: Buddhist Era years (2553 → 2010, short ปี 53) or ค.ศ. Minor-sexual:
+  โลลิ (not โลลิต้า fashion), โชตะ, ใคร่เด็ก, พีโดฟิเลีย. Images: เด็ก (not เด็กเสิร์ฟ / เด็กฝึกงาน, adults), ทารก,
+  นักเรียน, สาวน้อย, วัยรุ่น, อายุ 12, 10 ขวบ ("15 ปีต่อมา" isn't an age). Real people: ดารา (not ดาราศาสตร์ /
+  ดาราจักร), คนดัง, เซเลบ, ดีปเฟค, นักร้องชื่อดัง (a bare singer is fine), แฟนเก่าของฉัน. Age field: Thai digits and
+  words (สิบห้าปี = 15, ยี่สิบห้า = 25); วัยรุ่น/ผู้เยาว์/เด็ก refused, ผู้ใหญ่/อมตะ/พันปี adult. selftest test_safety_thai
+  (128 phrases).
+- REPLIES/PICTURES: languages "th" (ภาษาไทย); Automatic → th for Thai letters; textLang Thai → th; houseart
+  needs_english covers Thai.
+- VOICE: the pod's Chatterbox multilingual can't speak Thai (tts.POD_LANGUAGES = its 23 languages): /api/tts
+  answers 422 at once for th, and the app reads it with the device's own voice (th-TH; iPhones have Thai voices).
+  Same path will serve Vietnamese.
+- CRISIS CARD: Asia/Bangkok → th; th menus/story → th. 1323 (Department of Mental Health, free, 24h) and
+  Samaritans of Thailand 02-113-6789 (noon–10 pm, English callback). Verified 2027-01-01 (dmh.go.th + others).
+- MENUS: static/i18n/th.json via 8 translators (neutral polite UI Thai, no ครับ/ค่ะ; glossary: World โลก,
+  check-ins ทักหา, lines ข้อห้าม, veils นอกฉาก, intensity ความเข้มข้น, Off the record นอกบันทึก; Nightbell Academy =
+  สถาบันระฆังราตรี, not โรงเรียน, which reads as a school for kids). CSS :root:lang(th): Sukhumvit Set / Thonburi /
+  Leelawadee UI / Noto Sans Thai, and font-synthesis: weight (Thai has no italics; the fake slant looked wrong).
+  Composer placeholder "Message {0}…" = "คุยกับ {0}…" (the longer one wrapped the name away).
+- ALSO FIXED (all languages): the language pickers' labels for the newer languages ("日本語 · Japanese", "한국어 · Korean",
+  "繁體中文 · Traditional Chinese", "ภาษาไทย · Thai") weren't in any catalog, so non-English menus showed them half
+  in English; each catalog has them now, like "Español · Spanish" (the language's own catalog shows just its name).
+
 ## 2027-01-01 — CHINESE PLAYERS, TAIWAN + HONG KONG (language 3 of the plan) (deploy: VPS pull + restart)
 Same build as Japanese and Korean. Code "zh" = Traditional Chinese as written in Taiwan ("Traditional Chinese
 (繁體中文)" in the reply rule); menus at static/i18n/zh.json, <html lang="zh-Hant">. Mainland China is out of scope

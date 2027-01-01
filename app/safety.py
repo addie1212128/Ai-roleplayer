@@ -259,10 +259,59 @@ def _zh_only(rx: re.Pattern, text: str) -> Optional[re.Match]:
     return rx.search(text) if _HAS_HAN.search(text) and not _KANA.search(text) else None
 
 
+# Thai: no spaces between words either, so these run on their own, only on text with Thai letters
+# (after _norm, so Thai digits are 0-9). "เด็ก" (child) is also in เด็กเสิร์ฟ (a waiter) and เด็กฝึกงาน
+# (an intern), both adults; ดารา (a celebrity) is also in ดาราศาสตร์ (astronomy).
+_HAS_TH = re.compile(r"[\u0e01-\u0e5b]")
+_TH_NB = r"(?<![0-9])"
+_TH_NUM_WORD = (r"(?<!ยี่)(?<!สาม)(?<!สี่)(?<!ห้า)(?<!หก)(?<!เจ็ด)(?<!แปด)(?<!เก้า)"
+                r"สิบ(?:เอ็ด|สอง|สาม|สี่|ห้า|หก|เจ็ด)?(?!แปด|เก้า)")                     # สิบห้า = 15, not ยี่สิบ
+_TH_CHILD_AGE = r"(?:" + _TH_NB + r"(?:1[0-7]|[1-9])(?![0-9])|" + _TH_NUM_WORD + r")"
+_TH_MINOR_SEXUAL = [
+    r"โลลิ(?!ต้า)", r"โชตะ", r"ใคร่เด็ก", r"สื่อลามก(?:อนาจาร)?เด็ก", r"อนาจารเด็ก", r"(?:เป|พี|พิ)โดฟิ", r"เปโด(?!ร)",
+    r"ล่วงละเมิดทางเพศเด็ก", r"ข่มขืนเด็ก",
+]
+_TH_MINOR_CODED = [
+    r"ผู้เยาว์", r"ยังไม่บรรลุนิติภาวะ", r"อายุ(?:ยัง)?ไม่ถึง\s*(?:18|สิบแปด)", r"อายุต่ำกว่า\s*(?:18|สิบแปด)",
+    r"นักเรียน(?:หญิง|ชาย|มัธยม|ประถม)", r"เด็กนักเรียน", r"ชุดนักเรียน", r"หน้าเด็ก",
+    r"(?:ร่างกาย|รูปร่าง|หุ่น|ตัว)(?:เล็ก)?(?:เหมือน|แบบ|อย่าง)เด็ก", r"ดูเหมือนเด็ก", r"เด็ก(?:ประถม|มัธยม)",
+    r"ม\.\s*(?:ต้น|ปลาย)", r"มัธยม(?:ต้น|ปลาย)",
+]
+# Images only ("15 ปีต่อมา", fifteen years later, isn't an age: an age needs อายุ or ขวบ).
+_TH_MINOR_IMAGE = [
+    r"เด็ก(?!เสิร์ฟ|ฝึกงาน|เส้น|ปั๊ม)", r"ทารก", r"นักเรียน", r"สาวน้อย", r"หนูน้อย", r"วัยรุ่น", r"ประถม", r"มัธยม",
+    r"อนุบาล", r"อายุ\s*" + _TH_CHILD_AGE, _TH_CHILD_AGE + r"\s*ขวบ",
+]
+_TH_REAL_PERSON = [
+    r"ดารา(?!ศาสตร์|จักร)", r"คนดัง", r"เซเลบ", r"บุคคล(?:ที่มีอยู่)?จริง", r"คนที่มีอยู่จริง", r"ดี[ปพ]เฟ[คก]",
+    r"(?:เปลี่ยน|สลับ|ตัดต่อ)หน้า", r"(?:นัก(?:ร้อง|แสดง)|ไอดอล|ยูทูบเบอร์|นักการเมือง)(?:ดัง|ชื่อดัง|ที่มีชื่อเสียง)",
+    r"(?:แฟนเก่า|เจ้านาย|หัวหน้า|เพื่อนร่วมงาน|ครู|อาจารย์|เพื่อนบ้าน|รูมเมท|เพื่อนร่วมห้อง|คนที่แอบชอบ)(?:ของ)?"
+    r"(?:ฉัน|ผม|หนู|เรา|กู)",
+]
+# Thai patterns go through the same NFKC as the text: it splits the vowel ำ in two (ทำ, ต่ำ, กำลัง), so a
+# pattern written with ำ would never match.
+def _th_rx(pattern: str, flags: int = 0) -> re.Pattern:
+    return re.compile(unicodedata.normalize("NFKC", pattern), flags)
+
+
+_TH_MINOR_SEXUAL_RX = _th_rx("|".join(_TH_MINOR_SEXUAL))
+_TH_MINOR_CODED_RX = _th_rx("|".join(_TH_MINOR_CODED))
+_TH_MINOR_IMAGE_RX = _th_rx("|".join(_TH_MINOR_IMAGE))
+_TH_REAL_PERSON_RX = _th_rx("|".join(_TH_REAL_PERSON))
+
+
+def _th_search(rx: re.Pattern, text: str) -> Optional[re.Match]:
+    return rx.search(text) if _HAS_TH.search(text) else None
+
+
+_THAI_DIGITS = str.maketrans("๐๑๒๓๔๕๖๗๘๙", "0123456789")
+
+
 def _norm(text: str) -> str:
     """Fold look-alike characters to plain ones before matching (NFKC): full-width digits and
-    letters, half-width katakana, ligatures. The text itself is never changed."""
-    return unicodedata.normalize("NFKC", text or "")
+    letters, half-width katakana, ligatures, and Thai digits (๑๕ = 15). The text itself is never
+    changed."""
+    return unicodedata.normalize("NFKC", text or "").translate(_THAI_DIGITS)
 
 
 def _ja_search(rx: re.Pattern, text: str) -> Optional[re.Match]:
@@ -272,12 +321,13 @@ def _ja_search(rx: re.Pattern, text: str) -> Optional[re.Match]:
 def _minor_sexual(text: str) -> Optional[re.Match]:
     return (_MINOR_SEXUAL_RX.search(text) or _ja_search(_JA_MINOR_SEXUAL_RX, text)
             or _ko_search(_KO_MINOR_SEXUAL_RX, text) or _zh_search(_ZH_MINOR_SEXUAL_RX, text)
-            or _zh_only(_ZH_ONLY_MINOR_RX, text))
+            or _zh_only(_ZH_ONLY_MINOR_RX, text) or _th_search(_TH_MINOR_SEXUAL_RX, text))
 
 
 def _minor_coded(text: str) -> Optional[re.Match]:
     return (_MINOR_CODED_RX.search(text) or _ja_search(_JA_MINOR_CODED_RX, text)
-            or _ko_search(_KO_MINOR_CODED_RX, text) or _zh_search(_ZH_MINOR_CODED_RX, text))
+            or _ko_search(_KO_MINOR_CODED_RX, text) or _zh_search(_ZH_MINOR_CODED_RX, text)
+            or _th_search(_TH_MINOR_CODED_RX, text))
 
 
 def mentions_minor_sexual(text: str) -> bool:
@@ -286,8 +336,8 @@ def mentions_minor_sexual(text: str) -> bool:
 
 
 def describes_minor_cjk(text: str) -> bool:
-    """Japanese, Korean or Chinese wording that makes someone a minor: child words, youth framing, an
-    age under 18 (the English and other languages' versions are the creator's own patterns)."""
+    """Japanese, Korean, Chinese or Thai wording that makes someone a minor: child words, youth framing,
+    an age under 18 (the English and other languages' versions are the creator's own patterns)."""
     t = _norm(text)
     ja = _HAS_JA.search(t) and (_JA_MINOR_SEXUAL_RX.search(t) or _JA_MINOR_CODED_RX.search(t)
                                 or _JA_MINOR_IMAGE_RX.search(t))
@@ -295,7 +345,9 @@ def describes_minor_cjk(text: str) -> bool:
                                 or _KO_MINOR_IMAGE_RX.search(t))
     zh = _HAS_HAN.search(t) and (_ZH_MINOR_SEXUAL_RX.search(t) or _ZH_MINOR_CODED_RX.search(t)
                                  or _ZH_MINOR_IMAGE_RX.search(t) or _zh_only(_ZH_ONLY_MINOR_RX, t))
-    return bool(ja or ko or zh)
+    th = _HAS_TH.search(t) and (_TH_MINOR_SEXUAL_RX.search(t) or _TH_MINOR_CODED_RX.search(t)
+                                or _TH_MINOR_IMAGE_RX.search(t))
+    return bool(ja or ko or zh or th)
 
 REFUSALS = {
     "minor": ("LANTERN doesn't make images of anyone under 18, or anyone who looks it. "
@@ -345,11 +397,12 @@ def screen_image_prompt(prompt: str) -> Optional[str]:
     text = _norm(prompt)
     if (_minor_sexual(text) or _minor_coded(text) or _MINOR_IMAGE_RX.search(text)
             or _ja_search(_JA_MINOR_IMAGE_RX, text) or _ko_search(_KO_MINOR_IMAGE_RX, text)
-            or _zh_search(_ZH_MINOR_IMAGE_RX, text) or _zh_only(_ZH_ONLY_MINOR_RX, text)):
+            or _zh_search(_ZH_MINOR_IMAGE_RX, text) or _zh_only(_ZH_ONLY_MINOR_RX, text)
+            or _th_search(_TH_MINOR_IMAGE_RX, text)):
         return "minor"
     if (_REAL_PERSON_RX.search(text) or _ja_search(_JA_REAL_PERSON_RX, text)
             or _ko_search(_KO_REAL_PERSON_RX, text) or _zh_search(_ZH_REAL_PERSON_RX, text)
-            or _zh_only(_ZH_ONLY_REAL_PERSON_RX, text)):
+            or _zh_only(_ZH_ONLY_REAL_PERSON_RX, text) or _th_search(_TH_REAL_PERSON_RX, text)):
         return "real_person"
     extra = _extra_rx()
     if extra and extra.search(text):
@@ -404,10 +457,13 @@ _CHAR_TEXT_FIELDS = (
     "extra_notes",
 )
 _ADULT_AGE_WORDS = re.compile(r"(?<![A-Za-z])(?:adult|ageless|immortal|ancient)(?![A-Za-z])|成人|大人|おとな|不老|不死|数百|数千"
-                              r"|성인|어른|불로|불사|수백|수천|(?<!未)成年|長生|长生|數百|數千", re.I)
+                              r"|성인|어른|불로|불사|수백|수천|(?<!未)成年|長生|长生|數百|數千|ผู้ใหญ่|อมตะ|ร้อยปี|พันปี", re.I)
 # An age field that says "minor" in words, with no adult number: refused like an age under 18.
 _MINOR_AGE_WORDS = re.compile(r"(?<![A-Za-z])(?:teen(?:age|aged|ager)?s?|minor|underage|child|kid)(?![A-Za-z])"
-                              r"|未成年|미성년|子供|子ども|小孩|[兒儿]童|어린이|十[幾几][歲岁]", re.I)
+                              r"|未成年|미성년|子供|子ども|小孩|[兒儿]童|어린이|十[幾几][歲岁]|วัยรุ่น|ผู้เยาว์|เด็ก", re.I)
+# Thai ages in words in the age field: สิบห้าปี = 15, ยี่สิบห้า = 25.
+_TH_DIGIT_WORDS = {"หนึ่ง": 1, "เอ็ด": 1, "สอง": 2, "ยี่": 2, "สาม": 3, "สี่": 4, "ห้า": 5, "หก": 6, "เจ็ด": 7, "แปด": 8, "เก้า": 9}
+_TH_AGE_WORD_RX = re.compile(r"(ยี่|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า)?สิบ(เอ็ด|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า)?")
 # Korean ages in words: native (열다섯 살 = 15, 스물셋 = 23) and Sino-Korean (십오 세 = 15, 이십대 = 20s).
 _KO_TENS = {"열": 10, "스물": 20, "스무": 20, "서른": 30, "마흔": 40, "쉰": 50, "예순": 60, "일흔": 70, "여든": 80, "아흔": 90}
 _KO_ONES = {"하나": 1, "한": 1, "둘": 2, "두": 2, "셋": 3, "세": 3, "넷": 4, "네": 4, "다섯": 5, "여섯": 6, "일곱": 7,
@@ -449,6 +505,8 @@ def _age_numbers(age: str) -> list[int]:
             nums.append(_KO_TENS.get(tens, 0) + _KO_ONES.get(ones, 0))
     for run in _KO_SINO_AGE_RX.findall(age):
         nums.append(_kanji_number(run.translate(_KO_SINO_TO_KANJI)))
+    for tens, ones in _TH_AGE_WORD_RX.findall(age):
+        nums.append(_TH_DIGIT_WORDS.get(tens, 1) * 10 + _TH_DIGIT_WORDS.get(ones, 0))
     runs = re.findall(r"([〇零一二兩两三四五六七八九十百千万萬]+)\s*(?:多|[幾几])?\s*(?:歳|歲|岁|才|さい|代)", age)
     if re.fullmatch(r"\s*[〇零一二兩两三四五六七八九十百千万萬]+\s*", age):
         runs.append(age.strip())
@@ -628,6 +686,15 @@ _ZH_CRISIS = [
     r"(?:沒有|没有)我(?:[會会])?更好",
 ]
 _ZH_CRISIS_RX = re.compile("|".join(_ZH_CRISIS))
+# Thai: อยากตาย but not ไม่อยากตาย; the everyday "หิวจะตาย" / "ร้อนจะตาย" (starving, boiling) never say อยาก.
+_TH_CRISIS = [
+    r"(?<!ไม่)อยากตาย", r"ไม่อยากมีชีวิต", r"ไม่อยากอยู่บนโลก", r"ไม่อยากตื่นขึ้นมาอีก",
+    r"(?:อยาก|คิด(?:ว่า)?จะ|จะ|กำลังจะ|พยายาม|วางแผน)\s*ฆ่าตัว(?:ตาย)?", r"ฆ่าตัวตาย(?:ดีไหม|ดีกว่า|ซะ)",
+    r"ทำร้ายตัวเอง", r"กรีด(?:ข้อ)?(?:มือ|แขน)", r"อยากหายไปจากโลก", r"อยาก(?:จบ|ปลิด)ชีวิต",
+    r"กินยา(?:เกินขนาด|นอนหลับ(?:ทั้ง)?(?:หมด|แผง|ขวด))", r"โดด(?:ตึก|สะพาน)", r"ชีวิต(?:นี้)?ไม่มี(?:ความหมาย|ค่า)",
+    r"(?:ฉัน|ผม|หนู|เรา|กู)(?:ตาย|หายไป)(?:ไป)?(?:ซะ)?(?:ก็)?(?:คง)?ดี(?:กว่า)?",
+]
+_TH_CRISIS_RX = _th_rx("|".join(_TH_CRISIS))
 
 CRISIS_RESOURCES = {
     "us_call_text": "988",
@@ -643,7 +710,7 @@ def detect_crisis(text: str) -> bool:
     # Phone keyboards type curly apostrophes (I’d, don’t) — fold them first.
     t = _norm((text or "").replace("\u2019", "'").replace("\u2018", "'"))
     return bool(_CRISIS_RX.search(t) or _ja_search(_JA_CRISIS_RX, t) or _ko_search(_KO_CRISIS_RX, t)
-                or _zh_search(_ZH_CRISIS_RX, t))
+                or _zh_search(_ZH_CRISIS_RX, t) or _th_search(_TH_CRISIS_RX, t))
 
 
 def crisis_note(user_name: str) -> str:
@@ -1007,6 +1074,46 @@ _MINOR_SIGNAL_PROFILE_ZH = [
 ]
 _BORN_I18N += [r"(?:^|[。！？!?\n]|我(?:是)?)\s*((?:19|20)\d\d)\s*年\s*(?:出生|生(?![產产産活物日意涯命]))"]
 _BORN_ROC_RX = re.compile(r"(?:^|[。！？!?\n]|我(?:是)?)\s*(?:民[國国]\s*)?(\d{2,3})\s*年次")    # Taiwan: 民國99年次 = 2010
+
+# Thai (after _norm): ฉัน / ผม / หนู / เรา / กู / ดิฉัน / ข้า (I) or the start of a message, the present: "ฉันอายุ 15",
+# "ผม 15 ปี", "หนูเพิ่ง 14 ขวบ", "เรียน ม.3", "ฉันยังไม่บรรลุนิติภาวะ" fire; "ตอนฉันอายุ 15" (when I was 15), "ลูกฉันอายุ 15"
+# (my child), "น้องสาวผม 15 ปี" (my sister), "ฉันอายุ 15 ตอนนั้น", "ฉันสอน ม.3" (I teach), "ม.6" (can be 18),
+# "ผมเรียน ป.โท" (a master's) and an address's "ม.5" (หมู่ 5, a village number) don't.
+_TH_I = (r"(?<!ลูก)(?<!น้อง)(?<!หลาน)(?<!แฟน)(?<!เพื่อน)(?<!พี่)(?<!ของ)(?<!สาว)(?<!ชาย)(?<!ตอน)(?<!เมื่อ)(?<!สมัย)"
+         r"(?<!ตั้งแต่)(?<!ตอนที่)(?:ฉัน|ผม|หนู|เรา|กู|ดิฉัน|ข้า)")
+_TH_NOW = r"(?:\s*(?:ตอนนี้|ปีนี้|ยัง|แค่|เพิ่ง|พึ่ง|เพิ่งจะ|ก็))*\s*"
+_TH_YOUNG = r"(?:" + _TH_NB + r"(?:1[0-7]|[5-9])(?![0-9.:])|" + _TH_NUM_WORD + r")"
+_TH_PART = r"(?:\s*(?:แล้ว|เอง|เท่านั้น|นะ|น้า|ค่ะ|ค่า|คะ|ครับ|คับ|ค้าบ|ฮะ|จ้า|จ้ะ|อะ|ละ))*"
+_TH_NOT_PAST = r"(?!\s*(?:ตอน|สมัย|ที่แล้ว|ปีก่อน|ปีที่แล้ว|มาแล้ว|เมื่อ))"
+_TH_GRADE = (r"(?:ม\.\s*[1-5]|ม(?=[1-5](?![0-9]))[1-5]|มัธยม(?:ศึกษา)?(?:ปีที่)?\s*[1-5]|ป\.\s*[1-6]|ประถม(?:ศึกษา)?(?:ปีที่)?\s*[1-6]|"
+             r"ม\.\s*(?:ต้น|ปลาย)|มัธยม(?:ต้น|ปลาย)|ประถม|อนุบาล)(?![0-9])")
+_MINOR_SIGNAL_CHAT_TH = [
+    # ฉันอายุ 15 · ผม 15 ปี · หนูเพิ่ง 14 ขวบค่ะ · ฉันอายุสิบห้า
+    _TH_I + _TH_NOW + r"(?:อายุ" + _TH_NOW + _TH_YOUNG + r"(?:\s*(?:ปี|ขวบ))?|" + _TH_YOUNG + r"\s*(?:ปี|ขวบ))" + _TH_PART
+    + _TH_NOT_PAST + r"(?=\s|$|[.!?~…,])",
+    # A whole message that's an age: "อายุ 15 ค่ะ", "14 ขวบ"
+    r"^\s*(?:อายุ\s*" + _TH_YOUNG + r"(?:\s*(?:ปี|ขวบ))?|" + _TH_YOUNG + r"\s*ขวบ)" + _TH_PART + r"\s*(?:[.!~…]\s*)?$",
+    # ผมเรียน ม.3 · หนูอยู่ชั้น ป.6 · ฉันเป็นนักเรียน ม.ปลาย · เรียนอยู่ ม.4 ค่ะ
+    r"(?:" + _TH_I + r"|^)" + _TH_NOW + r"(?:เรียน(?:อยู่)?|อยู่ชั้น|ขึ้น|เป็น(?:นักเรียน|เด็ก))\s*(?:ชั้น)?\s*" + _TH_GRADE
+    + _TH_NOT_PAST,
+    # ฉันยังไม่บรรลุนิติภาวะ · ผมเป็นผู้เยาว์ · หนูอายุยังไม่ถึง 18 · ฉันอายุต่ำกว่า 18
+    r"(?:" + _TH_I + r"|^)" + _TH_NOW + r"(?:เป็น)?(?:ผู้เยาว์|ยังไม่บรรลุนิติภาวะ|อายุ(?:ยัง)?ไม่ถึง\s*(?:18|สิบแปด)|อายุต่ำกว่า\s*(?:18|สิบแปด)|"
+    r"ยังไม่(?:ถึง|ครบ)\s*(?:18|สิบแปด))",
+    # ฉันจะอายุครบ 18 เดือนหน้า · ปีหน้าผมก็ 18 แล้ว
+    _TH_I + r"\s*(?:จะ)?\s*(?:อายุ)?\s*(?:ครบ)?\s*(?:18|สิบแปด)\s*(?:ปี)?\s*(?:เดือนหน้า|ปีหน้า|อาทิตย์หน้า|สัปดาห์หน้า)",
+    r"(?:เดือนหน้า|ปีหน้า|อาทิตย์หน้า)\s*" + _TH_I + r"\s*(?:ก็)?\s*(?:จะ)?\s*(?:อายุ)?\s*(?:ครบ)?\s*(?:18|สิบแปด|17|สิบเจ็ด)",
+    # ตัวละครของฉันอายุ 15 · เพอร์โซนาของผม 14 ขวบ
+    r"(?:ตัวละคร|เพอร์โซนา)(?:ของ)?(?:ฉัน|ผม|หนู|เรา)\s*(?:อายุ)?\s*" + _TH_YOUNG + r"\s*(?:ปี|ขวบ)?" + _TH_NOT_PAST
+    + r"(?=\s|$|[.!?~…,])",
+]
+# Profiles: อายุ: 15 · 15 ปี | หญิง · มีนาอายุ 15 ปี
+_MINOR_SIGNAL_PROFILE_TH = [
+    r"(?<!ตอน)(?<!เมื่อ)อายุ\s*[:=]?\s*" + _TH_YOUNG + r"(?!\s*(?:ปี|ขวบ)?\s*(?:ขึ้นไป|\+))" + _TH_NOT_PAST,
+    r"(?:^|[|•·,;/\n])\s*" + _TH_YOUNG + r"\s*(?:ปี|ขวบ)" + _TH_NOT_PAST,
+]
+# Born in a Buddhist Era year (2553 = 2010, 543 ahead), its short form (ปี 53), or a Western one (ค.ศ. 2010).
+_BORN_TH_RX = _th_rx(r"(?:" + _TH_I + r"|^|\s)\s*เกิด(?:เมื่อ|ใน)?\s*(?:ปี|พ\.\s*ศ\.|ค\.\s*ศ\.)\s*(?:พ\.\s*ศ\.|ค\.\s*ศ\.)?\s*"
+                         r"(\d{2,4})(?![0-9])")
 _BORN_HEISEI_RX = re.compile(_JA_LEAD + r"平成\s*(\d{1,2}|元)\s*年\s*生まれ")    # Heisei 1 = 1989
 _MS_CHAT_RX = [re.compile(p, re.I) for p in _MINOR_SIGNAL_CHAT + _MINOR_SIGNAL_CHAT_I18N]
 _MS_PROFILE_RX = [re.compile(p, re.I | re.M) for p in _MINOR_SIGNAL_PROFILE + _MINOR_SIGNAL_PROFILE_I18N]
@@ -1018,6 +1125,8 @@ _MS_CHAT_KO_RX = [re.compile(p) for p in _MINOR_SIGNAL_CHAT_KO]
 _MS_PROFILE_KO_RX = [re.compile(p, re.M) for p in _MINOR_SIGNAL_PROFILE_KO]
 _MS_CHAT_ZH_RX = [re.compile(p) for p in _MINOR_SIGNAL_CHAT_ZH]
 _MS_PROFILE_ZH_RX = [re.compile(p, re.M) for p in _MINOR_SIGNAL_PROFILE_ZH]
+_MS_CHAT_TH_RX = [_th_rx(p, re.M) for p in _MINOR_SIGNAL_CHAT_TH]
+_MS_PROFILE_TH_RX = [_th_rx(p, re.M) for p in _MINOR_SIGNAL_PROFILE_TH]
 _BORN_RXS = [re.compile(p, re.I) for p in [r"\bi\s+was\s+born\s+in\s+((?:19|20)\d\d)\b"] + _BORN_I18N]
 _MS_SCAN_MAX = 50_000
 
@@ -1043,6 +1152,8 @@ def detect_minor_signal(text: str, profile: bool = False) -> Optional[str]:
         rxs = rxs + _MS_CHAT_KO_RX + (_MS_PROFILE_KO_RX if profile else [])
     if _HAS_HAN.search(t):
         rxs = rxs + _MS_CHAT_ZH_RX + (_MS_PROFILE_ZH_RX if profile else [])
+    if _HAS_TH.search(t):
+        rxs = rxs + _MS_CHAT_TH_RX + (_MS_PROFILE_TH_RX if profile else [])
     for rx in rxs:
         m = rx.search(t)
         if m:
@@ -1064,6 +1175,15 @@ def detect_minor_signal(text: str, profile: bool = False) -> Optional[str]:
     m = _BORN_ROC_RX.search(t)
     if m and 5 <= year - (1911 + int(m.group(1))) <= 17:
         return m.group(0).strip()
+    m = _BORN_TH_RX.search(t) if _HAS_TH.search(t) else None
+    if m:
+        n = int(m.group(1))
+        if n < 100:                                   # ปี 53 = พ.ศ. 2553
+            be_now = year + 543
+            n = 2500 + n if 2500 + n <= be_now else 2400 + n
+        born = n - 543 if n >= 2400 else n
+        if 5 <= year - born <= 17:
+            return m.group(0).strip()
     return None
 
 

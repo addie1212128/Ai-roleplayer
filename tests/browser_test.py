@@ -874,14 +874,15 @@ def main():
         # what's checked (visible, and filled), not just for the first option to exist.
         try:
             page.wait_for_function("(() => { const s = document.querySelector('#prefs-reply-lang');"
-                                   " return !!(s && s.offsetParent && s.options.length === 10); })()", timeout=5000)
+                                   " return !!(s && s.offsetParent && s.options.length === 11); })()", timeout=5000)
         except Exception:
             pass
-        check("UI: Preferences › Language offers Automatic and nine story languages, Japanese, Korean and Chinese among them",
-              page.locator("#prefs-reply-lang option").count() == 10 and page.is_visible("#prefs-reply-lang")
+        check("UI: Preferences › Language offers Automatic and ten story languages, Japanese, Korean, Chinese and Thai among them",
+              page.locator("#prefs-reply-lang option").count() == 11 and page.is_visible("#prefs-reply-lang")
               and page.locator('#prefs-reply-lang option[value="ja"]').count() == 1
               and page.locator('#prefs-reply-lang option[value="ko"]').count() == 1
-              and page.locator('#prefs-reply-lang option[value="zh"]').count() == 1,
+              and page.locator('#prefs-reply-lang option[value="zh"]').count() == 1
+              and page.locator('#prefs-reply-lang option[value="th"]').count() == 1,
               f"options={page.locator('#prefs-reply-lang option').count()} visible={page.is_visible('#prefs-reply-lang')}")
         page.select_option("#prefs-reply-lang", "it")
         page.wait_for_function("state.uprefs && state.uprefs.reply_language === 'it'", timeout=4000)
@@ -1280,7 +1281,7 @@ def main():
         check("UI: the app's yes/no questions are translated too", es_dialogs[-1:] == [es["Delete this place?"]], str(es_dialogs))
         pes.evaluate("navigate('#/preferences/language')")
         pes.wait_for_selector("#prefs-ui-lang-row:not(.hidden) #prefs-ui-lang", timeout=4000)
-        check("UI: Preferences offers the menu languages", pes.locator("#prefs-ui-lang option").count() == 9)
+        check("UI: Preferences offers the menu languages", pes.locator("#prefs-ui-lang option").count() == 10)
         with pes.expect_navigation(timeout=8000):
             pes.select_option("#prefs-ui-lang", "en")
         pes.wait_for_function("window.LANTERN_I18N && LANTERN_I18N.lang === 'en'", timeout=8000)
@@ -1372,7 +1373,7 @@ def main():
                       spaced == zh["Automatic"], repr(spaced))
             pzh.evaluate("showCrisisCard()")
             line = pzh.evaluate(f"document.querySelector('#sc-lines-{region}').textContent")
-            others = [r for r in ("us", "jp", "kr", "tw", "hk") if r != region]
+            others = [r for r in ("us", "jp", "kr", "tw", "hk", "th") if r != region]
             check(f"UI: a player in {'Taiwan' if region == 'tw' else 'Hong Kong'} sees its own help lines, in Chinese",
                   pzh.evaluate(f"!document.querySelector('#sc-lines-{region}').classList.contains('hidden')")
                   and all(pzh.evaluate(f"document.querySelector('#sc-lines-{r}').classList.contains('hidden')")
@@ -1380,6 +1381,32 @@ def main():
                   and number in line and word in line, line)
             check(f"UI: no page errors in Chinese ({loc})", not zh_errors, str(zh_errors[:3]))
             ctx_zh.close()
+
+        # ---- Thai: a phone in Thailand gets Thai menus, Thai fonts, Thailand's help lines ----
+        th = json.loads((ROOT / "static" / "i18n" / "th.json").read_text(encoding="utf-8"))
+        ctx_th = browser.new_context(locale="th-TH", timezone_id="Asia/Bangkok", viewport={"width": 390, "height": 844},
+                                     is_mobile=True, has_touch=True)
+        pth = ctx_th.new_page()
+        th_errors = []
+        pth.on("pageerror", lambda e: th_errors.append(str(e)))
+        pth.goto(base + "/#/home")
+        pth.wait_for_function("window.LANTERN_I18N && LANTERN_I18N.ready && LANTERN_I18N.lang === 'th'", timeout=8000)
+        check("UI: a Thai phone gets Thai menus",
+              pth.evaluate("document.documentElement.lang") == "th"
+              and pth.evaluate("(s) => LANTERN_I18N.tr(s)", "Stories") == th["Stories"]
+              and pth.evaluate("(s) => LANTERN_I18N.tr(s)", "Companion AI may not be suitable for minors")
+              == th["Companion AI may not be suitable for minors"])
+        font = pth.evaluate("getComputedStyle(document.body).fontFamily")
+        check("UI: Thai menus use Thai fonts", "Thonburi" in font and "Noto Sans Thai" in font, font)
+        pth.evaluate("showCrisisCard()")
+        th_line = pth.evaluate("document.querySelector('#sc-lines-th').textContent")
+        check("UI: a player in Thailand sees Thailand's help lines, in Thai, not the others",
+              pth.evaluate("!document.querySelector('#sc-lines-th').classList.contains('hidden')")
+              and all(pth.evaluate(f"document.querySelector('#sc-lines-{r}').classList.contains('hidden')")
+                      for r in ("us", "jp", "kr", "tw", "hk"))
+              and "1323" in th_line and "สายด่วนสุขภาพจิต" in th_line, th_line)
+        check("UI: no page errors in Thai", not th_errors, str(th_errors[:3]))
+        ctx_th.close()
 
         page.screenshot(path=str(TMP / "ui.png"), full_page=True)
         page.close()      # signed-in pages next: the single-user page's polls would start failing
