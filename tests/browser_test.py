@@ -874,15 +874,16 @@ def main():
         # what's checked (visible, and filled), not just for the first option to exist.
         try:
             page.wait_for_function("(() => { const s = document.querySelector('#prefs-reply-lang');"
-                                   " return !!(s && s.offsetParent && s.options.length === 11); })()", timeout=5000)
+                                   " return !!(s && s.offsetParent && s.options.length === 12); })()", timeout=5000)
         except Exception:
             pass
-        check("UI: Preferences › Language offers Automatic and ten story languages, Japanese, Korean, Chinese and Thai among them",
-              page.locator("#prefs-reply-lang option").count() == 11 and page.is_visible("#prefs-reply-lang")
+        check("UI: Preferences › Language offers Automatic and eleven story languages, Japanese, Korean, Chinese, Thai and Vietnamese among them",
+              page.locator("#prefs-reply-lang option").count() == 12 and page.is_visible("#prefs-reply-lang")
               and page.locator('#prefs-reply-lang option[value="ja"]').count() == 1
               and page.locator('#prefs-reply-lang option[value="ko"]').count() == 1
               and page.locator('#prefs-reply-lang option[value="zh"]').count() == 1
-              and page.locator('#prefs-reply-lang option[value="th"]').count() == 1,
+              and page.locator('#prefs-reply-lang option[value="th"]').count() == 1
+              and page.locator('#prefs-reply-lang option[value="vi"]').count() == 1,
               f"options={page.locator('#prefs-reply-lang option').count()} visible={page.is_visible('#prefs-reply-lang')}")
         page.select_option("#prefs-reply-lang", "it")
         page.wait_for_function("state.uprefs && state.uprefs.reply_language === 'it'", timeout=4000)
@@ -1281,7 +1282,10 @@ def main():
         check("UI: the app's yes/no questions are translated too", es_dialogs[-1:] == [es["Delete this place?"]], str(es_dialogs))
         pes.evaluate("navigate('#/preferences/language')")
         pes.wait_for_selector("#prefs-ui-lang-row:not(.hidden) #prefs-ui-lang", timeout=4000)
-        check("UI: Preferences offers the menu languages", pes.locator("#prefs-ui-lang option").count() == 10)
+        check("UI: Preferences offers the menu languages", pes.locator("#prefs-ui-lang option").count() == 11)
+        check("UI: the pickers name the newer languages in the menus' language too",
+              pes.evaluate("[...document.querySelectorAll('#prefs-ui-lang option')].map(o => o.textContent).join('|')").count("japonés") == 1,
+              pes.evaluate("[...document.querySelectorAll('#prefs-ui-lang option')].map(o => o.textContent).join('|')"))
         with pes.expect_navigation(timeout=8000):
             pes.select_option("#prefs-ui-lang", "en")
         pes.wait_for_function("window.LANTERN_I18N && LANTERN_I18N.lang === 'en'", timeout=8000)
@@ -1373,7 +1377,7 @@ def main():
                       spaced == zh["Automatic"], repr(spaced))
             pzh.evaluate("showCrisisCard()")
             line = pzh.evaluate(f"document.querySelector('#sc-lines-{region}').textContent")
-            others = [r for r in ("us", "jp", "kr", "tw", "hk", "th") if r != region]
+            others = [r for r in ("us", "jp", "kr", "tw", "hk", "th", "vn") if r != region]
             check(f"UI: a player in {'Taiwan' if region == 'tw' else 'Hong Kong'} sees its own help lines, in Chinese",
                   pzh.evaluate(f"!document.querySelector('#sc-lines-{region}').classList.contains('hidden')")
                   and all(pzh.evaluate(f"document.querySelector('#sc-lines-{r}').classList.contains('hidden')")
@@ -1403,10 +1407,34 @@ def main():
         check("UI: a player in Thailand sees Thailand's help lines, in Thai, not the others",
               pth.evaluate("!document.querySelector('#sc-lines-th').classList.contains('hidden')")
               and all(pth.evaluate(f"document.querySelector('#sc-lines-{r}').classList.contains('hidden')")
-                      for r in ("us", "jp", "kr", "tw", "hk"))
+                      for r in ("us", "jp", "kr", "tw", "hk", "vn"))
               and "1323" in th_line and "สายด่วนสุขภาพจิต" in th_line, th_line)
         check("UI: no page errors in Thai", not th_errors, str(th_errors[:3]))
         ctx_th.close()
+
+        # ---- Vietnamese: a phone in Vietnam gets Vietnamese menus and Vietnam's help lines ----
+        vi = json.loads((ROOT / "static" / "i18n" / "vi.json").read_text(encoding="utf-8"))
+        ctx_vi = browser.new_context(locale="vi-VN", timezone_id="Asia/Ho_Chi_Minh", viewport={"width": 390, "height": 844},
+                                     is_mobile=True, has_touch=True)
+        pvi = ctx_vi.new_page()
+        vi_errors = []
+        pvi.on("pageerror", lambda e: vi_errors.append(str(e)))
+        pvi.goto(base + "/#/home")
+        pvi.wait_for_function("window.LANTERN_I18N && LANTERN_I18N.ready && LANTERN_I18N.lang === 'vi'", timeout=8000)
+        check("UI: a Vietnamese phone gets Vietnamese menus",
+              pvi.evaluate("document.documentElement.lang") == "vi"
+              and pvi.evaluate("(s) => LANTERN_I18N.tr(s)", "Stories") == vi["Stories"]
+              and pvi.evaluate("(s) => LANTERN_I18N.tr(s)", "Companion AI may not be suitable for minors")
+              == vi["Companion AI may not be suitable for minors"])
+        pvi.evaluate("showCrisisCard()")
+        vn_line = pvi.evaluate("document.querySelector('#sc-lines-vn').textContent")
+        check("UI: a player in Vietnam sees Vietnam's help lines, in Vietnamese, not the others",
+              pvi.evaluate("!document.querySelector('#sc-lines-vn').classList.contains('hidden')")
+              and all(pvi.evaluate(f"document.querySelector('#sc-lines-{r}').classList.contains('hidden')")
+                      for r in ("us", "jp", "kr", "tw", "hk", "th"))
+              and "096 306 1414" in vn_line and "Ngày Mai" in vn_line and "115" in vn_line, vn_line)
+        check("UI: no page errors in Vietnamese", not vi_errors, str(vi_errors[:3]))
+        ctx_vi.close()
 
         page.screenshot(path=str(TMP / "ui.png"), full_page=True)
         page.close()      # signed-in pages next: the single-user page's polls would start failing

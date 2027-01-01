@@ -20,7 +20,7 @@
 (function () {
   "use strict";
   // The menu languages with a catalog (keep in step with static/i18n/*.json).
-  var AVAILABLE = ["en", "es", "pt", "fr", "de", "ja", "ko", "zh", "th"];
+  var AVAILABLE = ["en", "es", "pt", "fr", "de", "ja", "ko", "zh", "th", "vi"];
   var ATTRS = ["placeholder", "title", "aria-label", "alt"];
   var SKIP_TAGS = { SCRIPT: 1, STYLE: 1, TEXTAREA: 1, CODE: 1, PRE: 1, NOSCRIPT: 1, svg: 1, SVG: 1, use: 1 };
   // User content: never translated (plus anything with translate="no").

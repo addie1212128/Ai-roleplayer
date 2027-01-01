@@ -22,6 +22,7 @@ LANGUAGES = {
     "ko": ("Korean", "한국어"),
     "zh": ("Traditional Chinese", "繁體中文"),       # as written in Taiwan and Hong Kong
     "th": ("Thai", "ภาษาไทย"),
+    "vi": ("Vietnamese", "Tiếng Việt"),
 }
 
 
@@ -49,6 +50,8 @@ def story_language(settings: dict) -> str:
 _KANA = re.compile(r"[\u3040-\u309f\u30a0-\u30ff]")      # hiragana, katakana: only Japanese uses them
 _HANGUL = re.compile(r"[\uac00-\ud7a3]")                    # Hangul syllables: only Korean uses them
 _THAI = re.compile(r"[\u0e01-\u0e5b]")                       # Thai letters: only Thai uses them
+# Letters only Vietnamese uses: ă đ ơ ư and the tone-marked vowels (ạ ả ấ ầ ẩ … ỹ). Portuguese's ã õ â ê ô aren't.
+_VIETNAMESE = re.compile(r"[ăđơưĂĐƠƯ\u1ea0-\u1ef9]")
 _HAN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]")           # Chinese characters (Japanese uses them too)
 # Common characters written one way in Simplified and another in Traditional Chinese (not 后: it's also
 # Traditional, as in 皇后).
@@ -67,6 +70,8 @@ def written_language(text: str) -> str:
         return "ko"
     if _THAI.search(text):
         return "th"
+    if _VIETNAMESE.search(text):
+        return "vi"
     if _HAN.search(text):
         simp = sum(1 for ch in text if ch in _SIMPLIFIED)
         trad = sum(1 for ch in text if ch in _TRADITIONAL)

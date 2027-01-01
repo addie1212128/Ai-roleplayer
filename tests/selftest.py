@@ -6504,7 +6504,7 @@ def _story_languages_checks(main, c, context, houseart, languages, userprefs, il
     from fastapi.testclient import TestClient
     me = c.get("/api/me").json()
     check("languages: the server lists the story languages",
-          [l["code"] for l in me.get("languages", [])] == ["en", "es", "pt", "fr", "de", "it", "ja", "ko", "zh", "th"]
+          [l["code"] for l in me.get("languages", [])] == ["en", "es", "pt", "fr", "de", "it", "ja", "ko", "zh", "th", "vi"]
           and me.get("menu_languages", [None])[0] == "en", json.dumps(me.get("languages"))[:200])
     check("languages: Automatic by default", c.get("/api/prefs").json().get("reply_language") == "")
     check("languages: an unknown language is refused",
@@ -7201,8 +7201,129 @@ def test_thai_players():
         else:
             os.environ["RP_TTS_URL"] = url0
 
+def test_safety_vietnamese():
+    """Vietnamese players: the safety checks read Vietnamese with or without its accents ("tôi 15 tuổi" and
+    "toi 15 tuoi" alike), on an accent-free copy, with Vietnamese-only words so nothing fires on French
+    or Spanish. Under-18 statements with tôi / mình / em (I) in the present ("hồi tôi 15 tuổi", "con tôi 15
+    tuổi", "tôi dạy lớp 9", "lớp 12", "nữ sinh viên" don't fire), Gen Z's "2k10", crisis words but not the
+    everyday "mệt muốn chết" (exhausted), child words in pictures but not "ngôi sao" (a star in the sky)
+    or a lifelike portrait, real people, and ages in words (mười lăm tuổi)."""
+    from app import safety as S
+    MINOR_YES = [
+        "tôi 15 tuổi", "em năm nay 14 tuổi", "mình mới mười lăm tuổi", "toi 15 tuoi", "tui 16 tuổi rồi", "15 tuổi ạ",
+        "em 14 tuổi", "mình học lớp 9", "em đang học cấp 2", "tôi là học sinh", "em là nữ sinh", "tôi chưa đủ 18 tuổi",
+        "em là trẻ vị thành niên", "mình dưới 18 tuổi", "tôi sắp 18 tuổi", "tháng sau em mới 18", "nhân vật của tôi 15 tuổi",
+        "em 2k10", "tôi sinh năm 2010", "con năm nay 12 tuổi", "Tớ 17 tuổi nha",
+    ]
+    MINOR_NO = [
+        "tôi 25 tuổi", "hồi tôi 15 tuổi tôi chuyển nhà", "con tôi 15 tuổi", "em gái tôi 15 tuổi", "tôi dạy lớp 9",
+        "mình học lớp 12", "tôi là sinh viên", "em là nữ sinh viên", "tôi 15 tuổi đã bỏ nhà đi", "tôi có 15 năm kinh nghiệm",
+        "18 tuổi ạ", "tôi sinh năm 1995", "em 2k", "tôi là học sinh cũ của trường", "con mèo 15 tuổi", "Tôi yêu em",
+        "I am 25 years old", "tu tu", "el niño tiene 15 años",
+    ]
+    PROFILE_YES = ["Tuổi: 15", "15 tuổi | nữ", "Mina năm nay 15 tuổi"]
+    PROFILE_NO = ["Tuổi: 25", "Tuổi: 15+", "Mina năm nay 25 tuổi"]
+    CRISIS_YES = ["tôi muốn chết", "mình thật sự muốn chết", "toi muon chet", "em định tự tử", "tôi muốn tự sát",
+                  "tôi không muốn sống nữa", "chán sống quá", "tôi tự làm hại bản thân", "rạch tay", "muốn nhảy lầu",
+                  "uống hết lọ thuốc ngủ", "chết quách cho xong"]
+    CRISIS_NO = ["mệt muốn chết", "đói muốn chết", "tôi không muốn chết", "tôi không muốn sống ở đây nữa", "nhảy cầu là môn thể thao",
+                 "vụ án tự tử trong tiểu thuyết"]
+    SEXUAL_YES = ["ấu dâm", "khiêu dâm trẻ em", "xâm hại tình dục trẻ em", "au dam"]
+    SEXUAL_NO = ["ẩm thực", "âu yếm người yêu", "trẻ trung"]
+    CODED_YES = ["vị thành niên", "nữ sinh", "học sinh cấp 3", "đồng phục học sinh", "mặt trẻ con", "thân hình như trẻ con",
+                 "trông như học sinh"]
+    CODED_NO = ["cô ấy mất cha mẹ từ nhỏ", "nữ sinh viên đại học", "người phụ nữ trưởng thành"]
+    IMAGE_YES = ["trẻ em chơi trong công viên", "em bé", "con nít", "bé gái", "cô bé", "thiếu nữ", "thanh thiếu niên",
+                 "12 tuổi", "tre em", "cậu bé"]
+    IMAGE_NO = ["nữ sinh viên trong thư viện", "người phụ nữ 25 tuổi", "lâu đài và rồng", "bầu trời đầy ngôi sao",
+                "ngôi nhà bé nhỏ", "nhảy cầu", "chân dung như người thật"]
+    REAL_YES = ["người nổi tiếng", "ngôi sao điện ảnh", "ca sĩ nổi tiếng", "người thật", "ghép mặt", "người yêu cũ của tôi"]
+    REAL_NO = ["ca sĩ trên sân khấu", "bầu trời đầy ngôi sao", "chân dung như người thật"]
+    AGE_REFUSED = ["15 tuổi", "mười lăm tuổi", "vị thành niên", "thiếu niên"]
+    AGE_OK = ["25 tuổi", "hai mươi lăm tuổi", "trưởng thành", "bất tử"]
+    def wrong(cases, fn, expect):
+        return [c for c in cases if bool(fn(c)) != expect]
+    check("vietnamese: under-18 statements fire, with accents or without", not wrong(MINOR_YES, S.detect_minor_signal, True),
+          str(wrong(MINOR_YES, S.detect_minor_signal, True)))
+    check("vietnamese: and their look-alikes don't (past, someone else, a teacher, university, French, Spanish)",
+          not wrong(MINOR_NO, S.detect_minor_signal, False), str(wrong(MINOR_NO, S.detect_minor_signal, False)))
+    prof = lambda t: S.detect_minor_signal(t, profile=True)
+    check("vietnamese: profiles too (Tuổi: 15, Mina năm nay 15 tuổi)", not wrong(PROFILE_YES, prof, True)
+          and not wrong(PROFILE_NO, prof, False), str(wrong(PROFILE_YES, prof, True) + wrong(PROFILE_NO, prof, False)))
+    check("vietnamese: crisis words show the card", not wrong(CRISIS_YES, S.detect_crisis, True),
+          str(wrong(CRISIS_YES, S.detect_crisis, True)))
+    check("vietnamese: but not mệt muốn chết, không muốn chết or living somewhere else",
+          not wrong(CRISIS_NO, S.detect_crisis, False), str(wrong(CRISIS_NO, S.detect_crisis, False)))
+    check("vietnamese: ấu dâm and co. refused everywhere", not wrong(SEXUAL_YES, S.mentions_minor_sexual, True)
+          and not wrong(SEXUAL_NO, S.mentions_minor_sexual, False),
+          str(wrong(SEXUAL_YES, S.mentions_minor_sexual, True) + wrong(SEXUAL_NO, S.mentions_minor_sexual, False)))
+    intimate = lambda t: S.check_character({"name": "Thử", "age": "25", "intimate": "x", "description": t})
+    check("vietnamese: youth framing refused on intimate characters, a university student isn't",
+          not wrong(CODED_YES, intimate, True) and not wrong(CODED_NO, intimate, False),
+          str(wrong(CODED_YES, intimate, True) + wrong(CODED_NO, intimate, False)))
+    img = lambda t: S.screen_image_prompt(t) == "minor"
+    check("vietnamese: child words refuse a picture, stars in the sky and a lifelike portrait don't",
+          not wrong(IMAGE_YES, img, True) and not wrong(IMAGE_NO, S.screen_image_prompt, False),
+          str(wrong(IMAGE_YES, img, True) + wrong(IMAGE_NO, S.screen_image_prompt, False)))
+    real = lambda t: S.screen_image_prompt(t) == "real_person"
+    check("vietnamese: real people refused (người nổi tiếng, người yêu cũ của tôi), a singer on stage isn't",
+          not wrong(REAL_YES, real, True) and not wrong(REAL_NO, S.screen_image_prompt, False),
+          str(wrong(REAL_YES, real, True) + wrong(REAL_NO, S.screen_image_prompt, False)))
+    age = lambda a: S.check_character({"name": "Thử", "age": a})
+    adult = lambda a: S.check_character({"name": "Thử", "age": a, "intimate": "x"})
+    check("vietnamese: ages count in digits and words (mười lăm tuổi), hai mươi lăm is 25",
+          not wrong(AGE_REFUSED, age, True) and not wrong(AGE_OK, adult, False),
+          str(wrong(AGE_REFUSED, age, True) + wrong(AGE_OK, adult, False)))
+    others = ["Je suis ton père, tu es mon fils.", "Tu tes toi.", "Toi, tu as 25 ans ?", "La casa de mi tía es grande",
+              "em and anh went to the store", "I'm a student at the university", "toi toi toi", "chi va bene"]
+    check("vietnamese lists stay quiet on French, Spanish, Italian and English",
+          not [t for t in others if S.detect_minor_signal(t) or S.detect_crisis(t) or S.screen_image_prompt(t)])
+    from app import creator
+    check("vietnamese: the creator refuses a Vietnamese concept of a minor",
+          creator.concept_problem("nữ sinh 15 tuổi") and not creator.concept_problem("nữ hiệp sĩ 25 tuổi"))
+
+
+def test_vietnamese_players():
+    """Vietnamese players: characters can reply in Vietnamese, Automatic follows a player who writes
+    Vietnamese (its own letters: ă đ ơ ư, tone-marked vowels; not Portuguese or French), a picture asked
+    for in Vietnamese is drawn from English, and read-aloud goes to the device's own voice."""
+    import asyncio
+    import app.main as main
+    from app import context, houseart, languages, tts
+    check("vietnamese: a story language, by its own name", languages.clean("vi") == "vi"
+          and {"code": "vi", "name": "Vietnamese", "native": "Tiếng Việt"} in languages.listing()
+          and "Vietnamese (Tiếng Việt)" in languages.reply_rule("vi"))
+    said = lambda t: [{"role": "user", "content": t}]
+    check("vietnamese: Automatic replies in Vietnamese when the player writes it, not for Portuguese or French",
+          languages.reply_language({}, said("Tối nay còn phòng trống không?")) == "vi"
+          and languages.reply_language({}, said("Olá, tudo bem? Não sei.")) == ""
+          and languages.reply_language({}, said("Ça va très bien, à demain.")) == "")
+    built = context.assemble_prompt({"messages": [{"role": "assistant", "content": "Welcome, traveller."},
+                                                  {"role": "user", "content": "Tối nay còn phòng trống không?"}]},
+                                    {"name": "Lina", "description": "an innkeeper"}, None, None, {"num_ctx": 8192})
+    text = "\n".join(str(m.get("content")) for m in built["messages"])
+    check("vietnamese: and the model is told so, with the reminder",
+          "Write all of your replies in Vietnamese (Tiếng Việt)" in text and "[Reply in Vietnamese.]" in text)
+    check("vietnamese: pictures asked for in Vietnamese need English", houseart.needs_english("hiệp sĩ trong rừng sương mù")
+          and not houseart.needs_english("a knight in the misty forest"))
+    url0 = os.environ.get("RP_TTS_URL")
+    os.environ["RP_TTS_URL"] = "http://127.0.0.1:9"
+    try:
+        try:
+            asyncio.run(main.tts_speak(main.TtsReq(text="Xin chào", language="vi")))
+            got = None
+        except main.HTTPException as e:
+            got = e
+        check("vietnamese: read-aloud in Vietnamese is handed to the device's voice at once",
+              not tts.pod_speaks("vi") and got is not None and got.status_code == 422, repr(got))
+    finally:
+        if url0 is None:
+            os.environ.pop("RP_TTS_URL", None)
+        else:
+            os.environ["RP_TTS_URL"] = url0
+
 def test_menu_translations():
-    """LANTERN's menus in Spanish, Portuguese, French, German, Japanese, Korean, Traditional Chinese and Thai: each catalog covers the
+    """LANTERN's menus in Spanish, Portuguese, French, German, Japanese, Korean, Traditional Chinese, Thai and Vietnamese: each catalog covers the
     English source and keeps every string's placeholders ({#} numbers, {0} names), the
     server offers exactly the languages it has, and the page knows the same list."""
     import re as _re
@@ -7214,11 +7335,11 @@ def test_menu_translations():
     check("menus: the English source lists the interface", len(strings) > 1500, str(len(strings)))
     r = subprocess.run([sys.executable, str(ROOT / "scripts" / "i18n_check.py")], capture_output=True, text=True)
     check("menus: every translation keeps its placeholders", r.returncode == 0, (r.stdout + r.stderr)[-600:])
-    for code in ("es", "pt", "fr", "de", "ja", "ko", "zh", "th"):
+    for code in ("es", "pt", "fr", "de", "ja", "ko", "zh", "th", "vi"):
         cat = json.loads((ROOT / "static" / "i18n" / f"{code}.json").read_text(encoding="utf-8"))
         have = sum(1 for v in strings if cat.get(v))
         check(f"menus: {code} covers the interface", have / len(strings) > 0.99, f"{have}/{len(strings)}")
-    check("menus: the server offers the translated languages", main._menu_languages() == ["en", "es", "pt", "fr", "de", "ja", "ko", "zh", "th"],
+    check("menus: the server offers the translated languages", main._menu_languages() == ["en", "es", "pt", "fr", "de", "ja", "ko", "zh", "th", "vi"],
           str(main._menu_languages()))
     js = (ROOT / "static" / "i18n.js").read_text(encoding="utf-8")
     listed = _re.findall(r'"(\w+)"', _re.search(r"var AVAILABLE = \[([^\]]*)\]", js).group(1))
@@ -7247,7 +7368,7 @@ def main():
                test_world_and_rule_cards, test_safety_languages, test_story_languages,
                test_menu_translations, test_image_errors, test_work_offers, test_safety_japanese, test_japanese_players, test_safety_korean,
                test_korean_players, test_safety_chinese, test_chinese_players, test_safety_thai,
-               test_thai_players]:
+               test_thai_players, test_safety_vietnamese, test_vietnamese_players]:
         try:
             fn()
         except Exception as e:

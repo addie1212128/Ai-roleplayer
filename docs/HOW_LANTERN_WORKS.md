@@ -201,11 +201,12 @@ All of this runs on LANTERN's own hardware: none of it goes to an outside servic
 ![Content & limits: intensity, lines, veils, ask first, pacing](img/guide-limits.jpg)
 
 - **Language:** characters reply in English, Spanish, Portuguese, French, German,
-  Italian, Japanese, Korean, Traditional Chinese or Thai (or the language you write in);
-  the menus come in all but Italian. A phone set to Japanese, Korean, Chinese or Thai gets
-  those menus by itself, a picture asked for in any of them is drawn from an English
-  version of the words, and players in Japan, Korea, Taiwan, Hong Kong or Thailand see
-  their own help lines. Thai is read aloud by your device's own voice.
+  Italian, Japanese, Korean, Traditional Chinese, Thai or Vietnamese (or the language you
+  write in); the menus come in all but Italian. A phone set to Japanese, Korean, Chinese,
+  Thai or Vietnamese gets those menus by itself, a picture asked for in any of them is
+  drawn from an English version of the words, and players in Japan, Korea, Taiwan, Hong
+  Kong, Thailand or Vietnam see their own help lines. Thai and Vietnamese are read aloud
+  by your device's own voice.
 - **Content & limits:** **intensity** (fade to black, suggestive or explicit),
   **lines** (never happens, never mentioned), **veils** (can happen, but off-screen),
   **ask first** (the story checks with you before going there), **pacing** (slow burn,

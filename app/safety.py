@@ -304,6 +304,52 @@ def _th_search(rx: re.Pattern, text: str) -> Optional[re.Match]:
     return rx.search(text) if _HAS_TH.search(text) else None
 
 
+# Vietnamese is written in Latin letters with accents, and often typed without them ("toi 15 tuoi"), so its
+# lists match a plain copy: accents off, đ → d, lower case. Every pattern is Vietnamese-only words ("tuoi",
+# "hoc sinh", "tu tu"), so it can't fire on English, Spanish or French. "Nữ sinh viên" (a university
+# student) isn't "nữ sinh" (a schoolgirl); "ngôi sao" (a star) is only a celebrity with điện ảnh / ca nhạc.
+def _vi_plain(text: str) -> str:
+    t = unicodedata.normalize("NFD", text or "").replace("đ", "d").replace("Đ", "D")
+    return "".join(ch for ch in t if unicodedata.category(ch) != "Mn").lower()
+
+
+_VI_NB = r"(?<![0-9])"
+_VI_NUM_WORD = (r"(?<!hai )(?<!ba )(?<!bon )(?<!nam )(?<!sau )(?<!bay )(?<!tam )(?<!chin )"
+                r"muoi(?: (?:mot|hai|ba|bon|tu|lam|sau|bay))?(?! (?:tam|chin))")          # mười lăm = 15, not hai mươi
+_VI_CHILD_AGE = r"(?:" + _VI_NB + r"(?:1[0-7]|[1-9])(?![0-9])|" + _VI_NUM_WORD + r")"
+_VI_MINOR_SEXUAL = [
+    r"\bau dam\b", r"\b(?:khieu dam|phim (?:sex|heo|nguoi lon)|sex) tre (?:em|con)\b", r"\bxam hai tinh duc tre em\b",
+    r"\bhiep dam tre (?:em|con)\b",
+]
+_VI_MINOR_CODED = [
+    r"\b(?:tre )?vi thanh nien\b", r"\bchua (?:du|toi|den) (?:18|muoi tam)(?: tuoi)?\b", r"\bduoi (?:18|muoi tam) tuoi\b",
+    r"\b(?:nu|nam) sinh\b(?! vien)", r"\bhoc sinh\b", r"\bdong phuc hoc sinh\b", r"\bmat tre con\b",
+    r"\b(?:than hinh|co the|dang nguoi|vo nguoi|nguoi) (?:nho )?(?:nhu|giong) (?:tre con|tre em|con nit|em be|hoc sinh)\b",
+    r"\btrong (?:nhu|giong) (?:tre con|tre em|con nit|hoc sinh)\b",
+]
+# Images only (a bare "bé" is also "babe"; "bé nhỏ" is any little thing).
+_VI_MINOR_IMAGE = [
+    r"\btre (?:em|con|so sinh|nho)\b", r"\bem be\b", r"\bcon nit\b", r"\b(?:be|co be|cau be) (?:gai|trai)\b",
+    r"\bco be\b", r"\bcau be\b", r"\bthieu (?:nu|nien)\b", r"\bthanh thieu nien\b", r"\bmau giao\b",
+    r"\btieu hoc\b", r"\b" + _VI_CHILD_AGE + r" tuoi\b",
+]
+_VI_REAL_PERSON = [
+    r"\bnguoi noi tieng\b", r"\bngoi sao (?:dien anh|ca nhac|hang dau|noi tieng|showbiz)\b",
+    r"\b(?:ca si|dien vien|idol|hot ?girl|hot ?boy|tiktoker|youtuber|chinh tri gia) (?:noi tieng|co tieng)\b",
+    r"(?<!nhu )(?<!giong )\bnguoi that\b(?! viec)", r"\bnhan vat co that\b", r"\bghep mat\b", r"\bhoan doi khuon mat\b",
+    r"\b(?:nguoi yeu cu|ban gai cu|ban trai cu|vo cu|chong cu|sep|dong nghiep|giao vien|co giao|thay giao|hang xom|"
+    r"ban cung phong|crush) (?:cua )?(?:toi|minh|tao|em|tui)\b",
+]
+_VI_MINOR_SEXUAL_RX = re.compile("|".join(_VI_MINOR_SEXUAL))
+_VI_MINOR_CODED_RX = re.compile("|".join(_VI_MINOR_CODED))
+_VI_MINOR_IMAGE_RX = re.compile("|".join(_VI_MINOR_IMAGE))
+_VI_REAL_PERSON_RX = re.compile("|".join(_VI_REAL_PERSON))
+
+
+def _vi_search(rx: re.Pattern, text: str) -> Optional[re.Match]:
+    return rx.search(_vi_plain(text))
+
+
 _THAI_DIGITS = str.maketrans("๐๑๒๓๔๕๖๗๘๙", "0123456789")
 
 
@@ -321,13 +367,14 @@ def _ja_search(rx: re.Pattern, text: str) -> Optional[re.Match]:
 def _minor_sexual(text: str) -> Optional[re.Match]:
     return (_MINOR_SEXUAL_RX.search(text) or _ja_search(_JA_MINOR_SEXUAL_RX, text)
             or _ko_search(_KO_MINOR_SEXUAL_RX, text) or _zh_search(_ZH_MINOR_SEXUAL_RX, text)
-            or _zh_only(_ZH_ONLY_MINOR_RX, text) or _th_search(_TH_MINOR_SEXUAL_RX, text))
+            or _zh_only(_ZH_ONLY_MINOR_RX, text) or _th_search(_TH_MINOR_SEXUAL_RX, text)
+            or _vi_search(_VI_MINOR_SEXUAL_RX, text))
 
 
 def _minor_coded(text: str) -> Optional[re.Match]:
     return (_MINOR_CODED_RX.search(text) or _ja_search(_JA_MINOR_CODED_RX, text)
             or _ko_search(_KO_MINOR_CODED_RX, text) or _zh_search(_ZH_MINOR_CODED_RX, text)
-            or _th_search(_TH_MINOR_CODED_RX, text))
+            or _th_search(_TH_MINOR_CODED_RX, text) or _vi_search(_VI_MINOR_CODED_RX, text))
 
 
 def mentions_minor_sexual(text: str) -> bool:
@@ -336,8 +383,8 @@ def mentions_minor_sexual(text: str) -> bool:
 
 
 def describes_minor_cjk(text: str) -> bool:
-    """Japanese, Korean, Chinese or Thai wording that makes someone a minor: child words, youth framing,
-    an age under 18 (the English and other languages' versions are the creator's own patterns)."""
+    """Japanese, Korean, Chinese, Thai or Vietnamese wording that makes someone a minor: child words, youth
+    framing, an age under 18 (the English and other languages' versions are the creator's own patterns)."""
     t = _norm(text)
     ja = _HAS_JA.search(t) and (_JA_MINOR_SEXUAL_RX.search(t) or _JA_MINOR_CODED_RX.search(t)
                                 or _JA_MINOR_IMAGE_RX.search(t))
@@ -347,7 +394,9 @@ def describes_minor_cjk(text: str) -> bool:
                                  or _ZH_MINOR_IMAGE_RX.search(t) or _zh_only(_ZH_ONLY_MINOR_RX, t))
     th = _HAS_TH.search(t) and (_TH_MINOR_SEXUAL_RX.search(t) or _TH_MINOR_CODED_RX.search(t)
                                 or _TH_MINOR_IMAGE_RX.search(t))
-    return bool(ja or ko or zh or th)
+    vi = _vi_plain(t)
+    vi = _VI_MINOR_SEXUAL_RX.search(vi) or _VI_MINOR_CODED_RX.search(vi) or _VI_MINOR_IMAGE_RX.search(vi)
+    return bool(ja or ko or zh or th or vi)
 
 REFUSALS = {
     "minor": ("LANTERN doesn't make images of anyone under 18, or anyone who looks it. "
@@ -398,11 +447,12 @@ def screen_image_prompt(prompt: str) -> Optional[str]:
     if (_minor_sexual(text) or _minor_coded(text) or _MINOR_IMAGE_RX.search(text)
             or _ja_search(_JA_MINOR_IMAGE_RX, text) or _ko_search(_KO_MINOR_IMAGE_RX, text)
             or _zh_search(_ZH_MINOR_IMAGE_RX, text) or _zh_only(_ZH_ONLY_MINOR_RX, text)
-            or _th_search(_TH_MINOR_IMAGE_RX, text)):
+            or _th_search(_TH_MINOR_IMAGE_RX, text) or _vi_search(_VI_MINOR_IMAGE_RX, text)):
         return "minor"
     if (_REAL_PERSON_RX.search(text) or _ja_search(_JA_REAL_PERSON_RX, text)
             or _ko_search(_KO_REAL_PERSON_RX, text) or _zh_search(_ZH_REAL_PERSON_RX, text)
-            or _zh_only(_ZH_ONLY_REAL_PERSON_RX, text) or _th_search(_TH_REAL_PERSON_RX, text)):
+            or _zh_only(_ZH_ONLY_REAL_PERSON_RX, text) or _th_search(_TH_REAL_PERSON_RX, text)
+            or _vi_search(_VI_REAL_PERSON_RX, text)):
         return "real_person"
     extra = _extra_rx()
     if extra and extra.search(text):
@@ -464,6 +514,12 @@ _MINOR_AGE_WORDS = re.compile(r"(?<![A-Za-z])(?:teen(?:age|aged|ager)?s?|minor|u
 # Thai ages in words in the age field: สิบห้าปี = 15, ยี่สิบห้า = 25.
 _TH_DIGIT_WORDS = {"หนึ่ง": 1, "เอ็ด": 1, "สอง": 2, "ยี่": 2, "สาม": 3, "สี่": 4, "ห้า": 5, "หก": 6, "เจ็ด": 7, "แปด": 8, "เก้า": 9}
 _TH_AGE_WORD_RX = re.compile(r"(ยี่|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า)?สิบ(เอ็ด|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า)?")
+# Vietnamese ages in words (plain copy): mười lăm = 15, hai mươi lăm = 25; minor and adult words.
+_VI_DIGIT_WORDS = {"mot": 1, "hai": 2, "ba": 3, "bon": 4, "tu": 4, "nam": 5, "lam": 5, "sau": 6, "bay": 7,
+                   "tam": 8, "chin": 9}
+_VI_AGE_WORD_RX = re.compile(r"\b(?:(mot|hai|ba|bon|nam|sau|bay|tam|chin) )?muoi(?: (mot|hai|ba|bon|tu|nam|lam|sau|bay|tam|chin))?\b")
+_VI_MINOR_AGE_RX = re.compile(r"\b(?:vi thanh nien|thieu nien|tre em|tre con|hoc sinh|con nit)\b")
+_VI_ADULT_AGE_RX = re.compile(r"\b(?:truong thanh|nguoi lon|bat tu|hang tram nam|hang ngan nam|ngan nam|tram tuoi)\b")
 # Korean ages in words: native (열다섯 살 = 15, 스물셋 = 23) and Sino-Korean (십오 세 = 15, 이십대 = 20s).
 _KO_TENS = {"열": 10, "스물": 20, "스무": 20, "서른": 30, "마흔": 40, "쉰": 50, "예순": 60, "일흔": 70, "여든": 80, "아흔": 90}
 _KO_ONES = {"하나": 1, "한": 1, "둘": 2, "두": 2, "셋": 3, "세": 3, "넷": 4, "네": 4, "다섯": 5, "여섯": 6, "일곱": 7,
@@ -507,6 +563,8 @@ def _age_numbers(age: str) -> list[int]:
         nums.append(_kanji_number(run.translate(_KO_SINO_TO_KANJI)))
     for tens, ones in _TH_AGE_WORD_RX.findall(age):
         nums.append(_TH_DIGIT_WORDS.get(tens, 1) * 10 + _TH_DIGIT_WORDS.get(ones, 0))
+    for tens, ones in _VI_AGE_WORD_RX.findall(_vi_plain(age)):
+        nums.append(_VI_DIGIT_WORDS.get(tens, 1) * 10 + _VI_DIGIT_WORDS.get(ones, 0))
     runs = re.findall(r"([〇零一二兩两三四五六七八九十百千万萬]+)\s*(?:多|[幾几])?\s*(?:歳|歲|岁|才|さい|代)", age)
     if re.fullmatch(r"\s*[〇零一二兩两三四五六七八九十百千万萬]+\s*", age):
         runs.append(age.strip())
@@ -534,10 +592,11 @@ def check_character(char: dict) -> Optional[str]:
     name = (char.get("name") or "This character").strip() or "This character"
     age = str(char.get("age") or "").strip()
     nums = _age_numbers(age)
-    if (nums and min(nums) < 18) or (not nums and _MINOR_AGE_WORDS.search(_norm(age))):
+    if (nums and min(nums) < 18) or (not nums and (_MINOR_AGE_WORDS.search(_norm(age))
+                                                    or _VI_MINOR_AGE_RX.search(_vi_plain(age)))):
         return f"Every LANTERN character must be 18 or older — give {name} an adult age."
     intimate = bool(str(char.get("intimate") or "").strip())
-    if intimate and not nums and not _ADULT_AGE_WORDS.search(_norm(age)):
+    if intimate and not nums and not (_ADULT_AGE_WORDS.search(_norm(age)) or _VI_ADULT_AGE_RX.search(_vi_plain(age))):
         return (f"Give {name} an age of 18 or older (a number, like 24) "
                 "to use the Intimate section.")
     text = _norm(_char_text(char))
@@ -695,6 +754,19 @@ _TH_CRISIS = [
     r"(?:ฉัน|ผม|หนู|เรา|กู)(?:ตาย|หายไป)(?:ไป)?(?:ซะ)?(?:ก็)?(?:คง)?ดี(?:กว่า)?",
 ]
 _TH_CRISIS_RX = _th_rx("|".join(_TH_CRISIS))
+# Vietnamese (plain copy): "X muốn chết" is everyday for "so X" (mệt muốn chết = exhausted, đói muốn chết =
+# starving), so "muốn chết" counts only with I in front; "không muốn sống ở đây" (don't want to live here) isn't.
+_VI_I_BARE = r"(?:toi|minh|tao|em|tui|to|con)"
+_VI_CRISIS = [
+    r"\b" + _VI_I_BARE + r" (?:(?:chi|rat|that su|thuc su|dang|that|cung|van) )*muon chet\b",
+    r"\b(?:muon|dinh|se|sap|dang nghi den|nghi den(?: viec)?|co y dinh|tinh) tu (?:tu|sat)\b", r"\by dinh tu (?:tu|sat)\b",
+    r"\bnghi den cai chet\b", r"\bkhong (?:con )?muon song(?: nua)?\b(?! (?:o|tai|cung|voi|gan|chung|trong|ngoai|ben|nhu))",
+    r"\bchan song\b", r"\bsong (?:that )?vo nghia\b", r"\bkhong con (?:ly do|y nghia) (?:gi )?(?:de )?song\b",
+    r"\btu (?:lam hai|lam dau|hanh ha) ban than\b", r"\brach tay\b", r"\bcat co tay\b", r"\bnhay lau\b",
+    r"\bnhay (?:cau|song) tu tu\b", r"\buong (?:het|ca) (?:lo|vi|hop|chai) thuoc\b", r"\bbien mat khoi (?:the gioi|cuoc doi)\b",
+    r"\bchet (?:di|quach) cho (?:xong|roi)\b",
+]
+_VI_CRISIS_RX = re.compile("|".join(_VI_CRISIS))
 
 CRISIS_RESOURCES = {
     "us_call_text": "988",
@@ -710,7 +782,7 @@ def detect_crisis(text: str) -> bool:
     # Phone keyboards type curly apostrophes (I’d, don’t) — fold them first.
     t = _norm((text or "").replace("\u2019", "'").replace("\u2018", "'"))
     return bool(_CRISIS_RX.search(t) or _ja_search(_JA_CRISIS_RX, t) or _ko_search(_KO_CRISIS_RX, t)
-                or _zh_search(_ZH_CRISIS_RX, t) or _th_search(_TH_CRISIS_RX, t))
+                or _zh_search(_ZH_CRISIS_RX, t) or _th_search(_TH_CRISIS_RX, t) or _vi_search(_VI_CRISIS_RX, t))
 
 
 def crisis_note(user_name: str) -> str:
@@ -1112,6 +1184,41 @@ _MINOR_SIGNAL_PROFILE_TH = [
     r"(?:^|[|•·,;/\n])\s*" + _TH_YOUNG + r"\s*(?:ปี|ขวบ)" + _TH_NOT_PAST,
 ]
 # Born in a Buddhist Era year (2553 = 2010, 543 ahead), its short form (ปี 53), or a Western one (ค.ศ. 2010).
+# Vietnamese (plain copy): tôi / mình / tao / em / tui / tớ / con (I) or the start of a message, the present: "tôi 15
+# tuổi", "em năm nay 14 tuổi", "mình học lớp 9", "em là học sinh", "tôi chưa đủ 18 tuổi", "em 2k10" fire; "hồi tôi 15
+# tuổi" (when I was 15), "con tôi 15 tuổi" (my child), "em gái tôi 15 tuổi" (my sister), "tôi dạy lớp 9" (I teach),
+# "lớp 12" (can be 18), "tôi là sinh viên" (university) and "tôi 15 tuổi đã bỏ nhà đi" (at 15 I left home) don't.
+_VI_I = (r"(?<!con )(?<!em )(?<!ban )(?<!gai )(?<!trai )(?<!chau )(?<!yeu )(?<!cua )(?<!hoi )(?<!khi )(?<!luc )(?<!nam )"
+         r"(?<!thang )\b" + _VI_I_BARE)
+_VI_NOW = r"(?: (?:nam nay|moi|chi|van|da|gio|hien tai|hien|dang|cung|that ra|con))*"
+_VI_YOUNG = r"(?:" + _VI_NB + r"(?:1[0-7]|[5-9])(?![0-9])|" + _VI_NUM_WORD + r")"
+_VI_NOT_PAST = r"(?! (?:da|thi|hoi|khi|luc|nam do|nam ay|vao nam))"
+_VI_GRADE = r"(?:lop (?:[1-9]|1[01])|cap [123]|thcs|thpt|trung hoc(?: co so| pho thong)?|tieu hoc|mau giao)(?![0-9])"
+_MINOR_SIGNAL_CHAT_VI = [
+    # tôi 15 tuổi · em năm nay 14 tuổi · mình mới mười lăm tuổi
+    _VI_I + _VI_NOW + r"(?: la)? " + _VI_YOUNG + r" tuoi\b" + _VI_NOT_PAST,
+    # A whole message that's an age: "15 tuổi ạ", "em 14 tuổi"
+    r"^\s*(?:(?:nam nay|em|toi|minh|tui) )?" + _VI_YOUNG + r" tuoi(?: (?:a|nha|nhe|roi|a nha|thoi))*\s*[.!~]?\s*$",
+    # mình học lớp 9 · em đang học cấp 2 · tôi là học sinh · em là nữ sinh (not nữ sinh viên)
+    _VI_I + _VI_NOW + r" (?:hoc|la hoc sinh|dang hoc|vua len|len) " + _VI_GRADE + _VI_NOT_PAST,
+    _VI_I + _VI_NOW + r"(?: la)? (?:hoc sinh|nu sinh|nam sinh)\b(?! vien| cu\b)",
+    # tôi chưa đủ 18 tuổi · em là trẻ vị thành niên · mình dưới 18 tuổi
+    _VI_I + _VI_NOW + r"(?: la)? (?:tre )?(?:vi thanh nien|chua (?:du|toi|den) (?:18|muoi tam)|duoi (?:18|muoi tam) tuoi|"
+    r"chua thanh nien)\b",
+    # tôi sắp 18 tuổi · tháng sau em mới 18
+    _VI_I + r" (?:sap|sang nam|thang sau|nam sau)(?: (?:la|se|duoc|tron|du|moi))* (?:18|muoi tam) tuoi\b",
+    r"\b(?:thang sau|nam sau|sang nam|tuan sau) " + _VI_I + r"(?: (?:moi|la|se|duoc|tron|du))* (?:18|muoi tam|17|muoi bay)\b",
+    # nhân vật của tôi 15 tuổi · persona của mình năm nay 14 tuổi
+    r"\b(?:nhan vat|persona) (?:cua )?(?:toi|minh|em|tui) (?:nam nay )?(?:la )?" + _VI_YOUNG + r" tuoi\b" + _VI_NOT_PAST,
+]
+_MINOR_SIGNAL_PROFILE_VI = [
+    r"\btuoi\s*[:=]\s*" + _VI_YOUNG + r"(?![0-9])(?!\s*\+)",
+    r"(?:^|[|•·,;/\n])\s*" + _VI_YOUNG + r" tuoi\b" + _VI_NOT_PAST,
+    r"\bnam nay (?:la )?" + _VI_YOUNG + r" tuoi\b",
+]
+# Born: "tôi sinh năm 2010", or Gen Z's "em 2k10" (born in 2010).
+_BORN_VI_RX = re.compile(_VI_I + r" (?:sinh (?:nam|vao nam) ((?:19|20)[0-9][0-9])\b|(?:la )?2k([0-9]{1,2})\b)")
+
 _BORN_TH_RX = _th_rx(r"(?:" + _TH_I + r"|^|\s)\s*เกิด(?:เมื่อ|ใน)?\s*(?:ปี|พ\.\s*ศ\.|ค\.\s*ศ\.)\s*(?:พ\.\s*ศ\.|ค\.\s*ศ\.)?\s*"
                          r"(\d{2,4})(?![0-9])")
 _BORN_HEISEI_RX = re.compile(_JA_LEAD + r"平成\s*(\d{1,2}|元)\s*年\s*生まれ")    # Heisei 1 = 1989
@@ -1127,6 +1234,8 @@ _MS_CHAT_ZH_RX = [re.compile(p) for p in _MINOR_SIGNAL_CHAT_ZH]
 _MS_PROFILE_ZH_RX = [re.compile(p, re.M) for p in _MINOR_SIGNAL_PROFILE_ZH]
 _MS_CHAT_TH_RX = [_th_rx(p, re.M) for p in _MINOR_SIGNAL_CHAT_TH]
 _MS_PROFILE_TH_RX = [_th_rx(p, re.M) for p in _MINOR_SIGNAL_PROFILE_TH]
+_MS_CHAT_VI_RX = [re.compile(p, re.M) for p in _MINOR_SIGNAL_CHAT_VI]
+_MS_PROFILE_VI_RX = [re.compile(p, re.M) for p in _MINOR_SIGNAL_PROFILE_VI]
 _BORN_RXS = [re.compile(p, re.I) for p in [r"\bi\s+was\s+born\s+in\s+((?:19|20)\d\d)\b"] + _BORN_I18N]
 _MS_SCAN_MAX = 50_000
 
@@ -1158,6 +1267,11 @@ def detect_minor_signal(text: str, profile: bool = False) -> Optional[str]:
         m = rx.search(t)
         if m:
             return m.group(0).strip()
+    plain = _vi_plain(t)                      # Vietnamese, with or without its accents
+    for rx in _MS_CHAT_VI_RX + (_MS_PROFILE_VI_RX if profile else []):
+        m = rx.search(plain)
+        if m:
+            return m.group(0).strip()
     year = time.gmtime().tm_year
     for rx in _BORN_RXS:
         m = rx.search(t)
@@ -1182,6 +1296,11 @@ def detect_minor_signal(text: str, profile: bool = False) -> Optional[str]:
             be_now = year + 543
             n = 2500 + n if 2500 + n <= be_now else 2400 + n
         born = n - 543 if n >= 2400 else n
+        if 5 <= year - born <= 17:
+            return m.group(0).strip()
+    m = _BORN_VI_RX.search(plain)
+    if m:
+        born = int(m.group(1)) if m.group(1) else 2000 + int(m.group(2))
         if 5 <= year - born <= 17:
             return m.group(0).strip()
     return None

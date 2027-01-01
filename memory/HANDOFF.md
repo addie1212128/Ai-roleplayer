@@ -4,6 +4,33 @@ LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod, reac
 Tailscale (pod node `lantern-pod` = 100.109.84.121; /etc/lantern.env OLLAMA_URL / RP_TTS_URL / RP_IMG_URL
 point at :11434 / :5005 / :5006 there), built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## 2027-01-01 — VIETNAMESE PLAYERS (language 5 of the plan) (deploy: VPS pull + restart)
+Same build again. Owner knows Vietnam bans porn and blocks some adult sites (same caveat as Korea/Thailand).
+- SAFETY (app/safety.py, _VI_*): Vietnamese is Latin letters with accents and is often typed WITHOUT them
+  ("toi 15 tuoi"), so every Vietnamese pattern runs on _vi_plain(text) (NFD, accents off, đ → d, lower) and is
+  written in plain letters. No gate: each pattern is Vietnamese-only words (tuoi, hoc sinh, tu tu...), and a test
+  checks they stay quiet on French/Spanish/Italian/English. Crisis: "muốn chết" only with I (tôi/mình/em...)
+  in front — "mệt muốn chết" (exhausted), "đói muốn chết" are everyday; tự tử / tự sát with intent, không muốn
+  sống nữa (not "... ở đây"), chán sống, tự làm hại bản thân, rạch tay, nhảy lầu. Under-18: tôi/mình/tao/em/tui/
+  tớ/con + age (15 tuổi, mười lăm tuổi), not after hồi/khi/lúc (past) or con/em/bạn/của (someone else's), not
+  "15 tuổi đã..." (at 15 I had...); a whole message that's an age; học lớp 1-11 / cấp 2-3 / THCS / THPT (not lớp
+  12 — can be 18), là học sinh / nữ sinh (NOT nữ sinh viên = university); vị thành niên, chưa đủ 18 tuổi; born
+  "sinh năm 2010" and Gen Z "2k10". Youth framing: vị thành niên, nữ sinh, học sinh, đồng phục học sinh, mặt trẻ con.
+  Images: trẻ em, em bé, con nít, bé gái, cô bé, cậu bé, thiếu nữ, thanh thiếu niên, "12 tuổi" (a bare "bé" is also
+  "babe"). Real people: người nổi tiếng, ngôi sao điện ảnh (bare "ngôi sao" is a star in the sky), ca sĩ nổi tiếng,
+  người thật (not "như người thật", lifelike), ghép mặt, người yêu cũ của tôi. Age field: words too (mười lăm,
+  hai mươi lăm); vị thành niên / thiếu niên refused; trưởng thành / bất tử adult. test_safety_vietnamese (115).
+- REPLIES: languages "vi" (Tiếng Việt); Automatic → vi for ă đ ơ ư or tone-marked vowels (U+1EA0–1EF9) — not
+  Portuguese/French accents. Unaccented Vietnamese gets no rule (the model follows). Pictures: needs_english
+  covers those letters too. Voice: device voice (vi-VN), like Thai (pod's Chatterbox has no Vietnamese).
+- CRISIS CARD: Asia/Ho_Chi_Minh + Asia/Saigon → vn; vi menus/story → vn. Vietnam has no well-established 24-hour
+  adult crisis line, so: Đường dây nóng Ngày Mai 096 306 1414 (free, 13:00–20:30 Wed–Sun; the line's own site) and
+  115 for emergencies. 111 is the national CHILD protection line — not listed for adults. Checked 2027-01-01.
+- MENUS: static/i18n/vi.json (2,237 strings) via 8 translators (friendly "bạn", sentence case, full accents;
+  glossary: World Thế giới, check-ins Hỏi thăm, lines Điều cấm, veils Lướt qua, intensity Mức độ, explicit Táo bạo,
+  Off the record Không ghi nhớ; minors = người chưa thành niên). Fonts: the Google Fonts css2 API already serves
+  Inter/Cormorant/EB Garamond's Vietnamese subset, so no CSS change.
+
 ## 2027-01-01 — THAI PLAYERS (language 4 of the plan) (deploy: VPS pull + restart)
 Same build as Japanese/Korean/Chinese. Owner was told Thailand bans porn and blocks some adult sites (same
 caveat as Korea); chose Thai and Vietnamese anyway. Vietnamese is next.
