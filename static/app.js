@@ -1490,10 +1490,13 @@ function _ss(k, v) {
 const AI_REMIND_MS = 3 * 60 * 60 * 1000;     // remind at least every 3 hours of chatting
 const AI_IDLE_RESET_MS = 30 * 60 * 1000;     // a 30-minute break starts a fresh stretch
 function crisisQuiet() { return _ss("rp-crisis-quiet") === "1"; }
-// Players in Japan, Korea, Taiwan, Hong Kong, Thailand or Vietnam (by time zone, else by the language
-// they play in) see that place's help lines instead of the US ones.
+// Players in Japan, Korea, Taiwan, Hong Kong, Thailand, Vietnam or Indonesia (by time zone, else by the
+// language they play in) see that place's help lines instead of the US ones. Malaysia reads Indonesian
+// menus too but isn't Indonesia: it gets the general card (findahelpline.com), not Indonesia's lines.
 const _HELP_ZONES = { "Asia/Tokyo": "jp", "Asia/Seoul": "kr", "Asia/Taipei": "tw", "Asia/Hong_Kong": "hk", "Asia/Macau": "hk",
-                      "Asia/Bangkok": "th", "Asia/Ho_Chi_Minh": "vn", "Asia/Saigon": "vn" };
+                      "Asia/Bangkok": "th", "Asia/Ho_Chi_Minh": "vn", "Asia/Saigon": "vn",
+                      "Asia/Jakarta": "idn", "Asia/Pontianak": "idn", "Asia/Makassar": "idn", "Asia/Jayapura": "idn",
+                      "Asia/Kuala_Lumpur": "us", "Asia/Kuching": "us" };
 function _helpRegion() {
   let tz = "";
   try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e) {}
@@ -1504,12 +1507,13 @@ function _helpRegion() {
   if (menus === "zh" || story === "zh") return "tw";
   if (menus === "th" || story === "th") return "th";
   if (menus === "vi" || story === "vi") return "vn";
+  if (menus === "id" || story === "id") return "idn";
   return "us";
 }
 function showCrisisCard() {
   const c = $("#safety-card"); if (!c) return;
   const region = _helpRegion();
-  ["us", "jp", "kr", "tw", "hk", "th", "vn"].forEach((r) => { const el = $("#sc-lines-" + r); if (el) el.classList.toggle("hidden", r !== region); });
+  ["us", "jp", "kr", "tw", "hk", "th", "vn", "idn"].forEach((r) => { const el = $("#sc-lines-" + r); if (el) el.classList.toggle("hidden", r !== region); });
   c.classList.remove("hidden");
 }
 function hideCrisisCard(quiet) {
@@ -5714,7 +5718,7 @@ function syncAppearancePrefs() {
 }
 
 // ---------- languages: what stories are told in (and, where translated, the menus) ----------
-const _LANG_TAG = { en: "en-US", es: "es-ES", pt: "pt-BR", fr: "fr-FR", de: "de-DE", it: "it-IT", ja: "ja-JP", ko: "ko-KR", zh: "zh-TW", th: "th-TH", vi: "vi-VN" };
+const _LANG_TAG = { en: "en-US", es: "es-ES", pt: "pt-BR", fr: "fr-FR", de: "de-DE", it: "it-IT", ja: "ja-JP", ko: "ko-KR", zh: "zh-TW", th: "th-TH", vi: "vi-VN", id: "id-ID" };
 function langName(code) { const l = (state.languages || []).find((x) => x.code === code); return l ? l.native : code; }
 // The open story's language: its own setting, else the account's; "" = automatic.
 // The language some story text is in: the story's choice, else Japanese, Korean, Thai, Vietnamese or
@@ -5725,7 +5729,18 @@ function textLang(text, st) {
   const t = String(text || "");
   return storyLang(st) || (/[\u3040-\u30ff]/.test(t) ? "ja" : /[\uac00-\ud7a3]/.test(t) ? "ko"
     : /[\u0e01-\u0e5b]/.test(t) ? "th" : /[ăđơưĂĐƠƯ\u1ea0-\u1ef9]/.test(t) ? "vi"
-    : /[\u3400-\u4dbf\u4e00-\u9fff]/.test(t) ? "zh" : "");
+    : /[\u3400-\u4dbf\u4e00-\u9fff]/.test(t) ? "zh" : _looksIndonesian(t) ? "id" : "");
+}
+// Indonesian has no letters of its own: it's told by its everyday words, when they make up a good
+// share of the text (the server's languages.looks_indonesian, the same way).
+const _ID_WORDS = new Set(("yang dan tidak tak enggak nggak gak aku saya kamu anda ini itu dengan untuk ada sudah udah " +
+  "belum bisa ingin pengen apa kenapa mengapa bagaimana gimana siapa sekarang juga karena tapi tetapi kalau kalo saja " +
+  "aja banget sangat lagi kita kami mereka dia akan sedang terima kasih tolong maaf boleh punya seperti kayak lebih " +
+  "masih jadi kok sih dong deh nih mohon silakan selamat").split(" "));
+function _looksIndonesian(t) {
+  const words = String(t || "").toLowerCase().match(/[a-z]+/g) || [];
+  const hits = words.filter((w) => _ID_WORDS.has(w));
+  return new Set(hits).size >= 3 && hits.length >= 0.3 * words.length;
 }
 function storyLang(st) {
   st = st || state.story;

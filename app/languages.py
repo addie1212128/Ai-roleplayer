@@ -23,6 +23,7 @@ LANGUAGES = {
     "zh": ("Traditional Chinese", "繁體中文"),       # as written in Taiwan and Hong Kong
     "th": ("Thai", "ภาษาไทย"),
     "vi": ("Vietnamese", "Tiếng Việt"),
+    "id": ("Indonesian", "Bahasa Indonesia"),
 }
 
 
@@ -76,7 +77,29 @@ def written_language(text: str) -> str:
         simp = sum(1 for ch in text if ch in _SIMPLIFIED)
         trad = sum(1 for ch in text if ch in _TRADITIONAL)
         return "" if simp > trad else "zh"
-    return ""
+    return "id" if looks_indonesian(text) else ""
+
+
+# Indonesian has no letters of its own, so it's told by its everyday words (and Malay, nearly the same,
+# counts too). Only when they make up a good share of the message, so English with a stray "dan" never does.
+_ID_WORDS = frozenset((
+    "yang dan tidak tak enggak nggak gak aku saya kamu anda ini itu dengan untuk ada sudah udah belum bisa ingin "
+    "pengen apa kenapa mengapa bagaimana gimana siapa sekarang juga karena tapi tetapi kalau kalo saja aja banget "
+    "sangat lagi kita kami mereka dia akan sedang terima kasih tolong maaf boleh punya seperti kayak lebih masih "
+    "jadi kok sih dong deh nih mohon silakan selamat").split())
+# In a picture prompt: the words people use to describe one.
+_ID_PICTURE_WORDS = _ID_WORDS | frozenset((
+    "seorang wanita pria perempuan laki gadis rambut gaun baju hutan kota hujan cahaya langit laut pantai gunung "
+    "kastil istana naga ksatria penyihir berdiri duduk memakai mengenakan panjang pendek merah hitam putih biru hijau "
+    "kuning emas perak cantik tampan gelap terang indah besar bulan matahari bintang pedang jubah topi tersenyum "
+    "menatap lukisan bergaya di atas bawah dalam").split())
+
+
+def looks_indonesian(text: str, picture: bool = False) -> bool:
+    words = re.findall(r"[a-z]+", (text or "").lower())
+    vocab = _ID_PICTURE_WORDS if picture else _ID_WORDS
+    hits = [w for w in words if w in vocab]
+    return len(set(hits)) >= (2 if picture else 3) and len(hits) >= (0.25 if picture else 0.3) * len(words)
 
 
 def reply_language(settings: dict, messages: list) -> str:

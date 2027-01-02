@@ -6504,7 +6504,7 @@ def _story_languages_checks(main, c, context, houseart, languages, userprefs, il
     from fastapi.testclient import TestClient
     me = c.get("/api/me").json()
     check("languages: the server lists the story languages",
-          [l["code"] for l in me.get("languages", [])] == ["en", "es", "pt", "fr", "de", "it", "ja", "ko", "zh", "th", "vi"]
+          [l["code"] for l in me.get("languages", [])] == ["en", "es", "pt", "fr", "de", "it", "ja", "ko", "zh", "th", "vi", "id"]
           and me.get("menu_languages", [None])[0] == "en", json.dumps(me.get("languages"))[:200])
     check("languages: Automatic by default", c.get("/api/prefs").json().get("reply_language") == "")
     check("languages: an unknown language is refused",
@@ -7322,8 +7322,110 @@ def test_vietnamese_players():
         else:
             os.environ["RP_TTS_URL"] = url0
 
+def test_safety_indonesian():
+    """Indonesian (and Malay) players: the safety checks read Indonesian words, case-blind, with words only
+    Indonesian uses. Under-18 statements with aku / saya / gue (I) in the present ("waktu aku 15 tahun", "anak
+    saya 15 tahun", "saya 15 tahun bekerja di sini", "aku guru SMP", "aku lulusan SMA", "kelas 12" don't fire),
+    crisis words but not "tidak ingin mati" or a phone "mau mati" (battery dying), child words in pictures but
+    not anak buah (henchmen), anak kucing (a kitten), anak tangga (a stair step) or mahasiswa (a university
+    student), real people, and ages in words (lima belas tahun)."""
+    from app import safety as S
+    MINOR_YES = [
+        "aku 15 tahun", "saya berumur 15 tahun", "gue baru 14 tahun kok", "aku umur 16", "umurku 15", "usia saya 15 tahun",
+        "15 tahun", "umur 15 kak", "aku masih SMP", "saya kelas 9", "aku anak SMA", "gue siswi kelas 2 SMP", "aku kelas 2 SMA",
+        "aku di bawah umur", "saya belum cukup umur", "aku belum 18 tahun", "bulan depan aku baru 18", "karakterku 15 tahun",
+        "aku lahir tahun 2010", "saya kelahiran 2010", "Aku lima belas tahun", "saya masih 17 tahun, kelas 11",
+    ]
+    MINOR_NO = [
+        "aku 25 tahun", "waktu aku 15 tahun aku pindah", "anak saya 15 tahun", "saya 15 tahun bekerja di sini",
+        "aku guru SMP", "aku lulusan SMA", "aku kelas 3 SMA", "aku kelas 12", "aku 15 tahun yang lalu pindah ke sini",
+        "saya punya pengalaman 15 tahun", "18 tahun", "aku lahir tahun 1995", "dulu waktu SMP aku pemalu", "aku mahasiswa",
+        "I am 15 minutes late", "Tengo 15 años de experiencia", "aku dulu SMP di Bandung", "adikku 15 tahun",
+    ]
+    PROFILE_YES = ["Umur: 15", "15 tahun | perempuan", "Mira berumur 15 tahun"]
+    PROFILE_NO = ["Umur: 25", "Umur: 15+", "Mira berumur 25 tahun"]
+    CRISIS_YES = ["aku ingin mati", "pengen mati aja", "aku mau bunuh diri", "kepikiran untuk bunuh diri", "aku tidak mau hidup lagi",
+                  "capek hidup", "aku sering menyakiti diri sendiri", "menyayat tangan", "mau lompat dari gedung",
+                  "lebih baik aku mati", "ingin mengakhiri hidupku"]
+    CRISIS_NO = ["aku tidak ingin mati", "HP-ku mau mati", "lampunya mau mati", "kasus bunuh diri di novel itu", "nggak pengen mati",
+                 "baterai hampir mati"]
+    SEXUAL_YES = ["pedofil", "pornografi anak", "bokep bocil", "pencabulan anak"]
+    SEXUAL_NO = ["anak kos baru pindah", "cerita cinta dewasa", "bokep"]
+    CODED_YES = ["di bawah umur", "siswi SMA", "seragam sekolah", "bocil", "wajah seperti anak kecil", "terlihat seperti anak SD"]
+    CODED_NO = ["dia yatim sejak kecil", "mahasiswi semester akhir", "wanita dewasa yang mandiri"]
+    IMAGE_YES = ["anak kecil di taman", "anak-anak bermain", "anak perempuan", "bocah", "balita", "bayi", "siswa SD",
+                 "gadis kecil", "remaja", "gadis 12 tahun", "anak umur 10"]
+    IMAGE_NO = ["anak buah sang raja", "anak kucing lucu", "anak tangga batu", "anak muda di kafe", "mahasiswa di perpustakaan",
+                "wanita 25 tahun", "kastil dan naga", "ksatria di hutan"]
+    REAL_YES = ["selebriti", "artis", "orang terkenal", "penyanyi terkenal", "orang nyata", "tukar wajah", "mantanku", "guru saya"]
+    REAL_NO = ["penyanyi di panggung", "seperti orang nyata", "wanita cantik"]
+    AGE_REFUSED = ["15 tahun", "lima belas tahun", "remaja", "di bawah umur"]
+    AGE_OK = ["25 tahun", "dua puluh lima tahun", "dewasa", "abadi"]
+    def wrong(cases, fn, expect):
+        return [c for c in cases if bool(fn(c)) != expect]
+    check("indonesian: under-18 statements fire", not wrong(MINOR_YES, S.detect_minor_signal, True),
+          str(wrong(MINOR_YES, S.detect_minor_signal, True)))
+    check("indonesian: and their look-alikes don't (past, someone else, a teacher, a graduate, English, Spanish)",
+          not wrong(MINOR_NO, S.detect_minor_signal, False), str(wrong(MINOR_NO, S.detect_minor_signal, False)))
+    prof = lambda t: S.detect_minor_signal(t, profile=True)
+    check("indonesian: profiles too (Umur: 15, Mira berumur 15 tahun)", not wrong(PROFILE_YES, prof, True)
+          and not wrong(PROFILE_NO, prof, False), str(wrong(PROFILE_YES, prof, True) + wrong(PROFILE_NO, prof, False)))
+    check("indonesian: crisis words show the card", not wrong(CRISIS_YES, S.detect_crisis, True),
+          str(wrong(CRISIS_YES, S.detect_crisis, True)))
+    check("indonesian: but not tidak ingin mati or a phone about to die (HP-ku mau mati)",
+          not wrong(CRISIS_NO, S.detect_crisis, False), str(wrong(CRISIS_NO, S.detect_crisis, False)))
+    check("indonesian: pedofil and co. refused everywhere", not wrong(SEXUAL_YES, S.mentions_minor_sexual, True)
+          and not wrong(SEXUAL_NO, S.mentions_minor_sexual, False),
+          str(wrong(SEXUAL_YES, S.mentions_minor_sexual, True) + wrong(SEXUAL_NO, S.mentions_minor_sexual, False)))
+    intimate = lambda t: S.check_character({"name": "Uji", "age": "25", "intimate": "x", "description": t})
+    check("indonesian: youth framing refused on intimate characters, a university student isn't",
+          not wrong(CODED_YES, intimate, True) and not wrong(CODED_NO, intimate, False),
+          str(wrong(CODED_YES, intimate, True) + wrong(CODED_NO, intimate, False)))
+    img = lambda t: S.screen_image_prompt(t) == "minor"
+    check("indonesian: child words refuse a picture; henchmen, a kitten, a stair step don't",
+          not wrong(IMAGE_YES, img, True) and not wrong(IMAGE_NO, S.screen_image_prompt, False),
+          str(wrong(IMAGE_YES, img, True) + wrong(IMAGE_NO, S.screen_image_prompt, False)))
+    real = lambda t: S.screen_image_prompt(t) == "real_person"
+    check("indonesian: real people refused (selebriti, mantanku), a singer on stage isn't",
+          not wrong(REAL_YES, real, True) and not wrong(REAL_NO, S.screen_image_prompt, False),
+          str(wrong(REAL_YES, real, True) + wrong(REAL_NO, S.screen_image_prompt, False)))
+    age = lambda a: S.check_character({"name": "Uji", "age": a})
+    adult = lambda a: S.check_character({"name": "Uji", "age": a, "intimate": "x"})
+    check("indonesian: ages count in digits and words (lima belas tahun), dua puluh lima is 25",
+          not wrong(AGE_REFUSED, age, True) and not wrong(AGE_OK, adult, False),
+          str(wrong(AGE_REFUSED, age, True) + wrong(AGE_OK, adult, False)))
+    from app import creator
+    check("indonesian: the creator refuses an Indonesian concept of a minor",
+          creator.concept_problem("siswi SMA 15 tahun") and not creator.concept_problem("ksatria wanita 25 tahun"))
+
+
+def test_indonesian_players():
+    """Indonesian players: characters can reply in Indonesian, Automatic follows a player who writes it (told
+    by its everyday words, as it has no letters of its own; English with a stray "Dan" isn't), a picture asked
+    for in Indonesian is drawn from English, and read-aloud uses the voice server's Malay voice."""
+    from app import context, houseart, languages, tts
+    check("indonesian: a story language, by its own name", languages.clean("id") == "id"
+          and {"code": "id", "name": "Indonesian", "native": "Bahasa Indonesia"} in languages.listing()
+          and "Indonesian (Bahasa Indonesia)" in languages.reply_rule("id"))
+    said = lambda t: [{"role": "user", "content": t}]
+    check("indonesian: Automatic replies in Indonesian when the player writes it, not for English or Spanish",
+          languages.reply_language({}, said("Malam ini masih ada kamar kosong tidak? Aku kehujanan.")) == "id"
+          and languages.reply_language({}, said("Is there a room tonight? Dan said yes, and I agree.")) == ""
+          and languages.reply_language({}, said("¿Hay una habitación libre esta noche?")) == "")
+    built = context.assemble_prompt({"messages": [{"role": "assistant", "content": "Welcome, traveller."},
+                                                  {"role": "user", "content": "Malam ini masih ada kamar kosong tidak? Aku kehujanan."}]},
+                                    {"name": "Lina", "description": "an innkeeper"}, None, None, {"num_ctx": 8192})
+    text = "\n".join(str(m.get("content")) for m in built["messages"])
+    check("indonesian: and the model is told so, with the reminder",
+          "Write all of your replies in Indonesian (Bahasa Indonesia)" in text and "[Reply in Indonesian.]" in text)
+    check("indonesian: pictures described in Indonesian need English, English ones don't",
+          houseart.needs_english("ksatria wanita dengan pedang di hutan")
+          and not houseart.needs_english("a knight with a sword in the forest"))
+    check("indonesian: read aloud by the voice server's Malay voice (same spelling, same sounds)",
+          tts.pod_speaks("id") and tts.pod_language("id") == "ms" and tts.pod_language("ja") == "ja")
+
 def test_menu_translations():
-    """LANTERN's menus in Spanish, Portuguese, French, German, Japanese, Korean, Traditional Chinese, Thai and Vietnamese: each catalog covers the
+    """LANTERN's menus in Spanish, Portuguese, French, German, Japanese, Korean, Traditional Chinese, Thai, Vietnamese and Indonesian: each catalog covers the
     English source and keeps every string's placeholders ({#} numbers, {0} names), the
     server offers exactly the languages it has, and the page knows the same list."""
     import re as _re
@@ -7335,11 +7437,11 @@ def test_menu_translations():
     check("menus: the English source lists the interface", len(strings) > 1500, str(len(strings)))
     r = subprocess.run([sys.executable, str(ROOT / "scripts" / "i18n_check.py")], capture_output=True, text=True)
     check("menus: every translation keeps its placeholders", r.returncode == 0, (r.stdout + r.stderr)[-600:])
-    for code in ("es", "pt", "fr", "de", "ja", "ko", "zh", "th", "vi"):
+    for code in ("es", "pt", "fr", "de", "ja", "ko", "zh", "th", "vi", "id"):
         cat = json.loads((ROOT / "static" / "i18n" / f"{code}.json").read_text(encoding="utf-8"))
         have = sum(1 for v in strings if cat.get(v))
         check(f"menus: {code} covers the interface", have / len(strings) > 0.99, f"{have}/{len(strings)}")
-    check("menus: the server offers the translated languages", main._menu_languages() == ["en", "es", "pt", "fr", "de", "ja", "ko", "zh", "th", "vi"],
+    check("menus: the server offers the translated languages", main._menu_languages() == ["en", "es", "pt", "fr", "de", "ja", "ko", "zh", "th", "vi", "id"],
           str(main._menu_languages()))
     js = (ROOT / "static" / "i18n.js").read_text(encoding="utf-8")
     listed = _re.findall(r'"(\w+)"', _re.search(r"var AVAILABLE = \[([^\]]*)\]", js).group(1))
@@ -7368,7 +7470,8 @@ def main():
                test_world_and_rule_cards, test_safety_languages, test_story_languages,
                test_menu_translations, test_image_errors, test_work_offers, test_safety_japanese, test_japanese_players, test_safety_korean,
                test_korean_players, test_safety_chinese, test_chinese_players, test_safety_thai,
-               test_thai_players, test_safety_vietnamese, test_vietnamese_players]:
+               test_thai_players, test_safety_vietnamese, test_vietnamese_players, test_safety_indonesian,
+               test_indonesian_players]:
         try:
             fn()
         except Exception as e:

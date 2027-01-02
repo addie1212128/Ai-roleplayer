@@ -184,7 +184,8 @@ PROMPT_EN_SYSTEM = (
 
 def needs_english(prompt: str) -> bool:
     """A prompt the image model can't read as it is (written in Japanese or Korean)."""
-    return bool(_NEEDS_ENGLISH.search(prompt or ""))
+    from .languages import looks_indonesian          # Indonesian is plain Latin letters: told by its words
+    return bool(_NEEDS_ENGLISH.search(prompt or "")) or looks_indonesian(prompt or "", picture=True)
 
 
 def prompt_en_messages(prompt: str) -> list:

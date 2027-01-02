@@ -44,8 +44,16 @@ POD_LANGUAGES = frozenset({"ar", "da", "de", "el", "en", "es", "fi", "fr", "he",
                            "no", "pl", "pt", "ru", "sv", "sw", "tr", "zh"})
 
 
+# Indonesian is read by the Malay voice: the two share their spelling and their sounds.
+POD_ALIASES = {"id": "ms"}
+
+
+def pod_language(language: Optional[str]) -> Optional[str]:
+    return POD_ALIASES.get(language or "", language) or None
+
+
 def pod_speaks(language: Optional[str]) -> bool:
-    return not language or language in POD_LANGUAGES
+    return not language or pod_language(language) in POD_LANGUAGES
 
 
 def clamp_text(text: str) -> str:

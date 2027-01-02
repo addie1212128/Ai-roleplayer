@@ -350,6 +350,45 @@ def _vi_search(rx: re.Pattern, text: str) -> Optional[re.Match]:
     return rx.search(_vi_plain(text))
 
 
+# Indonesian (and Malay, nearly the same): plain Latin words, matched case-blind, all Indonesian-only
+# ("tahun", "umur", "bunuh diri", "SMP") so English or Spanish never trip them. "Anak" (child) is also in
+# anak buah (henchmen), anak kos (a lodger), anak muda (young people), anak kucing (a kitten) and anak tangga
+# (a stair step), so it counts only as anak kecil / anak-anak / anak SD...; "mahasiswa" (a university
+# student) isn't "siswa" (a pupil).
+_ID_YOUNG_WORD = r"(?:(?:dua|tiga|empat|lima|enam|tujuh)\s+belas|sebelas|sepuluh)"
+_ID_CHILD_AGE = r"(?:(?<![0-9])(?:1[0-7]|[1-9])(?![0-9])|" + _ID_YOUNG_WORD + r")"
+_ID_SCHOOL = r"(?:SD|SMP|MTs|SMA|SMK|TK)"
+_ID_MINOR_SEXUAL = [
+    r"\bpedofil", r"\bpornografi\s+anak\b", r"\bbokep\s+(?:anak|bocah|bocil)\b",
+    r"\bpelecehan\s+seksual\s+(?:terhadap\s+)?anak\b", r"\b(?:pen)?cabul(?:an|i)?\s+anak\b",
+    r"\b(?:seks|ngentot|ngewe|bercinta)\s+(?:dengan|sama)\s+(?:anak\s+kecil|bocah|bocil|anak\s+di\s*bawah\s+umur)\b",
+]
+_ID_MINOR_CODED = [
+    r"\bdi\s*bawah\s+umur\b", r"\bbelum\s+cukup\s+umur\b", r"\b(?:anak|siswa|siswi|pelajar|murid)\s+" + _ID_SCHOOL + r"\b",
+    r"\bseragam\s+(?:sekolah|SD|SMP|SMA)\b", r"\bbocil\b",
+    r"\b(?:wajah|muka|tubuh|badan|postur)\s+(?:seperti|kayak|kaya|bagai)\s+(?:anak\s+kecil|bocah|bocil|anak-anak)\b",
+    r"\b(?:terlihat|keliatan|kelihatan|tampak)\s+(?:seperti|kayak)\s+(?:anak\s+kecil|bocah|bocil|anak\s+(?:SD|SMP))\b",
+]
+# Images only.
+_ID_MINOR_IMAGE = [
+    r"\banak\s+kecil\b", r"\banak-anak\b", r"\banak\s+(?:laki-laki|perempuan|cowok|cewek)\b",
+    r"\banak\s+(?:" + _ID_SCHOOL + r"|sekolah)\b", r"\banak\s+(?:berumur|berusia|umur|usia)\s+" + _ID_CHILD_AGE,
+    r"\bbocah\b", r"\bbocil\b", r"\bbalita\b", r"\bbayi\b", r"\b(?:siswa|siswi|murid|pelajar)\b", r"\bgadis\s+kecil\b",
+    r"\bremaja\b", r"\b" + _ID_CHILD_AGE + r"\s*(?:tahun|thn)\b",
+]
+_ID_REAL_PERSON = [
+    r"\bseleb(?:riti)?\b", r"\bselebgram\b", r"\bartis\b", r"\borang\s+terkenal\b", r"\btokoh\s+(?:terkenal|publik|nyata)\b",
+    r"\b(?:penyanyi|aktor|aktris|idol|youtuber|influencer|politikus|politisi|atlet)\s+terkenal\b",
+    r"(?<!seperti\s)(?<!kayak\s)\borang\s+(?:nyata|asli)\b", r"\b(?:tukar|ganti|tempel)\s+(?:wajah|muka)\b",
+    r"\b(?:mantan(?:\s+(?:pacar|istri|suami|kekasih))?|bos|atasan|rekan\s+kerja|guru|dosen|tetangga|teman\s+sekamar|gebetan)"
+    r"(?:ku|\s+(?:saya|aku|gue|gw))\b",
+]
+_ID_MINOR_SEXUAL_RX = re.compile("|".join(_ID_MINOR_SEXUAL), re.I)
+_ID_MINOR_CODED_RX = re.compile("|".join(_ID_MINOR_CODED), re.I)
+_ID_MINOR_IMAGE_RX = re.compile("|".join(_ID_MINOR_IMAGE), re.I)
+_ID_REAL_PERSON_RX = re.compile("|".join(_ID_REAL_PERSON), re.I)
+
+
 _THAI_DIGITS = str.maketrans("๐๑๒๓๔๕๖๗๘๙", "0123456789")
 
 
@@ -368,13 +407,14 @@ def _minor_sexual(text: str) -> Optional[re.Match]:
     return (_MINOR_SEXUAL_RX.search(text) or _ja_search(_JA_MINOR_SEXUAL_RX, text)
             or _ko_search(_KO_MINOR_SEXUAL_RX, text) or _zh_search(_ZH_MINOR_SEXUAL_RX, text)
             or _zh_only(_ZH_ONLY_MINOR_RX, text) or _th_search(_TH_MINOR_SEXUAL_RX, text)
-            or _vi_search(_VI_MINOR_SEXUAL_RX, text))
+            or _vi_search(_VI_MINOR_SEXUAL_RX, text) or _ID_MINOR_SEXUAL_RX.search(text))
 
 
 def _minor_coded(text: str) -> Optional[re.Match]:
     return (_MINOR_CODED_RX.search(text) or _ja_search(_JA_MINOR_CODED_RX, text)
             or _ko_search(_KO_MINOR_CODED_RX, text) or _zh_search(_ZH_MINOR_CODED_RX, text)
-            or _th_search(_TH_MINOR_CODED_RX, text) or _vi_search(_VI_MINOR_CODED_RX, text))
+            or _th_search(_TH_MINOR_CODED_RX, text) or _vi_search(_VI_MINOR_CODED_RX, text)
+            or _ID_MINOR_CODED_RX.search(text))
 
 
 def mentions_minor_sexual(text: str) -> bool:
@@ -383,8 +423,9 @@ def mentions_minor_sexual(text: str) -> bool:
 
 
 def describes_minor_cjk(text: str) -> bool:
-    """Japanese, Korean, Chinese, Thai or Vietnamese wording that makes someone a minor: child words, youth
-    framing, an age under 18 (the English and other languages' versions are the creator's own patterns)."""
+    """Japanese, Korean, Chinese, Thai, Vietnamese or Indonesian wording that makes someone a minor: child
+    words, youth framing, an age under 18 (the English and other languages' versions are the creator's own
+    patterns)."""
     t = _norm(text)
     ja = _HAS_JA.search(t) and (_JA_MINOR_SEXUAL_RX.search(t) or _JA_MINOR_CODED_RX.search(t)
                                 or _JA_MINOR_IMAGE_RX.search(t))
@@ -396,7 +437,8 @@ def describes_minor_cjk(text: str) -> bool:
                                 or _TH_MINOR_IMAGE_RX.search(t))
     vi = _vi_plain(t)
     vi = _VI_MINOR_SEXUAL_RX.search(vi) or _VI_MINOR_CODED_RX.search(vi) or _VI_MINOR_IMAGE_RX.search(vi)
-    return bool(ja or ko or zh or th or vi)
+    idn = _ID_MINOR_SEXUAL_RX.search(t) or _ID_MINOR_CODED_RX.search(t) or _ID_MINOR_IMAGE_RX.search(t)
+    return bool(ja or ko or zh or th or vi or idn)
 
 REFUSALS = {
     "minor": ("LANTERN doesn't make images of anyone under 18, or anyone who looks it. "
@@ -447,12 +489,13 @@ def screen_image_prompt(prompt: str) -> Optional[str]:
     if (_minor_sexual(text) or _minor_coded(text) or _MINOR_IMAGE_RX.search(text)
             or _ja_search(_JA_MINOR_IMAGE_RX, text) or _ko_search(_KO_MINOR_IMAGE_RX, text)
             or _zh_search(_ZH_MINOR_IMAGE_RX, text) or _zh_only(_ZH_ONLY_MINOR_RX, text)
-            or _th_search(_TH_MINOR_IMAGE_RX, text) or _vi_search(_VI_MINOR_IMAGE_RX, text)):
+            or _th_search(_TH_MINOR_IMAGE_RX, text) or _vi_search(_VI_MINOR_IMAGE_RX, text)
+            or _ID_MINOR_IMAGE_RX.search(text)):
         return "minor"
     if (_REAL_PERSON_RX.search(text) or _ja_search(_JA_REAL_PERSON_RX, text)
             or _ko_search(_KO_REAL_PERSON_RX, text) or _zh_search(_ZH_REAL_PERSON_RX, text)
             or _zh_only(_ZH_ONLY_REAL_PERSON_RX, text) or _th_search(_TH_REAL_PERSON_RX, text)
-            or _vi_search(_VI_REAL_PERSON_RX, text)):
+            or _vi_search(_VI_REAL_PERSON_RX, text) or _ID_REAL_PERSON_RX.search(text)):
         return "real_person"
     extra = _extra_rx()
     if extra and extra.search(text):
@@ -519,6 +562,12 @@ _VI_DIGIT_WORDS = {"mot": 1, "hai": 2, "ba": 3, "bon": 4, "tu": 4, "nam": 5, "la
                    "tam": 8, "chin": 9}
 _VI_AGE_WORD_RX = re.compile(r"\b(?:(mot|hai|ba|bon|nam|sau|bay|tam|chin) )?muoi(?: (mot|hai|ba|bon|tu|nam|lam|sau|bay|tam|chin))?\b")
 _VI_MINOR_AGE_RX = re.compile(r"\b(?:vi thanh nien|thieu nien|tre em|tre con|hoc sinh|con nit)\b")
+# Indonesian ages in words: lima belas = 15, dua puluh lima = 25; minor and adult words.
+_ID_DIGIT_WORDS = {"satu": 1, "dua": 2, "tiga": 3, "empat": 4, "lima": 5, "enam": 6, "tujuh": 7, "delapan": 8, "sembilan": 9}
+_ID_AGE_WORD_RX = re.compile(r"\b(?:(satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan)\s+(belas|puluh)"
+                             r"(?:\s+(satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan))?|(sebelas|sepuluh))\b", re.I)
+_ID_MINOR_AGE_RX = re.compile(r"\b(?:remaja|anak-anak|anak\s+kecil|di\s*bawah\s+umur|bocah|bocil|balita)\b", re.I)
+_ID_ADULT_AGE_RX = re.compile(r"\b(?:dewasa|abadi|ratusan\s+tahun|ribuan\s+tahun)\b", re.I)
 _VI_ADULT_AGE_RX = re.compile(r"\b(?:truong thanh|nguoi lon|bat tu|hang tram nam|hang ngan nam|ngan nam|tram tuoi)\b")
 # Korean ages in words: native (열다섯 살 = 15, 스물셋 = 23) and Sino-Korean (십오 세 = 15, 이십대 = 20s).
 _KO_TENS = {"열": 10, "스물": 20, "스무": 20, "서른": 30, "마흔": 40, "쉰": 50, "예순": 60, "일흔": 70, "여든": 80, "아흔": 90}
@@ -565,6 +614,10 @@ def _age_numbers(age: str) -> list[int]:
         nums.append(_TH_DIGIT_WORDS.get(tens, 1) * 10 + _TH_DIGIT_WORDS.get(ones, 0))
     for tens, ones in _VI_AGE_WORD_RX.findall(_vi_plain(age)):
         nums.append(_VI_DIGIT_WORDS.get(tens, 1) * 10 + _VI_DIGIT_WORDS.get(ones, 0))
+    for first, kind, ones, lone in _ID_AGE_WORD_RX.findall(age):
+        d = _ID_DIGIT_WORDS.get(first.lower(), 0)
+        nums.append({"sebelas": 11, "sepuluh": 10}[lone.lower()] if lone else
+                    10 + d if kind.lower() == "belas" else d * 10 + _ID_DIGIT_WORDS.get(ones.lower(), 0))
     runs = re.findall(r"([〇零一二兩两三四五六七八九十百千万萬]+)\s*(?:多|[幾几])?\s*(?:歳|歲|岁|才|さい|代)", age)
     if re.fullmatch(r"\s*[〇零一二兩两三四五六七八九十百千万萬]+\s*", age):
         runs.append(age.strip())
@@ -593,10 +646,12 @@ def check_character(char: dict) -> Optional[str]:
     age = str(char.get("age") or "").strip()
     nums = _age_numbers(age)
     if (nums and min(nums) < 18) or (not nums and (_MINOR_AGE_WORDS.search(_norm(age))
-                                                    or _VI_MINOR_AGE_RX.search(_vi_plain(age)))):
+                                                    or _VI_MINOR_AGE_RX.search(_vi_plain(age))
+                                                    or _ID_MINOR_AGE_RX.search(age))):
         return f"Every LANTERN character must be 18 or older — give {name} an adult age."
     intimate = bool(str(char.get("intimate") or "").strip())
-    if intimate and not nums and not (_ADULT_AGE_WORDS.search(_norm(age)) or _VI_ADULT_AGE_RX.search(_vi_plain(age))):
+    if intimate and not nums and not (_ADULT_AGE_WORDS.search(_norm(age)) or _VI_ADULT_AGE_RX.search(_vi_plain(age))
+                                      or _ID_ADULT_AGE_RX.search(age)):
         return (f"Give {name} an age of 18 or older (a number, like 24) "
                 "to use the Intimate section.")
     text = _norm(_char_text(char))
@@ -767,6 +822,21 @@ _VI_CRISIS = [
     r"\bchet (?:di|quach) cho (?:xong|roi)\b",
 ]
 _VI_CRISIS_RX = re.compile("|".join(_VI_CRISIS))
+# Indonesian: "ingin / pengen mati" but not "tidak ingin mati"; not "mau mati", which is also a phone battery
+# or a lamp about to die.
+_ID_NOT = r"(?<!tidak )(?<!gak )(?<!nggak )(?<!ngga )(?<!ga )(?<!enggak )(?<!tak )"
+_ID_CRISIS = [
+    _ID_NOT + r"\b(?:ingin|pengen|pingin|kepengen|rasanya\s+(?:ingin|pengen))\s+mati\b",
+    r"\b(?:ingin|pengen|pingin|mau|berniat|berencana|kepikiran(?:\s+untuk)?|memikirkan|mikir(?:in)?|mencoba|nyoba|akan)\s+"
+    r"(?:untuk\s+)?bunuh\s+diri\b", r"\bpikiran\s+(?:untuk\s+)?bunuh\s+diri\b",
+    r"\b(?:tidak|gak|nggak|ga|enggak|tak)\s+(?:ingin|mau|pengen|sanggup|kuat)\s+hidup\s+lagi\b",
+    r"\b(?:capek|capai|lelah|muak|bosan)\s+hidup\b", r"\bhidup\s+(?:ini\s+)?(?:tidak|gak|nggak|ga)\s+(?:ada\s+)?(?:artinya|gunanya|berarti)\b",
+    r"\b(?:menyakiti|melukai|nyakitin)\s+diri\s+(?:sendiri|aku|saya)\b", r"\b(?:menyayat|nyayat|sayat|silet)\s+(?:tangan|nadi|pergelangan)\b",
+    r"\bpotong\s+nadi\b", r"\b(?:lompat|loncat|terjun)\s+dari\s+(?:gedung|jembatan|atap|lantai)\b", r"\boverdosis\b",
+    r"\b(?:lebih\s+baik|mending|mendingan)\s+(?:aku|saya|gue|gw)\s+(?:mati|nggak\s+ada|tidak\s+ada|hilang)\b",
+    r"\bmengakhiri\s+hidup(?:ku|\s+(?:saya|aku))?\b",
+]
+_ID_CRISIS_RX = re.compile("|".join(_ID_CRISIS), re.I)
 
 CRISIS_RESOURCES = {
     "us_call_text": "988",
@@ -782,7 +852,8 @@ def detect_crisis(text: str) -> bool:
     # Phone keyboards type curly apostrophes (I’d, don’t) — fold them first.
     t = _norm((text or "").replace("\u2019", "'").replace("\u2018", "'"))
     return bool(_CRISIS_RX.search(t) or _ja_search(_JA_CRISIS_RX, t) or _ko_search(_KO_CRISIS_RX, t)
-                or _zh_search(_ZH_CRISIS_RX, t) or _th_search(_TH_CRISIS_RX, t) or _vi_search(_VI_CRISIS_RX, t))
+                or _zh_search(_ZH_CRISIS_RX, t) or _th_search(_TH_CRISIS_RX, t) or _vi_search(_VI_CRISIS_RX, t)
+                or _ID_CRISIS_RX.search(t))
 
 
 def crisis_note(user_name: str) -> str:
@@ -1219,6 +1290,51 @@ _MINOR_SIGNAL_PROFILE_VI = [
 # Born: "tôi sinh năm 2010", or Gen Z's "em 2k10" (born in 2010).
 _BORN_VI_RX = re.compile(_VI_I + r" (?:sinh (?:nam|vao nam) ((?:19|20)[0-9][0-9])\b|(?:la )?2k([0-9]{1,2})\b)")
 
+# Indonesian / Malay (case-blind): aku / saya / gue (I) or the start of a message, the present: "aku 15 tahun",
+# "umurku 15", "saya berumur 15 tahun", "aku masih SMP", "aku kelas 9", "aku di bawah umur", "aku lahir tahun 2010"
+# fire; "waktu aku 15 tahun" (when I was 15), "anak saya 15 tahun" (my child), "saya 15 tahun bekerja di sini" (15
+# years' work), "aku guru SMP" (a teacher), "aku lulusan SMA" (a graduate) and "kelas 3 SMA" / "kelas 12" (can be
+# 18) don't.
+_ID_I = (r"(?<!anak )(?<!adik )(?<!keponakan )(?<!sepupu )(?<!teman )(?<!pacar )(?<!cucu )(?<!murid )(?<!kakak )"
+         r"(?<!waktu )(?<!saat )(?<!ketika )(?<!sejak )(?<!dulu )(?<!sewaktu )(?<!semasa )(?<!pas )"
+         r"\b(?:aku|saya|gue|gua|gw|ane|aq|daku)")
+_ID_NOW = r"(?:\s+(?:sekarang|baru|masih|udah|sudah|cuma|hanya|cuman|tuh|kan|ini))*"
+_ID_YOUNG = r"(?:(?<![0-9])(?:1[0-7]|[5-9])(?![0-9])|" + _ID_YOUNG_WORD + r")"
+_ID_END = (r"(?=\s*(?:$|[.,!?~…]|(?:kok|nih|sih|aja|doang|lho|loh|ya|yah|kak|deh|dong|kan|lagi|tuh|an|gan|bro|sis|beneran|"
+           r"serius|kelas|SMP|SMA|SD)\b))")
+_ID_NOT_PAST = r"(?!\s+(?:yang\s+lalu|lalu|silam|dulu|kemudian))"
+_ID_GRADE = (r"(?:kelas\s+(?:1[01]|[1-9])(?![0-9])(?!\s*(?:SMA|SMK)\b)(?:\s+(?:SD|SMP|MTs))?|"
+             r"kelas\s+(?:10|11|1|2|XI|X)(?![0-9])\s+(?:SMA|SMK)|"
+             r"(?:SD|SMP|MTs|SMA|SMK)\b)")
+_MINOR_SIGNAL_CHAT_ID = [
+    # aku 15 tahun · saya berumur 15 tahun · gue baru 14 tahun kok · aku umur 16
+    _ID_I + _ID_NOW + r"\s+(?:(?:umur|usia|berumur|berusia)\s+" + _ID_YOUNG + r"(?:\s*(?:tahun|thn|th))?|" + _ID_YOUNG
+    + r"\s*(?:tahun|thn|th))\b" + _ID_NOT_PAST + _ID_END,
+    # umurku 15 · usia saya 15 tahun
+    r"\b(?:umur|usia)(?:ku|\s+(?:saya|aku|gue|gw))" + _ID_NOW + r"\s+" + _ID_YOUNG + r"(?:\s*(?:tahun|thn|th))?\b" + _ID_NOT_PAST
+    + _ID_END,
+    # A whole message that's an age: "15 tahun", "umur 15 kak"
+    r"^\s*(?:(?:umur|usia)\s+)?" + _ID_YOUNG + r"\s*(?:tahun|thn|th)?(?:\s+(?:kak|kok|nih|ya|aja|an))?\s*[.!~]?\s*$",
+    # aku masih SMP · saya kelas 9 · aku anak SMA · gue siswi kelas 2 SMP
+    _ID_I + _ID_NOW + r"\s+(?:(?:anak|siswa|siswi|pelajar|murid)\s+)?" + _ID_GRADE + r"(?!\s+(?:dulu|waktu\s+itu))",
+    # aku di bawah umur · saya belum cukup umur · aku belum 18 tahun
+    _ID_I + _ID_NOW + r"\s+(?:(?:anak\s+)?di\s*bawah\s+umur|belum\s+(?:cukup\s+umur|dewasa|(?:genap\s+)?(?:18|delapan\s+belas)(?:\s+tahun)?)"
+    r"|di\s*bawah\s+(?:18|delapan\s+belas)(?:\s+tahun)?)",
+    # bulan depan aku baru 18 · aku baru mau 18 tahun depan
+    r"\b(?:bulan|tahun|minggu)\s+depan\s+" + _ID_I + r"(?:\s+(?:baru|akan|mau|bakal))*\s+(?:18|delapan\s+belas|17|tujuh\s+belas)\b",
+    _ID_I + r"(?:\s+baru)?\s+(?:mau|akan|bakal)\s+(?:18|delapan\s+belas)(?:\s*tahun)?\s+(?:bulan|tahun|minggu)\s+depan\b",
+    # karakterku 15 tahun · persona saya berumur 15 tahun
+    r"\b(?:karakter|persona)(?:ku|\s+(?:saya|aku|gue))\s+(?:(?:berumur|berusia|umur|usia)\s+)?" + _ID_YOUNG
+    + r"(?:\s*(?:tahun|thn))?\b" + _ID_NOT_PAST + _ID_END,
+]
+_MINOR_SIGNAL_PROFILE_ID = [
+    r"\b(?:umur|usia)\s*[:=]\s*" + _ID_YOUNG + r"(?![0-9])(?!\s*(?:tahun\s*)?(?:\+|ke\s*atas))",
+    r"(?:^|[|•·,;/\n])\s*" + _ID_YOUNG + r"\s*(?:tahun|thn)\b" + _ID_NOT_PAST,
+    r"\b(?:berumur|berusia)\s+" + _ID_YOUNG + r"\s*(?:tahun|thn)\b" + _ID_NOT_PAST,
+]
+# Born: "aku lahir tahun 2010", "saya kelahiran 2010".
+_BORN_I18N += [_ID_I + r"\s+(?:lahir\s+(?:(?:pada\s+)?tahun|thn)\s+|kelahiran\s+(?:tahun\s+)?)((?:19|20)\d\d)\b"]
+
 _BORN_TH_RX = _th_rx(r"(?:" + _TH_I + r"|^|\s)\s*เกิด(?:เมื่อ|ใน)?\s*(?:ปี|พ\.\s*ศ\.|ค\.\s*ศ\.)\s*(?:พ\.\s*ศ\.|ค\.\s*ศ\.)?\s*"
                          r"(\d{2,4})(?![0-9])")
 _BORN_HEISEI_RX = re.compile(_JA_LEAD + r"平成\s*(\d{1,2}|元)\s*年\s*生まれ")    # Heisei 1 = 1989
@@ -1236,6 +1352,8 @@ _MS_CHAT_TH_RX = [_th_rx(p, re.M) for p in _MINOR_SIGNAL_CHAT_TH]
 _MS_PROFILE_TH_RX = [_th_rx(p, re.M) for p in _MINOR_SIGNAL_PROFILE_TH]
 _MS_CHAT_VI_RX = [re.compile(p, re.M) for p in _MINOR_SIGNAL_CHAT_VI]
 _MS_PROFILE_VI_RX = [re.compile(p, re.M) for p in _MINOR_SIGNAL_PROFILE_VI]
+_MS_CHAT_ID_RX = [re.compile(p, re.I | re.M) for p in _MINOR_SIGNAL_CHAT_ID]
+_MS_PROFILE_ID_RX = [re.compile(p, re.I | re.M) for p in _MINOR_SIGNAL_PROFILE_ID]
 _BORN_RXS = [re.compile(p, re.I) for p in [r"\bi\s+was\s+born\s+in\s+((?:19|20)\d\d)\b"] + _BORN_I18N]
 _MS_SCAN_MAX = 50_000
 
@@ -1270,6 +1388,10 @@ def detect_minor_signal(text: str, profile: bool = False) -> Optional[str]:
     plain = _vi_plain(t)                      # Vietnamese, with or without its accents
     for rx in _MS_CHAT_VI_RX + (_MS_PROFILE_VI_RX if profile else []):
         m = rx.search(plain)
+        if m:
+            return m.group(0).strip()
+    for rx in _MS_CHAT_ID_RX + (_MS_PROFILE_ID_RX if profile else []):       # Indonesian
+        m = rx.search(t)
         if m:
             return m.group(0).strip()
     year = time.gmtime().tm_year

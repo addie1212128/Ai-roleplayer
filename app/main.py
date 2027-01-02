@@ -2401,7 +2401,7 @@ async def tts_speak(req: TtsReq):
     cfg = None if req.cfg_weight is None else max(0.0, min(1.0, req.cfg_weight))
     try:
         audio = await tts.synthesize(text, ref_bytes=ref, ref_ext=ref_ext,
-                                     exaggeration=exag, cfg_weight=cfg, language=lang)
+                                     exaggeration=exag, cfg_weight=cfg, language=tts.pod_language(lang))
     except Exception as e:
         # Pod asleep / unreachable / model error — let the client fall back.
         raise HTTPException(502, _pod_error("voice service", e))

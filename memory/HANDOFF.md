@@ -4,6 +4,39 @@ LANTERN is live (https://playlantern.world): 32B `my-roleplayer` on RunPod, reac
 Tailscale (pod node `lantern-pod` = 100.109.84.121; /etc/lantern.env OLLAMA_URL / RP_TTS_URL / RP_IMG_URL
 point at :11434 / :5005 / :5006 there), built-in hub banner shipped, Syncthing vault sync up, cache-busting fixed.
 
+## 2027-01-02 — INDONESIAN PLAYERS (language 6 of the plan) (deploy: VPS pull + restart)
+Owner chose Indonesian knowing Indonesia blocks adult sites (same caveat as Korea/Thailand/Vietnam). Malay is
+nearly the same language, so Malaysian players are covered by the same checks and menus.
+- SAFETY (app/safety.py, _ID_*, case-blind, ungated: every pattern is Indonesian-only words). "Anak" (child) is
+  also anak buah (henchmen), anak kos (lodger), anak muda (young people), anak kucing (kitten), anak tangga (stair
+  step), so it counts only as anak kecil / anak-anak / anak SD|SMP|SMA / anak umur 10; "mahasiswa" (university)
+  isn't "siswa" (pupil). Crisis: ingin/pengen mati (not "tidak ingin mati"; NOT "mau mati" — that's also a phone
+  battery or lamp about to die), mau/ingin/kepikiran bunuh diri, tidak mau hidup lagi, capek/bosan hidup, menyakiti
+  diri sendiri, menyayat tangan, lompat dari gedung, mengakhiri hidup. Under-18: aku/saya/gue/gw + age ("aku 15
+  tahun", "saya berumur 15 tahun", "umurku 15", "lima belas tahun") with an ending (not "saya 15 tahun bekerja di
+  sini" = 15 years' work), not after waktu/saat/ketika/sejak/dulu/pas (past) or anak/adik/teman... (someone else's);
+  a whole message that's an age; school: masih SMP, kelas 1-11, kelas 1/2 SMA, anak SMA (NOT kelas 12 / kelas 3 SMA
+  — can be 18; not "guru SMP", "lulusan SMA"); di bawah umur, belum cukup umur, belum 18; "lahir tahun 2010",
+  "kelahiran 2010". Youth framing: di bawah umur, siswi SMA, seragam sekolah, bocil, wajah seperti anak kecil.
+  Images: anak kecil, anak-anak, anak perempuan, bocah, bocil, balita, bayi, siswa/siswi/murid, gadis kecil, remaja,
+  "12 tahun". Real people: selebriti, artis (= celebrity in Indonesian), orang terkenal, penyanyi terkenal, orang
+  nyata (not "seperti orang nyata"), tukar wajah, mantanku, guru saya. Age field: words (lima belas, dua puluh lima);
+  remaja/di bawah umur/bocah refused; dewasa/abadi adult. test_safety_indonesian (117).
+- REPLIES: languages "id" (Bahasa Indonesia). Indonesian has no letters of its own, so languages.looks_indonesian()
+  counts everyday words (yang, dan, tidak, aku, saya, kamu, ini, itu...): ≥3 distinct and ≥30% of the words →
+  Automatic answers in Indonesian (English with a stray "Dan" doesn't). app.js textLang has the same heuristic.
+  Pictures: houseart.needs_english uses a looser version with picture words (wanita, pedang, hutan...): ≥2 / 25%.
+- VOICE: tts.POD_ALIASES {"id": "ms"}: Indonesian is read by Chatterbox's MALAY voice (same spelling, same sounds),
+  so characters keep their cloned voice. If it sounds off, drop the alias and it falls back to the device voice
+  like Thai/Vietnamese.
+- CRISIS CARD: Asia/Jakarta, Pontianak, Makassar, Jayapura → "idn"; id menus/story → idn. Healing119 (Ministry of
+  Health): call 119 then extension 8, free, 24 hours, or chat at healing119.id (verified 2027-01-02 on kemkes.go.id).
+  Malaysia (Asia/Kuala_Lumpur, Asia/Kuching) reads Indonesian menus but isn't Indonesia: mapped to the general card.
+- MENUS: static/i18n/id.json (2,239 strings) via 8 translators ("kamu", standard spelling, sentence case; glossary:
+  World Dunia, check-ins Sapaan, lines Batasan, veils Di balik layar, intensity Intensitas, Off the record Tidak
+  dicatat). Composer placeholder "Message {0}…" = "Pesan ke {0}…" (the longer one wrapped the name away, as in Korean
+  and Thai). Cloak = Mantel (Robe is Jubah in the same list).
+
 ## 2027-01-01 — VIETNAMESE PLAYERS (language 5 of the plan) (deploy: VPS pull + restart)
 Same build again. Owner knows Vietnam bans porn and blocks some adult sites (same caveat as Korea/Thailand).
 - SAFETY (app/safety.py, _VI_*): Vietnamese is Latin letters with accents and is often typed WITHOUT them
